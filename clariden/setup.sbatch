@@ -90,7 +90,7 @@ if has train; then
     --task Isaacsimenvs-PreciseAssembly-Direct-v0 --agent rl_games_sapg_cfg_entry_point --headless \
     --checkpoint "$P2P_UP/pretrained_policy/model.pth" --checkpoint_load_mode weights \
     env.scene.num_envs=$N env.precise_assembly.problem=tight_insertion agent.params.seed=42 \
-    agent.params.config.max_epochs=$E hydra.run.dir="$OUT/hydra_$SLURM_JOB_ID" \
+    agent.params.config.max_epochs=$E agent.params.config.expl_coef_block_size=$((N / 6)) hydra.run.dir="$OUT/hydra_$SLURM_JOB_ID" \
     > "$P2P_ROOT/logs/trainsmoke-$SLURM_JOB_ID.log" 2>&1
   echo "train rc=$? in $((SECONDS-t0)) s"; kill $mon 2>/dev/null
   grep -E "fps|Traceback|Error|rash|epoch" "$P2P_ROOT/logs/trainsmoke-$SLURM_JOB_ID.log" | tail -30

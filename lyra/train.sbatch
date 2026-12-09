@@ -32,6 +32,10 @@ elif [ "$INIT" != scratch ]; then
   CK=(--checkpoint "$INIT" --checkpoint_load_mode weights)
 fi
 [ -n "${MAX_EPOCHS:-}" ] && EXTRA+=(agent.params.config.max_epochs=$MAX_EPOCHS)
+# SAPG keeps one exploration block per 4,096 envs by default; the released play policy has 6 blocks
+# (24,576 envs), so every run keeps 6 blocks: block size = NUM_ENVS / 6 (2,048 at 12,288 envs).
+BLOCKS=${BLOCKS:-6}; [ $((NUM_ENVS % BLOCKS)) -eq 0 ] || { echo "NUM_ENVS must divide by $BLOCKS"; exit 2; }
+EXTRA+=(agent.params.config.expl_coef_block_size=$((NUM_ENVS / BLOCKS)))
 echo "node $(hostname) job $SLURM_JOB_ID $(date -u +%FT%TZ) stage=$STAGE tag=$TAG envs=$NUM_ENVS seed=$SEED init=$INIT repro=$(cat $P2P_ROOT/repro/COMMIT 2>/dev/null) upstream=$(git -C $P2P_UP rev-parse --short HEAD)"
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
 # Cockpit run reporter: lives beside the job on the compute node and dies with it.
