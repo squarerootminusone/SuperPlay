@@ -10,7 +10,7 @@
 # checkpoints, then try to boot Isaac Sim. STAGES picks the steps (default: all).
 set -uo pipefail
 source "${P2P_REPRO_DIR:-/iopsstor/scratch/cscs/paulmist/p2p-20261209/repro}/clariden/env.sh"
-STAGES=${STAGES:-image probe pip ckpt boot eval train}
+STAGES=${STAGES:-image probe pip ckpt eval train play}; STAGES=${STAGES//:/ }   # e.g. STAGES=train:play
 has() { [[ " $STAGES " == *" $1 "* ]]; }
 mkdir -p "$P2P_ROOT"/{img,pyuser,hf,runs,logs,home}
 echo "job $SLURM_JOB_ID node $(hostname) start $(date -u +%FT%TZ) stages: $STAGES"
@@ -94,5 +94,18 @@ if has train; then
     > "$P2P_ROOT/logs/trainsmoke-$SLURM_JOB_ID.log" 2>&1
   echo "train rc=$? in $((SECONDS-t0)) s"; kill $mon 2>/dev/null
   grep -E "fps|Traceback|Error|rash|epoch" "$P2P_ROOT/logs/trainsmoke-$SLURM_JOB_ID.log" | tail -30
+fi
+if has play; then
+  N=${PLAY_ENVS:-24576}; E=${PLAY_EPOCHS:-30}; OUT=$P2P_ROOT/runs/smoke_play
+  echo "== play: pretraining from scratch, $N envs, $E epochs ($(date -u +%T))"; t0=$SECONDS
+  ( while sleep 60; do echo "MEM $(date -u +%T) gpu0 $(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits -i 0) MiB host $(awk '/MemAvailable/{printf "%.0f", $2/1048576}' /proc/meminfo) GiB avail"; done ) &
+  mon=$!
+  CUDA_VISIBLE_DEVICES=0 p2p_run timeout -s KILL 2700 $P2P_PY -u isaacsimenvs/train.py \
+    --task Isaacsimenvs-Play-Direct-v0 --agent rl_games_sapg_cfg_entry_point --headless \
+    env.scene.num_envs=$N agent.params.seed=42 agent.params.config.max_epochs=$E \
+    agent.params.config.expl_coef_block_size=$((N / 6)) hydra.run.dir="$OUT/hydra_$SLURM_JOB_ID" \
+    > "$P2P_ROOT/logs/playsmoke-$SLURM_JOB_ID.log" 2>&1
+  echo "play rc=$? in $((SECONDS-t0)) s"; kill $mon 2>/dev/null
+  grep -E "fps|Traceback|Error|rash|Time taken" "$P2P_ROOT/logs/playsmoke-$SLURM_JOB_ID.log" | tail -40
 fi
 echo "SETUP_DONE $(date -u +%FT%TZ)"
