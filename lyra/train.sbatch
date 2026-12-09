@@ -34,10 +34,16 @@ fi
 [ -n "${MAX_EPOCHS:-}" ] && EXTRA+=(agent.params.config.max_epochs=$MAX_EPOCHS)
 echo "node $(hostname) job $SLURM_JOB_ID $(date -u +%FT%TZ) stage=$STAGE tag=$TAG envs=$NUM_ENVS seed=$SEED init=$INIT repro=$(cat $P2P_ROOT/repro/COMMIT 2>/dev/null) upstream=$(git -C $P2P_UP rev-parse --short HEAD)"
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
+# Cockpit run reporter: lives beside the job on the compute node and dies with it.
+if [ -f "$HOME/.cockpit/agent.py" ]; then
+  ( cd "$HOME/.cockpit" && setsid nohup flock -n agent.lock python3 agent.py >> "agent-$SLURM_JOB_ID.log" 2>&1 </dev/null & )
+fi
 # GPU and host memory once a minute, for sizing.
 ( while sleep 60; do echo "MEM $(date -u +%T) gpu=$(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits)MiB host=$(awk '/^(anon|file) /{s+=$2} END{printf "%.1f", s/2^30}' /sys/fs/cgroup$(awk -F: '{print $3}' /proc/self/cgroup)/memory.stat 2>/dev/null)GiB"; done ) &
 MON=$!; trap 'kill $MON 2>/dev/null' EXIT
+rc=0
 p2p_run $P2P_PY -u isaacsimenvs/train.py --task $TASK --agent rl_games_sapg_cfg_entry_point --headless \
   "${CK[@]}" env.scene.num_envs=$NUM_ENVS agent.params.seed=$SEED \
-  agent.params.config.save_frequency=${SAVE_FREQ:-500} "${EXTRA[@]}" hydra.run.dir="$OUT/hydra_${SLURM_JOB_ID}"
-echo TRAIN_DONE
+  agent.params.config.save_frequency=${SAVE_FREQ:-500} "${EXTRA[@]}" hydra.run.dir="$OUT/hydra_${SLURM_JOB_ID}" || rc=$?
+echo "COCKPIT_RC=$rc $(date -u +%FT%TZ)"
+exit $rc
