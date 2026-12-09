@@ -47,6 +47,8 @@ if has pip; then
     omegaconf "hydra-core>=1.2" "gym==0.23.1" scipy yourdfpy trimesh viser requests tqdm tyro \
     huggingface_hub "imageio[ffmpeg]" termcolor jinja2 tensorboardx setproctitle psutil \
     "typing_extensions>=4.13" 2>&1 | tail -15 || { echo "PIP_FAILED"; exit 1; }
+  # tyro needs typing_extensions >= 4.13; Isaac Sim bundles an older one that comes before the user site
+  p2p_run $P2P_PY -m pip install -q --upgrade --target "$P2P_PYFIRST" "typing_extensions>=4.13"
   p2p_run $P2P_PY -c 'import rl_games, gym, numpy, omegaconf; assert "/upstream/rl_games/" in rl_games.__file__, rl_games.__file__; print("rl_games", rl_games.__file__, "gym", gym.__version__, "numpy", numpy.__version__)' || { echo "IMPORT_CHECK_FAILED"; exit 1; }
 fi
 

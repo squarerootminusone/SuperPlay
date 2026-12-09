@@ -29,6 +29,8 @@ p2p_run $P2P_PY -m pip install --user --no-warn-script-location \
   huggingface_hub "imageio[ffmpeg]" termcolor jinja2 tensorboardx setproctitle psutil \
   "typing_extensions>=4.13"
 
+# tyro needs typing_extensions >= 4.13; Isaac Sim bundles an older one that comes before the user site
+p2p_run $P2P_PY -m pip install -q --upgrade --target "$P2P_PYFIRST" "typing_extensions>=4.13"
 [ -s "$P2P_UP/pretrained_policy/model.pth" ] || p2p_run $P2P_PY download_checkpoints.py
 
 p2p_run $P2P_PY - <<'PY'
