@@ -80,4 +80,5 @@ ckpt_every = 100
 log_every = 10
 
 [eval]
+protocol = "configs/eval_engine.toml"   # relative to the code directory, where jobs run
 every = 100
