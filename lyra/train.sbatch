@@ -26,7 +26,7 @@ fi
 OUT=$P2P_ROOT/runs/$TAG; mkdir -p "$OUT"
 CK=()
 if [ "${RESUME:-0}" = 1 ]; then
-  last=$(ls -t "$OUT"/*/nn/last_*.pth "$OUT"/last/model.pth 2>/dev/null | head -1)
+  last=$(ls -t "$OUT"/*/*/nn/last_*.pth 2>/dev/null | head -1)
   [ -n "$last" ] && CK=(--checkpoint "$last" --checkpoint_load_mode resume)
 elif [ "$INIT" != scratch ]; then
   CK=(--checkpoint "$INIT" --checkpoint_load_mode weights)
