@@ -39,7 +39,9 @@ EXTRA+=(agent.params.config.expl_coef_block_size=$((NUM_ENVS / BLOCKS)))
 echo "node $(hostname) job $SLURM_JOB_ID $(date -u +%FT%TZ) stage=$STAGE tag=$TAG envs=$NUM_ENVS seed=$SEED init=$INIT repro=$(cat $P2P_ROOT/repro/COMMIT 2>/dev/null) upstream=$(git -C $P2P_UP rev-parse --short HEAD)"
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
 # Cockpit run reporter: lives beside the job on the compute node and dies with it.
-if [ -f "$HOME/.cockpit/agent.py" ]; then
+# Several jobs on different nodes must not each start one (same pod, the board sees restarts):
+# submit the siblings with COCKPIT_AGENT=0.
+if [ "${COCKPIT_AGENT:-1}" = 1 ] && [ -f "$HOME/.cockpit/agent.py" ]; then
   ( cd "$HOME/.cockpit" && setsid nohup flock -n agent.lock python3 agent.py >> "agent-$SLURM_JOB_ID.log" 2>&1 </dev/null & )
 fi
 # GPU and host memory once a minute, for sizing.
