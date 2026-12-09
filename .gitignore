@@ -1,0 +1,3 @@
+results/
+*.pth
+.DS_Store
