@@ -44,6 +44,37 @@ class HandplayConfig(BenchConfig):
     w_act: float = opt(0.05, "penalty weight: mean squared action", bitwise=True)
 
 
+class HandEnv(BenchEnv):
+    """The bench environment wrapper with the world-model hooks of this task: the model state is [qpos, qvel], its
+    action input the servo targets the step applies (scaled to [-1, 1]); the counters in aux are recomputed from the
+    predicted state, the fingertip contact flags are not predicted (kept); nothing ends an imagined episode."""
+
+    def _aux_keys(self):
+        if self._wm_aux is None:
+            self._wm_aux = ([], False, {})
+        return self._wm_aux
+
+    def _targets(self, state, action):
+        return self.task.targets(state.ts, self.applied(action))
+
+    def wm_action(self, state, action):
+        import jax.numpy as jnp
+        lo, hi = jnp.asarray(self.task.ctrl_lo), jnp.asarray(self.task.ctrl_hi)
+        return (self._targets(state, action) - 0.5 * (lo + hi)) / (0.5 * (hi - lo))
+
+    def wm_next(self, state, x, action=None):
+        from nablaengine.envs.env import TaskState
+        ts, tk = state.ts, self.task
+        nq, nv = ts.qpos.shape[1], ts.qvel.shape[1]
+        ts2 = TaskState(x[:, :nq], x[:, nq:nq + nv], ts.warm, ts.t + 1, ts.aux)
+        aux = tk.spec.after(tk, ts2, self._targets(state, action), ts.aux["tipc"])
+        return state._replace(ts=ts2._replace(aux=aux))
+
+    def survival(self, state, tau=(0.02, 0.04)):
+        import jax.numpy as jnp
+        return jnp.ones(state.ts.qpos.shape[0])
+
+
 class HandplayTask(BenchTask):
     name = "handplay"
     Config = HandplayConfig
@@ -63,7 +94,7 @@ class HandplayTask(BenchTask):
 
     def build(self, ctx):
         task = self.make_task()
-        env = BenchEnv(task, self.cfg)
+        env = HandEnv(task, self.cfg)
         info = task.info if isinstance(task.info, dict) else {}
         rec = {"physics": {"backend": "engine", "engine": str(info.get("engine")), "version": str(info.get("version"))},
                "env": "handplay-cube", "obs_dim": task.obs_dim, "action_dim": task.nu,
@@ -72,6 +103,9 @@ class HandplayTask(BenchTask):
 
     def library(self):
         return None
+
+    def make_env(self, lib=None, eval_mode=False):
+        return HandEnv(self.make_task(), self.cfg)
 
     def evaluator(self, protocol, ctx):
         env = ctx.get("env") or self.make_env()

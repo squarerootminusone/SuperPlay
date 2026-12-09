@@ -10,7 +10,7 @@ OUT=$D/runs/$NAME
 P=$D/NablaPO/baselines/ppo_env.py
 case $KIND in
   ppo) CMD="python $P train configs/ppo.toml --out $OUT --set ppo.hours=$HOURS $* && python $P eval $OUT" ;;
-  bptt|shac) CMD="nablapo-train configs/$KIND.toml --out $OUT --set run.hours=$HOURS $*" ;;
+  bptt|shac|wm) CMD="nablapo-train configs/$KIND.toml --out $OUT --set run.hours=$HOURS $*" ;;
   *) echo "kind?"; exit 2 ;;
 esac
 MIN=$(python3 -c "print(int(float('$HOURS') * 60 + 35))")

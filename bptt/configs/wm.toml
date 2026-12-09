@@ -1,0 +1,40 @@
+# World-model arm (NablaPO's "both" mode, the SuperMimic arrangement): a collector runs the noisy policy in the
+# simulator and fills a replay; a structured world model is fit online on those transitions; the policy is updated by
+# backpropagation through 16-step windows imagined in the model from replay states; the critic bootstraps the end.
+base = "bptt.toml"
+
+[task]
+clamp_grad = "none"
+
+[learner.window]
+cot_clip = 3.0
+
+[learner.targets]
+enabled = false
+
+[learner.critic]
+state = "post"
+norm_kind = "ema"
+norm_eps = 1e-5
+norm_source = "post"
+lr = 2e-4
+
+[learner.collector]
+replay_steps = 200
+envs = 2048
+noise = 0.2
+utd = 0.4
+
+[learner.optim]
+lr = 6e-4
+global_clip = 1.0
+elem_clip = 0.1
+
+[sampler]
+start = "uniform"
+
+[wm]
+mode = "both"
+arch = "it"
+lr_const = true
+act_noise = 0.2
