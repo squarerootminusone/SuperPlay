@@ -19,6 +19,8 @@ class HandplayConfig(BenchConfig):
     mass: float = opt(0.1, "cube mass, kg", bitwise=True)
     mu: float = opt(1.0, "sliding friction of table and cube", bitwise=True)
     self_collide: bool = opt(False, "hand parts collide with each other", bitwise=True)
+    obj_first: bool = opt(False, "the cube's free joint first in the state (the world model needs it there)",
+                          bitwise=True)
     control_dt: float = opt(0.02, "control step, s (physics step 0.002 s)", bitwise=True)
     episode_s: float = opt(4.0, "episode length, s", bitwise=True)
     d_lin: float = opt(0.01, "base translation target change per step at action 1, m", bitwise=True)
@@ -48,6 +50,20 @@ class HandEnv(BenchEnv):
     """The bench environment wrapper with the world-model hooks of this task: the model state is [qpos, qvel], its
     action input the servo targets the step applies (scaled to [-1, 1]); the counters in aux are recomputed from the
     predicted state, the fingertip contact flags are not predicted (kept); nothing ends an imagined episode."""
+
+    wm_ctx_dim = 8
+
+    def wm_ctx(self, state):
+        """The cube's horizontal position and the first two columns of its rotation, in the world frame. The
+        library's model takes a free root's height and yaw-free orientation only (right for a robot whose joints are
+        relative to its root); here the hand's base joints are in the world frame, so the model also needs where the
+        cube is and which way it faces."""
+        import jax.numpy as jnp
+        from nablapo.wm.models import quat_to_mat
+        a = self.task.spec.consts(self.task)["L"]["obj_q"]
+        q = state.ts.qpos
+        R = quat_to_mat(q[:, a + 3:a + 7])
+        return jnp.concatenate([q[:, a:a + 2], R[:, :, :2].reshape(-1, 6)], -1)
 
     def _aux_keys(self):
         if self._wm_aux is None:

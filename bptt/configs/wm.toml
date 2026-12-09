@@ -5,6 +5,7 @@ base = "bptt.toml"
 
 [task]
 clamp_grad = "none"
+obj_first = true
 
 [learner.window]
 cot_clip = 3.0

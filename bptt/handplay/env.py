@@ -41,7 +41,8 @@ class HandPlay(Spec):
         self.cfg = cfg
         self.control_dt, self.time_limit = float(cfg.control_dt), float(cfg.episode_s)
         self.max_reward = float(cfg.w_reach + cfg.w_lift + cfg.w_goal + cfg.w_bonus)
-        self.xml = scene.compose(half=cfg.half, mass=cfg.mass, mu=cfg.mu, self_collide=cfg.self_collide)
+        self.xml = scene.compose(half=cfg.half, mass=cfg.mass, mu=cfg.mu, self_collide=cfg.self_collide,
+                                 obj_first=cfg.obj_first)
         self._c = None
 
     def source(self):

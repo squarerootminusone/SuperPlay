@@ -25,7 +25,8 @@ NO_COLLIDE = ("rh_forearm", "rh_wrist", "rh_ffknuckle", "rh_mfknuckle", "rh_rfkn
 
 
 def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_collide=False, kp_lin=20000.0,
-            kv_lin=800.0, kp_rot=400.0, kv_rot=20.0, lin_range=(0.35, 0.35, 0.5), rot_range=(0.8, 0.8, 1.6)):
+            kv_lin=800.0, kp_rot=400.0, kv_rot=20.0, lin_range=(0.35, 0.35, 0.5), rot_range=(0.8, 0.8, 1.6),
+            obj_first=False):
     """MJCF text of the scene. The base joints are named base_<x|y|z|rx|ry|rz>, their servos base_a<...>, the object
     body, joint and geom `obj`, the palm site `grasp_site` (from the published model)."""
     root = ET.parse(HAND_XML).getroot()
@@ -88,7 +89,8 @@ def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_col
     wb.append(ET.fromstring(f'<geom name="table" type="plane" size="1 1 0.05" friction="{mu} 0.005 0.0001" '
                             f'contype="0" conaffinity="3" rgba="0.75 0.77 0.8 1"/>'))
     wb.append(top)
-    wb.append(ET.fromstring(
+    # obj_first: the cube's free joint leads the state (qpos 0:7), as NablaPO's world model requires
+    (wb.append if not obj_first else (lambda el: wb.insert(0, el)))(ET.fromstring(
         f'<body name="obj" pos="0 0 {half}"><freejoint name="obj"/><geom name="obj" type="box" '
         f'size="{half} {half} {half}" mass="{mass}" condim="3" friction="{mu} 0.005 0.0001" contype="2" '
         f'conaffinity="1" rgba="0.2 0.5 0.85 1"/></body>'))
