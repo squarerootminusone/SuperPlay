@@ -1,0 +1,6 @@
+# SHAC's update rule (one Adam step on the window gradient, no action targets, no per-sample clipping) on the same
+# task, windows and networks as bptt.toml.
+base = "bptt.toml"
+
+[learner.targets]
+enabled = false

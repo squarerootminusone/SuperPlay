@@ -1,0 +1,6 @@
+name = "handplay_mujoco"
+help = "the deterministic policy in MuJoCo C on the source model from the same table starts, one 4 s episode, 64 episodes"
+family = "handplay"
+physics = "mujoco"
+envs = 64
+seed = 1

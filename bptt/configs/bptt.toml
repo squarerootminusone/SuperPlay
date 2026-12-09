@@ -1,0 +1,83 @@
+# First-order learner (NablaPO's bench settings: windows through the simulator, critic bootstrap, action targets) on
+# the handplay task. Sizes are set for a contact-rich hand scene: 1024 windows of 16 control steps (0.32 s).
+techniques = []
+
+[task]
+family = "handplay"
+env = "cube"
+squash = "clip"
+clamp_grad = "ste"
+iterations = 10
+
+[learner]
+num_envs = 1024
+gamma = 0.99
+
+[learner.window]
+horizon = 16
+act_noise = 0.2
+cot_clip = 0.0
+restart_value = false
+max_episode_steps = 200
+remat = true
+
+[learner.targets]
+enabled = true
+steps = 8
+windows = 1
+step_rms = 0.1
+step_floor = 0.3
+lr = 6e-4
+batch = 4096
+clip = 3.0
+action_bound = 1.0
+
+[learner.critic]
+hidden = [512, 256, 128]
+lam = 0.95
+epochs = 5
+minibatches = 4
+state = "pre"
+init = "he"
+activation = "silu"
+out_scale = 0.01
+norm_kind = "count"
+norm_eps = 1e-8
+norm_source = "pre"
+grad_clip = 1.0
+
+[learner.optim]
+lr = 2e-4
+b1 = 0.9
+b2 = 0.95
+global_clip = 0.0
+elem_clip = 0.0
+
+[learner.schedule]
+warmup_steps = 0
+decay_steps = 4000
+decay_to = 0.1
+
+[learner.ema]
+decay = 0.999
+warmup = true
+
+[learner.actor]
+hidden = [512, 256, 128]
+activation = "silu"
+init = "he"
+out_scale = 0.01
+input_norm = true
+precision = "tf32"
+
+[sampler]
+start = "continue"
+env_reset_every = 16
+
+[run]
+updates = 4000
+ckpt_every = 100
+log_every = 10
+
+[eval]
+every = 100

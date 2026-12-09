@@ -1,0 +1,2 @@
+shadow_right_hand.xml is right_hand.xml of MuJoCo Menagerie's shadow_hand (google-deepmind/mujoco_menagerie, commit
+526cc49), Apache License 2.0, unchanged. handplay/scene.py edits it in memory.

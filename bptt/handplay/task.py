@@ -1,0 +1,215 @@
+"""The handplay task family for NablaPO: the bench family's environment wrapper around HandTask, its config, and two
+evaluators (the deterministic policy in NablaEngine, and the same policy in MuJoCo C on the source model)."""
+import dataclasses
+from dataclasses import dataclass
+
+import numpy as np
+from nablapo.config.schema import opt
+from nablapo.tasks.api import Built, SamplerSpace, Term
+from nablapo.tasks.bench.config import BenchConfig
+from nablapo.tasks.bench.env import BenchEnv
+from nablapo.tasks.bench.task import BenchTask
+
+
+@dataclass(frozen=True)
+class HandplayConfig(BenchConfig):
+    family: str = opt("handplay", "task family", choices=("handplay",))
+    env: str = opt("cube", "object", choices=("cube",), bitwise=True)
+    half: float = opt(0.03, "half edge of the cube, m", bitwise=True)
+    mass: float = opt(0.1, "cube mass, kg", bitwise=True)
+    mu: float = opt(1.0, "sliding friction of table and cube", bitwise=True)
+    self_collide: bool = opt(False, "hand parts collide with each other", bitwise=True)
+    control_dt: float = opt(0.02, "control step, s (physics step 0.002 s)", bitwise=True)
+    episode_s: float = opt(4.0, "episode length, s", bitwise=True)
+    d_lin: float = opt(0.01, "base translation target change per step at action 1, m", bitwise=True)
+    d_rot: float = opt(0.05, "base rotation target change per step at action 1, rad", bitwise=True)
+    d_fing: float = opt(0.1, "finger and wrist target change per step at action 1, rad", bitwise=True)
+    obj_xy: float = opt(0.06, "start: half width of the cube's position range on the table, m", bitwise=True)
+    hand_xy: float = opt(0.03, "start: half width of the palm's offset from the cube, m", bitwise=True)
+    hand_z_lo: float = opt(0.11, "start: lowest palm height, m", bitwise=True)
+    hand_z_hi: float = opt(0.15, "start: highest palm height, m", bitwise=True)
+    reset_joint_noise: float = opt(0.05, "start: finger joint noise, rad", bitwise=True)
+    goal_xy: float = opt(0.05, "half width of the goal position range, m", bitwise=True)
+    goal_z_lo: float = opt(0.12, "lowest goal height, m", bitwise=True)
+    goal_z_hi: float = opt(0.18, "highest goal height, m", bitwise=True)
+    goal_angle_min: float = opt(30.0, "smallest goal rotation from the start orientation, degrees", bitwise=True)
+    goal_angle_max: float = opt(30.0, "largest goal rotation from the start orientation, degrees", bitwise=True)
+    kp_scale: float = opt(1.7, "keypoint distance from the cube centre along each axis, in half edges", bitwise=True)
+    tol: float = opt(0.02, "success: every keypoint within this distance of its goal, m", bitwise=True)
+    hold_steps: int = opt(10, "success: for this many control steps in a row", bitwise=True)
+    w_reach: float = opt(0.5, "reward weight: fingertips and palm near the cube", bitwise=True)
+    w_lift: float = opt(1.0, "reward weight: cube height up to the goal height", bitwise=True)
+    w_goal: float = opt(2.0, "reward weight: keypoint distance to the goal", bitwise=True)
+    w_bonus: float = opt(1.5, "reward weight: keypoints within about 2 cm of the goal", bitwise=True)
+    w_act: float = opt(0.05, "penalty weight: mean squared action", bitwise=True)
+
+
+class HandplayTask(BenchTask):
+    name = "handplay"
+    Config = HandplayConfig
+    actor_family = "mlp"
+    reward_terms = (Term("reach"), Term("lift"), Term("goal"), Term("bonus"), Term("act"))
+    termination_terms = (Term("terminated", help="the cube left the workspace"),)
+    dr_terms = ()
+    _task = None
+
+    def make_task(self):
+        if self._task is None:
+            from .env import HandPlay, HandTask
+            c = self.cfg
+            self._task = HandTask(HandPlay(c), integrator=c.integrator or None, refine=c.refine or None,
+                                  iterations=c.iterations or None)
+        return self._task
+
+    def build(self, ctx):
+        task = self.make_task()
+        env = BenchEnv(task, self.cfg)
+        info = task.info if isinstance(task.info, dict) else {}
+        rec = {"physics": {"backend": "engine", "engine": str(info.get("engine")), "version": str(info.get("version"))},
+               "env": "handplay-cube", "obs_dim": task.obs_dim, "action_dim": task.nu,
+               "iterations": task.iterations, "pairs": int(task.model.npair)}
+        return Built(env=env, space=SamplerSpace("env", 0), record=rec, batch_sizes=tuple(ctx["batch_sizes"]))
+
+    def library(self):
+        return None
+
+    def evaluator(self, protocol, ctx):
+        env = ctx.get("env") or self.make_env()
+        if protocol.get("physics", "engine") == "mujoco":
+            return MujocoEvaluator(self, env, protocol, ctx["actor_spec"])
+        return EngineEvaluator(self, env, protocol, ctx["actor_spec"])
+
+
+def _actor(actor_spec, protocol):
+    from nablapo.nets import actor as actor_net
+    return actor_net.make(dataclasses.replace(actor_spec, precision=protocol.get("precision", actor_spec.precision)))[0]
+
+
+def summary(m):
+    """Episode records (dict of (n,) arrays) to the result row."""
+    n = len(m["succ"])
+    lifted = m["lifted"] > 0
+    f = lambda x: float(np.mean(x))
+    return {"success": f(m["succ"]), "lifted": f(lifted), "held_at_end": f(m["z_end"] > m["z_lift"]),
+            "dropped": f(lifted & (m["z_end"] <= m["z_lift"])), "kp_err_cm": 100 * f(m["kp_end"]),
+            "pos_err_cm": 100 * f(m["pos_end"]), "rot_err_deg": float(np.degrees(np.mean(m["rot_end"]))),
+            "rot_err_deg_lifted": float(np.degrees(np.mean(m["rot_end"][lifted]))) if lifted.any() else None,
+            "regrasps": f(m["regrasp"]), "tips_on_cube": f(m["tips_mean"]), "return": f(m["ret"]),
+            "return_std": float(np.std(m["ret"])), "alive_frac": f(m["alive"]), "episodes": n}
+
+
+class EngineEvaluator:
+    """The deterministic policy in the training simulator from table starts, for one episode."""
+
+    def __init__(self, task, env, protocol, actor_spec):
+        import jax
+        import jax.numpy as jnp
+        self.env, self.n = env, int(protocol.get("envs", 256))
+        self.key = jax.random.PRNGKey(int(protocol.get("seed", 1)))
+        self.names = ["handplay-cube"]
+        act = _actor(actor_spec, protocol)
+        sp, tk, n, half = env.task.spec, env.task, self.n, task.cfg.half
+
+        @jax.jit
+        def run(actor, key):
+            s = env.batch_reset(key, n)
+
+            def body(c, _):
+                s, ret, alive, tips = c
+                o, g = env.policy_obs(s)
+                a = act(actor, o, g)
+                s2 = env.batch_step(s, a)
+                r = jnp.nan_to_num(env.reward(s, s2, a)[0])
+                ret = ret + jnp.where(alive, r, 0.0)
+                alive = alive & ~env.terminated(s2)
+                return (s2, ret, alive, tips + s2.ts.aux["tipc"].sum(-1)), None
+            z0 = jnp.zeros(n)
+            (s, ret, alive, tips), _ = jax.lax.scan(body, (s, z0, jnp.ones(n, bool), z0), None, length=env.time_limit)
+            F = tk.frames(s.ts)
+            kp, _, pos, rot = sp.errors(tk, s.ts, F)
+            a = s.ts.aux
+            return dict(succ=a["succ"], lifted=a["lifted"], regrasp=a["regrasp"], kp_end=kp, pos_end=pos, rot_end=rot,
+                        z_end=sp.obj_pose(tk, F)[0][:, 2], z_lift=jnp.full(n, half + 0.03), ret=ret,
+                        alive=alive.astype(jnp.float32), tips_mean=tips / env.time_limit)
+        self.fn = run
+
+    def evaluate(self, actor):
+        import jax
+        return summary({k: np.asarray(v) for k, v in jax.device_get(self.fn(actor, self.key)).items()})
+
+
+class MujocoEvaluator:
+    """The same policy in MuJoCo C on the source model (the engine's reference): the same starts, observation code,
+    target update and counters; MuJoCo does the physics, one world at a time on the CPU."""
+
+    def __init__(self, task, env, protocol, actor_spec):
+        import jax
+        self.env, self.n = env, int(protocol.get("envs", 64))
+        self.key = jax.random.PRNGKey(int(protocol.get("seed", 1)))
+        self.names = ["handplay-cube"]
+        self.half = task.cfg.half
+        act = _actor(actor_spec, protocol)
+        tk, sp = env.task, env.task.spec
+
+        @jax.jit
+        def policy(actor, s):
+            o, g = env.policy_obs(s)
+            a = act(actor, o, g)
+            return a, tk.targets(s.ts, env.applied(a))
+
+        @jax.jit
+        def after(s, q, v, tgt, tipc, a):
+            from nablaengine.envs.env import TaskState
+            ts = TaskState(q, v, s.ts.warm, s.ts.t + 1, s.ts.aux)
+            ts = ts._replace(aux=sp.after(tk, ts, tgt, tipc))
+            s2 = s._replace(ts=ts)
+            return s2, env.reward(s, s2, a)[0], env.terminated(s2)
+
+        @jax.jit
+        def final(s):
+            F = tk.frames(s.ts)
+            kp, _, pos, rot = sp.errors(tk, s.ts, F)
+            return kp, pos, rot, sp.obj_pose(tk, F)[0][:, 2]
+        self.policy, self.after, self.final = policy, after, final
+
+    def evaluate(self, actor):
+        import jax
+        import jax.numpy as jnp
+        import mujoco
+        env, tk, n = self.env, self.env.task, self.n
+        m = tk.original
+        c = tk.spec.consts(tk)
+        ob, tips = c["L"]["obj_body"], c["L"]["tip_bodies"]
+        s = jax.jit(lambda k: env.batch_reset(k, n))(self.key)
+        datas = [mujoco.MjData(m) for _ in range(n)]
+        q, v = np.array(s.ts.qpos, np.float64), np.array(s.ts.qvel, np.float64)
+        for i, d in enumerate(datas):
+            d.qpos[:], d.qvel[:] = q[i], v[i]
+        ret, alive, tsum = np.zeros(n), np.ones(n, bool), np.zeros(n)
+        f6 = np.zeros(6)
+        for _ in range(env.time_limit):
+            a, tgt = self.policy(actor, s)
+            u = np.asarray(tgt, np.float64)
+            tipc = np.zeros((n, 5), np.float32)
+            for i, d in enumerate(datas):
+                d.ctrl[:] = u[i]
+                mujoco.mj_step(m, d, tk.n_sub)
+                q[i], v[i] = d.qpos, d.qvel
+                for j in range(d.ncon):
+                    con = d.contact[j]
+                    b1, b2 = int(m.geom_bodyid[con.geom[0]]), int(m.geom_bodyid[con.geom[1]])
+                    other = b1 if b2 == ob else b2 if b1 == ob else -1
+                    if other in tips:
+                        mujoco.mj_contactForce(m, d, j, f6)
+                        if f6[0] > 0:
+                            tipc[i, tips.index(other)] = 1.0
+            s, r, term = self.after(s, jnp.asarray(q, jnp.float32), jnp.asarray(v, jnp.float32), tgt,
+                                    jnp.asarray(tipc), a)
+            ret += np.where(alive, np.nan_to_num(np.asarray(r)), 0.0)
+            alive &= ~np.asarray(term)
+            tsum += tipc.sum(-1)
+        kp, pos, rot, z = (np.asarray(x) for x in self.final(s))
+        a = {k: np.asarray(x) for k, x in s.ts.aux.items()}
+        return summary(dict(succ=a["succ"], lifted=a["lifted"], regrasp=a["regrasp"], kp_end=kp, pos_end=pos,
+                            rot_end=rot, z_end=z, z_lift=np.full(n, self.half + 0.03), ret=ret,
+                            alive=alive.astype(np.float32), tips_mean=tsum / env.time_limit))
