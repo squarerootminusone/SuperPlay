@@ -16,6 +16,8 @@ mkdir -p "$P2P_ROOT"/{img,pyuser,hf,runs,logs,home}
 echo "job $SLURM_JOB_ID node $(hostname) start $(date -u +%FT%TZ) stages: $STAGES"
 echo "page size $(getconf PAGESIZE) kernel $(uname -r)"
 nvidia-smi --query-gpu=index,name,driver_version,memory.total --format=csv,noheader
+# cockpit reporter (host side; one per node via the lock)
+( cd "$HOME/.cockpit" 2>/dev/null && setsid nohup flock -n agent.lock python3 agent.py >> "agent-$SLURM_JOB_ID.log" 2>&1 </dev/null & )
 
 if has image && [ ! -s "$P2P_SQSH" ]; then
   lfs setstripe -E 4M -c 1 -E 64M -c 4 -E -1 -c -1 -S 4M "$P2P_ROOT/img" 2>/dev/null || true
