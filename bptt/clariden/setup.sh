@@ -10,6 +10,11 @@ cd $D
 git -C NablaPO checkout -q e5ff5c1
 [ -d NablaEngine ] || git clone -q https://github.com/sailab-ai/NablaEngine.git
 git -C NablaEngine checkout -q e1ec350
+if [ ! -f NablaEngine/.patched ]; then
+  for f in repro/bptt/engine_patches/000[1-7]-*.patch; do git -C NablaEngine apply --check "$D/$f" && git -C NablaEngine apply "$D/$f" && echo "applied $(basename $f)"; done
+  git -C NablaEngine diff | sha1sum | cut -c1-8 > NablaEngine/.patched
+fi
+echo "engine e1ec350+$(cat NablaEngine/.patched)"
 [ -x venv/bin/python ] || $UV venv -q --python 3.12 venv
 $UV pip install -q --python venv/bin/python -r NablaPO/requirements-lock.txt
 $UV pip install -q --python venv/bin/python --no-deps -e NablaPO -e repro/bptt

@@ -1,0 +1,37 @@
+--- a/src/nablaengine/ccd.py	2026-12-09 10:58:51
++++ b/src/nablaengine/ccd.py	2026-12-09 10:58:51
+@@ -86,8 +86,8 @@
+ #define CV_MIN_DIST3 1e-10f
+ #define CV_MIN_DIST4 1e-17f
+ #define CV_MIN_EPATOL 1e-7f
+-#define CV_FACE_TOL 0.99605140f  // cos(0.0889)
+-#define CV_EDGE_TOL 0.08878295f  // sin(0.0889)
++#define CV_FACE_TOL 0.996f   // MuJoCo C 3.17 mjFACE_TOL (MuJoCo Warp: cos(0.0889) = 0.99605140; between the two, about
++#define CV_EDGE_TOL 0.0888f  // 5.09 to 5.13 degrees of tilt, C clips face against face and Warp does not); mjEDGE_TOL
+ #define CV_INTERSECT_TOL 0.0000003f
+ #define EPA_NV (10 + 2 * EPA_ITERATIONS)  // polytope vertices (pairs: geom 1, geom 2)
+ #define EPA_NF (6 + 5 * EPA_ITERATIONS)   // faces (MJ_MAX_EPAFACES = 5)
+--- a/src/nablaengine/forest_engine/convex.py	2026-12-09 10:58:51
++++ b/src/nablaengine/forest_engine/convex.py	2026-12-09 10:58:51
+@@ -97,8 +97,8 @@
+ #define CV_MIN_DIST3 1e-10f
+ #define CV_MIN_DIST4 1e-17f
+ #define CV_MIN_EPATOL 1e-7f
+-#define CV_FACE_TOL 0.99605140f  // cos(0.0889)
+-#define CV_EDGE_TOL 0.08878295f  // sin(0.0889)
++#define CV_FACE_TOL 0.996f   // MuJoCo C 3.17 mjFACE_TOL (MuJoCo Warp: cos(0.0889) = 0.99605140; between the two, about
++#define CV_EDGE_TOL 0.0888f  // 5.09 to 5.13 degrees of tilt, C clips face against face and Warp does not); mjEDGE_TOL
+ #define CV_INTERSECT_TOL 0.0000003f
+ #define EPA_NV (10 + 2 * CCD_ITERATIONS)  // polytope vertices (pairs: geom 1, geom 2)
+ #define EPA_NF (6 + 5 * CCD_ITERATIONS)   // faces (MJ_MAX_EPAFACES = 5)
+--- a/src/nablaengine/forest_engine/model_hooks.py	2026-12-09 10:58:51
++++ b/src/nablaengine/forest_engine/model_hooks.py	2026-12-09 10:59:02
+@@ -816,6 +816,8 @@
+     (r"> -1e-10f", "> -1e-15", 2),                                # polygon clip: halfspace (mjMINVAL)
+     (r"t_fabs\(dot\) < 1e-10f \?", "dot == 0.0 ?", 1),             # ... the edge parallel to the clipping plane
+     (r"t > -CV_INTERSECT_TOL && t < 1\.f \+ CV_INTERSECT_TOL", "t >= 0.0 && t <= 1.0", 1),
++    (r"(?<!#define )\bCV_FACE_TOL\b", "0.996", 1),   # mjFACE_TOL, mjEDGE_TOL as doubles
++    (r"(?<!#define )\bCV_EDGE_TOL\b", "0.0888", 1),
+ )
+ 
+ 

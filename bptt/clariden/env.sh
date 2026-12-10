@@ -11,3 +11,6 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 # sm_90 builds hold back two engine features by default (nablaengine.cuda.forest_hold_defines); switched on so the
 # physics is the one of the Lyra (sm_120) runs.
 export DK_FOREST_FREE_GYRO=1 DK_FOREST_CCD_COOP=1
+# Engine = public NablaEngine e1ec350 + the seven contact patches of the nabla-objects branch (bptt/engine_patches).
+# Patch 0005 runs the convex-pair collision forward in double when this is set.
+export DK_CCD_DOUBLE=1
