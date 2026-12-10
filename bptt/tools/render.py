@@ -1,0 +1,143 @@
+"""Videos of a trained policy in the training simulator. Two stages, so that the renderer's GL backend can be chosen
+per process (MUJOCO_GL is read when mujoco is imported):
+
+  python tools/render.py rollout RUN OUT [--episodes 5] [--envs 64] [--seed 1]     episodes of RUN's last policy
+  MUJOCO_GL=egl python tools/render.py render OUT [--size 480 640] [--view AZIMUTH ELEVATION DISTANCE]
+
+rollout writes OUT/rollout.npz (joint positions per control step, goals, outcomes) and OUT/model.mjb; render draws
+them with MuJoCo: the goal pose as a translucent cube (white, green once the success counter is set) and the four
+keypoints as coloured balls on the cube and on the goal. One mp4 and one contact sheet per episode.
+"""
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import numpy as np
+
+COLORS = [(0.95, 0.2, 0.2), (0.95, 0.8, 0.1), (0.2, 0.8, 0.3), (0.8, 0.3, 0.9)]
+
+
+def rollout(a):
+    import jax
+    import mujoco
+    from nablapo.config import resolve
+    from nablapo.core import checkpoint
+    from nablapo.core.trainer import actor_spec_for, jax_setup
+    from nablapo.eval.runner import light_checkpoints
+    from nablapo.nets import actor as actor_net
+    from nablapo.tasks import registry
+    from handplay.task import _actor
+    jax_setup()
+    run, out = Path(a.run), Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    cfg = resolve(run / "config.resolved.toml").config
+    task = registry.get(cfg.task.family)(cfg.task)
+    env = task.make_env()
+    spec = actor_spec_for(env, cfg, task.actor_family)
+    act = _actor(spec, {})
+    cks = dict(light_checkpoints(run))
+    u = max(cks)
+    arrays, meta = checkpoint.read(cks[u])
+    actor = checkpoint.restore(arrays, "actor", actor_net.init(jax.random.PRNGKey(0), spec))
+    tk, sp, n = env.task, env.task.spec, a.envs
+
+    @jax.jit
+    def run_fn(actor, key):
+        s = env.batch_reset(key, n)
+
+        def body(s, _):
+            o, g = env.policy_obs(s)
+            s2 = env.batch_step(s, act(actor, o, g))
+            return s2, (s2.ts.qpos, s2.ts.aux["succ"])
+        s2, (q, succ) = jax.lax.scan(body, s, None, length=env.time_limit)
+        kp, _, pos, rot = sp.errors(tk, s2.ts, tk.frames(s2.ts))
+        return s.ts.qpos, q, succ, s.ts.aux["goal_pos"], s.ts.aux["goal_R"], s.ts.aux["goal_angle"], kp, pos, rot
+    q0, q, succ, gpos, gR, gang, kp, pos, rot = (np.asarray(x) for x in jax.device_get(run_fn(actor, jax.random.PRNGKey(a.seed))))
+    e = a.episodes
+    m = tk.original
+    mujoco.mj_saveModel(m, str(out / "model.mjb"), None)
+    np.savez(out / "rollout.npz", q=np.concatenate([q0[None, :e], q[:, :e]], 0), succ=succ[:, :e], goal_pos=gpos[:e],
+             goal_R=gR[:e].reshape(e, 3, 3), kp=np.asarray(sp.consts(tk)["kp"]), half=task.cfg.half,
+             dt=float(m.opt.timestep) * tk.n_sub)
+    rec = dict(run=str(run), update=u, envs=n, seed=a.seed, success_all=float(succ[-1].mean()),
+               episodes=[dict(success=bool(succ[-1, i] > 0), first_success_step=int(np.argmax(succ[:, i] > 0)) if succ[-1, i] > 0 else None,
+                              goal_angle_deg=float(np.degrees(gang[i])), kp_err_cm=float(100 * kp[i]),
+                              pos_err_cm=float(100 * pos[i]), rot_err_deg=float(np.degrees(rot[i]))) for i in range(e)])
+    (out / "rollout.json").write_text(json.dumps(rec, indent=1))
+    print(json.dumps(rec), flush=True)
+
+
+def add_geom(scn, typ, size, pos, mat, rgba):
+    import mujoco
+    if scn.ngeom >= scn.maxgeom:
+        return
+    mujoco.mjv_initGeom(scn.geoms[scn.ngeom], typ, np.asarray(size, np.float64), np.asarray(pos, np.float64),
+                        np.asarray(mat, np.float64).reshape(9), np.asarray(rgba, np.float32))
+    scn.ngeom += 1
+
+
+def render(a):
+    import imageio
+    import mujoco
+    out = Path(a.out)
+    d = np.load(out / "rollout.npz")
+    q, succ, gpos, gR, kp, half = d["q"], d["succ"], d["goal_pos"], d["goal_R"], d["kp"], float(d["half"])
+    H, W = a.size
+    m = mujoco.MjModel.from_binary_path(str(out / "model.mjb"))
+    m.vis.global_.offheight, m.vis.global_.offwidth = H, W
+    r = mujoco.Renderer(m, H, W)
+    data = mujoco.MjData(m)
+    ob = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "obj")
+    cam = mujoco.MjvCamera()
+    cam.type = mujoco.mjtCamera.mjCAMERA_FREE
+    cam.azimuth, cam.elevation, cam.distance = a.view
+    eye = np.eye(3)
+    fps = int(round(1.0 / float(d["dt"])))
+    T = q.shape[0]
+    for e in range(q.shape[1]):
+        data.qpos[:] = q[0, e]
+        mujoco.mj_forward(m, data)
+        look = 0.5 * (np.array(data.xpos[ob]) + gpos[e])
+        cam.lookat[:] = [look[0], look[1], 0.5 * gpos[e][2] + 0.03]
+        frames = []
+        for t in range(T):
+            data.qpos[:] = q[t, e]
+            mujoco.mj_forward(m, data)
+            r.update_scene(data, cam)
+            done = t > 0 and succ[t - 1, e] > 0
+            add_geom(r.scene, mujoco.mjtGeom.mjGEOM_BOX, [half] * 3, gpos[e], gR[e],
+                     (0.2, 0.9, 0.3, 0.45) if done else (1.0, 1.0, 1.0, 0.3))
+            p, R = np.array(data.xpos[ob]), np.array(data.xmat[ob]).reshape(3, 3)
+            for k, c in enumerate(COLORS):
+                add_geom(r.scene, mujoco.mjtGeom.mjGEOM_SPHERE, [0.007] * 3, p + R @ kp[k], eye, c + (1.0,))
+                add_geom(r.scene, mujoco.mjtGeom.mjGEOM_SPHERE, [0.009] * 3, gpos[e] + gR[e] @ kp[k], eye, c + (0.5,))
+            frames.append(r.render().copy())
+        frames = [frames[0]] * (fps // 2) + frames + [frames[-1]] * (fps // 2)
+        imageio.mimwrite(out / f"episode_{e}.mp4", frames, fps=fps, quality=8, macro_block_size=1)
+        idx = [fps // 2 + int(x) for x in np.linspace(0, T - 1, 6)]
+        imageio.imwrite(out / f"sheet_{e}.png", np.concatenate([frames[i][::2, ::2] for i in idx], 1))
+        print(f"episode {e}: {len(frames)} frames at {fps} fps", flush=True)
+    print("RENDER_OK", flush=True)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest="stage", required=True)
+    p = sub.add_parser("rollout")
+    p.add_argument("run")
+    p.add_argument("out")
+    p.add_argument("--episodes", type=int, default=5)
+    p.add_argument("--envs", type=int, default=64)
+    p.add_argument("--seed", type=int, default=1)
+    p = sub.add_parser("render")
+    p.add_argument("out")
+    p.add_argument("--size", type=int, nargs=2, default=[480, 640])
+    p.add_argument("--view", type=float, nargs=3, default=[115.0, -25.0, 0.8])
+    a = ap.parse_args()
+    (rollout if a.stage == "rollout" else render)(a)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
