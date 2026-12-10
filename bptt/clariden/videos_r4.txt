@@ -1,0 +1,12 @@
+# Round 4 clips: twice slowed, ending 1.5 s after the first success. Close view on the hand; wide view on the arm.
+0 r4a/a90_arm_m video_r4/arm_m --size 720 960 --view 120 -20 0.45 --slow 2 --after 1.5
+0 r4a/a90_arm_m video_r4/arm_m --size 720 960 --view 120 -18 2.3 --lookat -0.55 0 0.3 --slow 2 --after 1.5 --tag _wide
+0 r4a/a90_arm_slab video_r4/arm_slab --size 720 960 --view 120 -20 0.45 --slow 2 --after 1.5
+1 r4s/a90_bar video_r4/bar --size 720 960 --view 120 -20 0.45 --slow 2 --after 1.5
+1 r4s/a90_tower video_r4/tower --size 720 960 --view 120 -20 0.45 --slow 2 --after 1.5
+1 r4s/a90_slab video_r4/slab --size 720 960 --view 120 -20 0.45 --slow 2 --after 1.5
+2 r4s/a90_capsule_long video_r4/capsule_long --size 720 960 --view 120 -20 0.45 --slow 2 --after 1.5
+2 r4s/a90_sphere video_r4/sphere --size 720 960 --view 120 -20 0.45 --slow 2 --after 1.5
+3 r4s/a90_plate video_r4/plate --size 720 960 --view 120 -20 0.45 --slow 2 --after 1.5
+3 r4a/a90_arm_180deg video_r4/arm_180deg --size 720 960 --view 120 -20 0.45 --slow 2 --after 1.5
+3 r4a/a90_arm_sphere video_r4/arm_sphere --size 720 960 --view 120 -20 0.45 --slow 2 --after 1.5

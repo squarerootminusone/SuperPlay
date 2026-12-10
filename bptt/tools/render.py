@@ -98,18 +98,35 @@ def render(a):
     cam.azimuth, cam.elevation, cam.distance = a.view
     eye = np.eye(3)
     fps = int(round(1.0 / float(d["dt"])))
-    T = q.shape[0]
+    oq = int(m.jnt_qposadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, "obj")]) + 3
+    S = max(1, a.slow)                                 # frames per control step: S times slower at the same rate
+
+    def pose(t, e):
+        """qpos at frame t of the slowed clip: linear between control steps, the object's quaternion renormalised."""
+        i, f = divmod(t, S)
+        if f == 0 or i + 1 >= q.shape[0]:
+            return q[min(i, q.shape[0] - 1), e]
+        q0, q1 = q[i, e], np.array(q[i + 1, e])
+        if np.dot(q0[oq:oq + 4], q1[oq:oq + 4]) < 0:
+            q1[oq:oq + 4] *= -1
+        x = q0 + (f / S) * (q1 - q0)
+        x[oq:oq + 4] /= np.linalg.norm(x[oq:oq + 4])
+        return x
     for e in range(q.shape[1]):
+        steps = q.shape[0] - 1
+        if a.after is not None and succ[-1, e] > 0:    # stop the clip a.after seconds after the first success
+            steps = min(steps, int(np.argmax(succ[:, e] > 0)) + 1 + int(round(a.after * fps)))
+        T = steps * S + 1
         data.qpos[:] = q[0, e]
         mujoco.mj_forward(m, data)
         look = 0.5 * (np.array(data.xpos[ob]) + gpos[e])
         cam.lookat[:] = a.lookat if a.lookat else [look[0], look[1], 0.5 * gpos[e][2] + 0.03]
         frames = []
         for t in range(T):
-            data.qpos[:] = q[t, e]
+            data.qpos[:] = pose(t, e)
             mujoco.mj_forward(m, data)
             r.update_scene(data, cam)
-            done = t > 0 and succ[t - 1, e] > 0
+            done = t >= S and succ[t // S - 1, e] > 0
             add_geom(r.scene, gtype, gsize, gpos[e], gR[e] @ gmat,
                      (0.2, 0.9, 0.3, 0.45) if done else (1.0, 1.0, 1.0, 0.3))
             p, R = np.array(data.xpos[ob]), np.array(data.xmat[ob]).reshape(3, 3)
@@ -118,9 +135,9 @@ def render(a):
                 add_geom(r.scene, mujoco.mjtGeom.mjGEOM_SPHERE, [0.009] * 3, gpos[e] + gR[e] @ kp[k], eye, c + (0.5,))
             frames.append(r.render().copy())
         frames = [frames[0]] * (fps // 2) + frames + [frames[-1]] * (fps // 2)
-        imageio.mimwrite(out / f"episode_{e}.mp4", frames, fps=fps, quality=8, macro_block_size=1)
+        imageio.mimwrite(out / f"episode_{e}{a.tag}.mp4", frames, fps=fps, quality=8, macro_block_size=1)
         idx = [fps // 2 + int(x) for x in np.linspace(0, T - 1, 6)]
-        imageio.imwrite(out / f"sheet_{e}.png", np.concatenate([frames[i][::2, ::2] for i in idx], 1))
+        imageio.imwrite(out / f"sheet_{e}{a.tag}.png", np.concatenate([frames[i][::2, ::2] for i in idx], 1))
         print(f"episode {e}: {len(frames)} frames at {fps} fps", flush=True)
     print("RENDER_OK", flush=True)
 
@@ -139,6 +156,9 @@ def main():
     p.add_argument("--size", type=int, nargs=2, default=[480, 640])
     p.add_argument("--view", type=float, nargs=3, default=[115.0, -25.0, 0.8])
     p.add_argument("--lookat", type=float, nargs=3, default=None)
+    p.add_argument("--slow", type=int, default=1, help="slow motion factor (frames between control steps are interpolated)")
+    p.add_argument("--after", type=float, default=None, help="end the clip this many seconds after the first success")
+    p.add_argument("--tag", default="", help="suffix of the output file names")
     a = ap.parse_args()
     (rollout if a.stage == "rollout" else render)(a)
     return 0
