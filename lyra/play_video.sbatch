@@ -21,7 +21,7 @@ timeout ${LIMIT:-500} bash -c "$(declare -f p2p_scratch p2p_run); p2p_run $P2P_P
   --task Isaacsimenvs-Play-Direct-v0 --agent rl_games_sapg_cfg_entry_point --headless --test \
   --checkpoint $P2P_UP/pretrained_policy/model.pth --capture_video --video_interval $((FRAMES + 10)) \
   --video_capture_frames $FRAMES --video_fps 60 env.scene.num_envs=1 agent.params.config.expl_coef_block_size=1 \
-  agent.params.config.player.deterministic=True hydra.run.dir=$OUT/hydra_$SLURM_JOB_ID" 2>&1 \
-  | grep -v "^\[Warning\]\|^$" | grep -n "" | awk -F: -v t0=$SECONDS '$1 <= 60 || /Step|rror|video|Video|Traceback|mp4/' | cut -c1-300 || true
+  agent.params.config.player.deterministic=True hydra.run.dir=$OUT/hydra_$SLURM_JOB_ID" > "$OUT/play_$SLURM_JOB_ID.log" 2>&1 || true
+grep -a -i "^step \|error\|traceback\|exception\|video\|mp4" "$OUT/play_$SLURM_JOB_ID.log" | grep -a -v "^\[Warning\]\|Warning:" | tail -40 | cut -c1-300 || true
 echo "stopped $(date -u +%T) after $SECONDS s"
 ls -la "$OUT/hydra_$SLURM_JOB_ID/videos" 2>/dev/null || echo "no videos"
