@@ -1,0 +1,27 @@
+# Round 1: one change at a time against configs/bptt.toml (1,024 windows of 16 steps, action noise 0.2, action
+# targets with step 0.1, windows continue from the previous end state, backward pass keeps its residuals).
+# <gpu> <name> <key=value ...>
+0 base
+0 seed1 run.seed=1
+0 seed2 run.seed=2
+0 envs512 learner.num_envs=512 learner.targets.batch=2048
+0 envs2048 learner.num_envs=2048 learner.targets.batch=8192
+0 envs4096 learner.num_envs=4096 learner.targets.batch=16384 eval.every=50 run.ckpt_every=50
+1 h8 learner.window.horizon=8
+1 h32 learner.window.horizon=32 eval.every=50 run.ckpt_every=50
+1 h64 learner.window.horizon=64 eval.every=25 run.ckpt_every=25
+1 noise01 learner.window.act_noise=0.1
+1 noise04 learner.window.act_noise=0.4
+1 step003 learner.targets.step_rms=0.03
+2 replay200 learner.collector.replay_steps=200 learner.collector.envs=2048 learner.collector.noise=0.2 sampler.start=uniform
+2 replay1000 learner.collector.replay_steps=1000 learner.collector.envs=4096 learner.collector.noise=0.1 sampler.start=uniform
+2 cotclip3 learner.window.cot_clip=3.0
+2 step03 learner.targets.step_rms=0.3
+2 critic_small learner.critic.hidden=[256,128] learner.critic.state=post learner.critic.norm_source=post
+2 critic_frozen learner.critic.lr=1e-12
+3 reg16 learner.targets.steps=16
+3 nodecay learner.schedule.decay_steps=0
+3 actor_big learner.actor.hidden=[1024,512,256]
+3 muon_mup learner.optim.muon_rms=0.1 learner.optim.mup_scale=true learner.actor.init=mup learner.actor.out_scale=0.0 learner.actor.norm=ln1p learner.critic.init=mup learner.critic.out_scale=0.0 learner.critic.norm=ln1p
+3 direct_step learner.targets.enabled=false learner.optim.global_clip=1.0 learner.optim.elem_clip=0.1 learner.window.cot_clip=3.0
+3 nablamimic learner.num_envs=2048 learner.window.horizon=64 learner.window.act_noise=0.1 learner.window.cot_clip=3.0 learner.targets.step_rms=0.03 learner.targets.batch=16384 learner.collector.replay_steps=1000 learner.collector.envs=4096 learner.collector.noise=0.1 sampler.start=uniform learner.optim.muon_rms=0.1 learner.optim.mup_scale=true learner.actor.init=mup learner.actor.out_scale=0.0 learner.actor.norm=ln1p learner.critic.init=mup learner.critic.out_scale=0.0 learner.critic.norm=ln1p learner.actor.precision=bf16x learner.schedule.warmup_steps=100 eval.every=25 run.ckpt_every=25

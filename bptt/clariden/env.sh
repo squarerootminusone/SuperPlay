@@ -1,0 +1,13 @@
+# Environment of the BPTT ablations on Clariden (GH200, aarch64). Source it inside the uenv (see node.sh), which
+# provides nvcc 12.9 and g++ 14 for the engine's build.
+export HP_ROOT=/iopsstor/scratch/cscs/paulmist/p2p-bptt-20261210
+export HP_CODE=$HP_ROOT/repro/bptt
+export PATH=$HP_ROOT/venv/bin:$PATH
+export NVCC=$(command -v nvcc)
+export PYTHONPATH=$HP_ROOT/NablaEngine/src
+export DK_CACHE_DIR=$HP_ROOT/cache/dk JAX_COMPILATION_CACHE_DIR=$HP_ROOT/cache/jax NABLAPO_JAX_CACHE=$HP_ROOT/cache/jax
+export XLA_PYTHON_CLIENT_PREALLOCATE=false PYTHONNOUSERSITE=1 PYTHONUNBUFFERED=1
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
+# sm_90 builds hold back two engine features by default (nablaengine.cuda.forest_hold_defines); switched on so the
+# physics is the one of the Lyra (sm_120) runs.
+export DK_FOREST_FREE_GYRO=1 DK_FOREST_CCD_COOP=1
