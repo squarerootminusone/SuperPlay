@@ -11,6 +11,10 @@ export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 # sm_90 builds hold back two engine features by default (nablaengine.cuda.forest_hold_defines); switched on so the
 # physics is the one of the Lyra (sm_120) runs.
 export DK_FOREST_FREE_GYRO=1 DK_FOREST_CCD_COOP=1
+# The engine also holds back its wide Cholesky solve (and with it the reuse of the Newton factor) for 36 to 48 DoF on
+# sm_90. Switched on: same physics against MuJoCo C and same gradient check (job 4150488), an update 1.3 to 1.5 times
+# faster and no longer slower once the policy holds the object (job 4150668).
+export DK_FOREST_CHOL_WIDE=1
 # Engine = public NablaEngine e1ec350 + the seven contact patches of the nabla-objects branch (bptt/engine_patches).
 # Patch 0005 runs the convex-pair collision forward in double when this is set.
 export DK_CCD_DOUBLE=1
