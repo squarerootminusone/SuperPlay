@@ -28,7 +28,7 @@ def main():
     root = a[0]
     order = {}
     if arms:
-        for n, l in enumerate(x for x in open(arms) if x.strip() and not x.startswith("#")):
+        for n, l in enumerate(x for x in open(arms) if x.strip() and x[0] not in "#="):
             order[l.split()[1]] = n
     dirs = sorted((d for d in os.listdir(root) if os.path.isdir(root + "/" + d) and d[0] == "a" and "_" in d),
                   key=lambda d: (int(d[1:d.index("_")]), order.get(d[d.index("_") + 1:], 999), d))
