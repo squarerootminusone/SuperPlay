@@ -1,0 +1,8 @@
+# Round 6: does the engine's wide Cholesky solve (DK_FOREST_CHOL_WIDE=1, held back on sm_90 by default) keep the
+# update time flat as the policy learns to hold the object, and does training reach the same success? One node,
+# floating hand and arm, each with the default build and with the wide solve. Recipe of rounds 2-5, 90 degree goals.
+=M learner.optim.muon_rms=0.1 learner.optim.mup_scale=true learner.actor.init=mup learner.actor.out_scale=0.0 learner.actor.norm=ln1p learner.critic.init=mup learner.critic.out_scale=0.0 learner.critic.norm=ln1p
+0 cube_default @M
+1 cube_wide @M %DK_FOREST_CHOL_WIDE=1
+2 arm_default @M task.arm=iiwa14
+3 arm_wide @M task.arm=iiwa14 %DK_FOREST_CHOL_WIDE=1
