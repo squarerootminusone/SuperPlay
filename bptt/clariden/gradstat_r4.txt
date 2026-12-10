@@ -1,0 +1,9 @@
+# Gradient distributions: the arm with and without the recipe, the floating hand, and harder cases.
+0 r4a/a90_arm_m
+0 r4a/a90_arm_bar
+1 r4a/a90_arm_base
+1 r4a/a90_arm_sphere
+2 r4s/a90_cube6
+2 r4s/a90_plate
+3 r4a/a90_arm_180deg
+3 r4a/a90_arm_h32
