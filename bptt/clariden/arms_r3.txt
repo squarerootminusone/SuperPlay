@@ -1,0 +1,32 @@
+# Round 3: nodes at 90 and 180 degree goals (30 degrees is solved within the first evaluations by every arm on @M).
+# @M = Muon, muP initialisation, layer norm (round 1's winner, confirmed on three seeds in round 2).
+=M learner.optim.muon_rms=0.1 learner.optim.mup_scale=true learner.actor.init=mup learner.actor.out_scale=0.0 learner.actor.norm=ln1p learner.critic.init=mup learner.critic.out_scale=0.0 learner.critic.norm=ln1p
+=LN learner.actor.norm=ln1p learner.critic.norm=ln1p
+# seeds, the parts of @M on the harder goal, goals drawn from 0 to the node's angle
+0 m @M
+0 m_seed3 @M run.seed=3
+0 m_seed4 @M run.seed=4
+0 ln_only @LN
+0 ln_muon @LN learner.optim.muon_rms=0.1
+0 m_range @M task.goal_angle_min=0 task.goal_angle_max=@ANG
+# rollout window and batch on @M
+1 m_h4 @M learner.window.horizon=4 eval.every=50 run.ckpt_every=50
+1 m_h8 @M learner.window.horizon=8
+1 m_h32 @M learner.window.horizon=32
+1 m_envs512 @M learner.num_envs=512 learner.targets.batch=2048
+1 m_envs2048 @M learner.num_envs=2048 learner.targets.batch=8192
+1 m_h8_envs512 @M learner.window.horizon=8 learner.num_envs=512 learner.targets.batch=2048
+# replay buffer size on @M, and the rest of NablaMimic's recipe
+2 m_replay200 @M learner.collector.replay_steps=200 learner.collector.envs=2048 learner.collector.noise=0.2 sampler.start=uniform
+2 m_replay1000 @M learner.collector.replay_steps=1000 learner.collector.envs=4096 learner.collector.noise=0.1 sampler.start=uniform
+2 m_replay4000 @M learner.collector.replay_steps=4000 learner.collector.envs=1024 learner.collector.noise=0.2 sampler.start=uniform
+2 m_step003 @M learner.targets.step_rms=0.03
+2 m_bf16 @M learner.actor.precision=bf16x
+2 nm_h16 @M learner.window.act_noise=0.1 learner.window.cot_clip=3.0 learner.targets.step_rms=0.03 learner.collector.replay_steps=1000 learner.collector.envs=4096 learner.collector.noise=0.1 sampler.start=uniform learner.actor.precision=bf16x learner.schedule.warmup_steps=100
+# network sizes, learning rate, target step on @M
+3 m_actor_big @M learner.actor.hidden=[1024,512,256]
+3 m_actor_small @M learner.actor.hidden=[256,128]
+3 m_critic_small @M learner.critic.hidden=[256,128]
+3 m_critic_big @M learner.critic.hidden=[1024,512,256]
+3 m_lr4e4 @M learner.optim.lr=4e-4
+3 m_step03 @M learner.targets.step_rms=0.3

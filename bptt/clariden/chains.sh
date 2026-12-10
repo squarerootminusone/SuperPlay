@@ -5,12 +5,13 @@
 ROUND=$1; ANG=$2
 R=$HP_ROOT/runs/${TAG:-$ROUND}; mkdir -p $R
 H=$(python -c "print(${MIN:-6} / 60)")
-# Macros: a line "=NAME value ..." of the arms file defines @NAME; @ANG2 is twice the node's goal angle.
+# Macros: a line "=NAME value ..." of the arms file defines @NAME; @ANG is the node's goal angle, @ANG2 twice it.
 MACROS=$(grep "^=" clariden/arms_$ROUND.txt)
 expand() {
   local s="$1" k v
   while read -r k v; do [ -n "$k" ] && s=${s//@${k#=}/$v}; done <<< "$MACROS"
-  echo "${s//@ANG2/$((ANG * 2))}"
+  s=${s//@ANG2/$((ANG * 2))}
+  echo "${s//@ANG/$ANG}"
 }
 for g in 0 1 2 3; do
   (
