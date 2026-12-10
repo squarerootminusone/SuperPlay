@@ -1,7 +1,7 @@
 #!/bin/bash
 # gradstat.sh LIST: tools/gradstat.py for the runs listed in clariden/LIST ("<gpu> <run under runs/> [arguments]"),
 # the lines of one GPU in order. Output in runs/gradstat/<run name>.
-R=$HP_ROOT/runs
+R=$HP_ROOT/runs; mkdir -p $R/gradstat
 for g in 0 1 2 3; do
   ( export CUDA_VISIBLE_DEVICES=$g
     grep -v "^#" clariden/$1 | awk -v g=$g '$1 == g' | while read -r _ run args; do
