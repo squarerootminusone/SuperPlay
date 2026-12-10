@@ -90,7 +90,7 @@ def add_arm(root, hand, arm_x, arm_z):
 
 def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_collide=False, kp_lin=20000.0,
             kv_lin=800.0, kp_rot=400.0, kv_rot=20.0, lin_range=(0.35, 0.35, 0.5), rot_range=(0.8, 0.8, 1.6),
-            obj_first=False, shape="box", half_y=0.0, half_z=0.0, arm="", arm_x=-0.8, arm_z=0.0):
+            obj_first=False, shape="box", half_y=0.0, half_z=0.0, arm="", arm_x=-1.1, arm_z=0.0):
     """MJCF text of the scene. The base joints are named base_<x|y|z|rx|ry|rz>, their servos base_a<...>, the object
     body, joint and geom `obj`, the palm site `grasp_site` (from the published model). With arm="iiwa14" the hand
     sits on the flange of a KUKA iiwa 14 (joints joint1..7, servos actuator1..7) in place of the servo base."""

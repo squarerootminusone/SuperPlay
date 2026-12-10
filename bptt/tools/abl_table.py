@@ -66,10 +66,17 @@ def main():
             rec.update(best=round(max(e["success"] for e in ev), 3), success=round(ev[-1]["success"], 3),
                        kp_err_cm=round(ev[-1]["kp_err_cm"], 2), rot_err_deg=round(ev[-1]["rot_err_deg"], 1),
                        lifted=round(ev[-1]["lifted"], 2), regrasps=round(ev[-1]["regrasps"], 1), evals=len(ev))
+        mj = p + "/eval_handplay_mujoco.json"
+        if os.path.exists(mj):
+            r = json.load(open(mj))["results"]
+            r = r[max(r, key=int)]
+            rec.update(mujoco_success=round(r["success"], 3), mujoco_lifted=round(r["lifted"], 2))
         recs.append(rec)
-        print("%-22s %6d %7.1f %7.1f  %-13s %-13s %-13s %5.2f %5.2f %6.2f %6.1f  %s" % (
+        print("%-22s %6d %7.1f %7.1f  %-13s %-13s %-13s %5.2f %5.2f %6.2f %6.1f  %s%s" % (
             d, last["update"], ms, ksps, cells[0], cells[1], cells[2], rec.get("best", float("nan")),
-            rec.get("success", float("nan")), rec.get("kp_err_cm", float("nan")), rec.get("rot_err_deg", float("nan")), state))
+            rec.get("success", float("nan")), rec.get("kp_err_cm", float("nan")), rec.get("rot_err_deg", float("nan")), state,
+            "  lifted %.2f" % rec["lifted"] if "lifted" in rec else "") + (
+            "  mujoco %.2f" % rec["mujoco_success"] if "mujoco_success" in rec else ""))
     if out:
         json.dump(recs, open(out, "w"))
 

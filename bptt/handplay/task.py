@@ -25,7 +25,7 @@ class HandplayConfig(BenchConfig):
                         bitwise=True)
     arm: str = opt("", "arm under the hand in place of the six-joint servo base", choices=("", "iiwa14"),
                    bitwise=True)
-    arm_x: float = opt(-0.8, "arm base position along x, m (the table centre is the origin)", bitwise=True)
+    arm_x: float = opt(-1.1, "arm base position along x, m (the table centre is the origin)", bitwise=True)
     arm_z: float = opt(0.0, "arm base height above the table, m", bitwise=True)
     d_arm: float = opt(0.02, "arm joint target change per step at action 1, rad", bitwise=True)
     reset_arm_noise: float = opt(0.05, "start: arm joint noise, rad", bitwise=True)

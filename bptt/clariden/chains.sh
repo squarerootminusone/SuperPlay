@@ -1,7 +1,8 @@
 #!/bin/bash
 # chains.sh ROUND ANGLE: the arms of clariden/arms_ROUND.txt on this node's four GPUs, one chain per GPU, for goals
 # of ANGLE degrees. Each line of the file: "<gpu> <name> <key=value ...>" (changes against configs/bptt.toml).
-# Environment: MIN (training minutes per arm), UPDATES (cap), EVERY (updates between evaluations).
+# Environment: MIN (training minutes per arm), UPDATES (cap), EVERY (updates between evaluations), MJ=1 (score
+# each arm's last policy in MuJoCo C as well).
 ROUND=$1; ANG=$2
 R=$HP_ROOT/runs/${TAG:-$ROUND}; mkdir -p $R
 H=$(python -c "print(${MIN:-6} / 60)")
@@ -25,6 +26,9 @@ for g in 0 1 2 3; do
         learner.window.remat=false eval.every=${EVERY:-100} run.ckpt_every=${EVERY:-100} run.log_every=25 \
         task.goal_angle_min=$ANG task.goal_angle_max=$ANG $sets > $out.log 2>&1 < /dev/null \
         || echo "ARM_FAILED a${ANG}_$name"
+      # MJ=1: the last policy in MuJoCo C on the source model (64 episodes on the CPU)
+      [ "${MJ:-0}" = 1 ] && { python tools/evalrun.py $out --protocol configs/eval_mujoco.toml > $out.mj.log 2>&1 < /dev/null \
+        || echo "MJ_FAILED a${ANG}_$name"; }
       echo "arm a${ANG}_$name gpu $g $((SECONDS - t0)) s $(date +%T)"
     done
   ) &

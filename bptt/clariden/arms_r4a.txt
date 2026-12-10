@@ -1,0 +1,29 @@
+# Round 4, arm: the Shadow hand on a KUKA iiwa 14 (@A) in place of the servo base, the 6 cm cube, the recipe of
+# rounds 2-3 (@M) unless named. The node's goal angle is 90 degrees.
+=M learner.optim.muon_rms=0.1 learner.optim.mup_scale=true learner.actor.init=mup learner.actor.out_scale=0.0 learner.actor.norm=ln1p learner.critic.init=mup learner.critic.out_scale=0.0 learner.critic.norm=ln1p
+=A task.arm=iiwa14
+=K task.kp_len=0.051
+# the recipe on three seeds, layer norm with Muon only, and the baseline of round 1
+0 arm_m @A @M
+0 arm_m_seed1 @A @M run.seed=1
+0 arm_m_seed2 @A @M run.seed=2
+0 arm_ln_muon @A learner.actor.norm=ln1p learner.critic.norm=ln1p learner.optim.muon_rms=0.1
+0 arm_base @A
+# easier and harder goals, window, batch
+1 arm_30deg @A @M task.goal_angle_min=30 task.goal_angle_max=30
+1 arm_180deg @A @M task.goal_angle_min=180 task.goal_angle_max=180
+1 arm_h8 @A @M learner.window.horizon=8
+1 arm_h32 @A @M learner.window.horizon=32
+1 arm_envs512 @A @M learner.num_envs=512 learner.targets.batch=2048
+# how fast the arm's targets may move, exploration, target step, critic
+2 arm_slow @A @M task.d_arm=0.01
+2 arm_fast @A @M task.d_arm=0.04
+2 arm_noise04 @A @M learner.window.act_noise=0.4
+2 arm_step03 @A @M learner.targets.step_rms=0.3
+2 arm_critic_big @A @M learner.critic.hidden=[1024,512,256]
+# the arm with other objects
+3 arm_bar @A @M @K task.half=0.06 task.half_y=0.02 task.half_z=0.02
+3 arm_cylinder @A @M @K task.shape=cylinder task.half=0.03 task.half_z=0.04
+3 arm_sphere @A @M @K task.shape=sphere task.half=0.03
+3 arm_capsule @A @M @K task.shape=capsule task.half=0.025 task.half_z=0.04
+3 arm_cube4 @A @M @K task.half=0.02

@@ -1,7 +1,7 @@
 """The scene at its start pose, without the engine: compiles the MJCF with MuJoCo, solves the arm's start pose if
 there is an arm, prints the numbers and draws stills from three sides. Runs on a login node (MUJOCO_GL=osmesa).
 
-  python tools/still.py OUT [--arm iiwa14] [--arm-x -0.8] [--arm-z 0] [--shape box] [--half .03] [--half-y 0] [--half-z 0]
+  python tools/still.py OUT [--arm iiwa14] [--arm-x -1.1] [--arm-z 0] [--shape box] [--half .03] [--half-y 0] [--half-z 0]
 """
 import argparse
 import json
@@ -17,7 +17,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("out")
     ap.add_argument("--arm", default="")
-    ap.add_argument("--arm-x", type=float, default=-0.8)
+    ap.add_argument("--arm-x", type=float, default=-1.1)
     ap.add_argument("--arm-z", type=float, default=0.0)
     ap.add_argument("--shape", default="box")
     ap.add_argument("--half", type=float, default=0.03)

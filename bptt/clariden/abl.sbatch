@@ -6,9 +6,11 @@
 #SBATCH --time=00:45:00
 #SBATCH --output=/iopsstor/scratch/cscs/paulmist/p2p-bptt-20261210/logs/%x-%j.out
 # One node per goal angle (ANGLES, default "30 90"), four GPU chains per node (chains.sh). ROUND names the arms
-# file; MIN, UPDATES, EVERY, TAG pass through; CHECKS = checks of the prebuild step (default geom).
+# file (two names: one per node); MIN, UPDATES, EVERY, TAG, MJ pass through; CHECKS = checks of the prebuild step
+# (default geom), PRE_SETS = config changes of the scene it builds.
 D=/iopsstor/scratch/cscs/paulmist/p2p-bptt-20261210; C=$D/repro/bptt
-export MIN UPDATES EVERY TAG
+export MIN UPDATES EVERY TAG MJ PRE_SETS
+rounds=($ROUND)
 nodes=($(scontrol show hostnames "$SLURM_JOB_NODELIST"))
 echo "start $(date +%T) nodes ${nodes[*]} commit $(cat $D/repro/COMMIT 2>/dev/null) round $ROUND min ${MIN:-6}"
 if [ "${COCKPIT_AGENT:-1}" = 1 ] && [ -f "$HOME/.cockpit/agent.py" ]; then
@@ -18,7 +20,8 @@ srun --nodes=1 --ntasks=1 -w "${nodes[0]}" --cpu-bind=none bash $C/clariden/node
 echo "prebuild done $(date +%T)"
 i=0
 for ang in ${ANGLES:-30 90}; do
-  srun --nodes=1 --ntasks=1 -w "${nodes[$i]}" --cpu-bind=none bash $C/clariden/node.sh chains.sh "$ROUND" "$ang" 2>&1 | sed "s/^/[$ang] /" &
+  r=${rounds[$i]:-${rounds[0]}}
+  srun --nodes=1 --ntasks=1 -w "${nodes[$i]}" --cpu-bind=none bash $C/clariden/node.sh chains.sh "$r" "$ang" 2>&1 | sed "s/^/[$r $ang] /" &
   i=$((i + 1))
 done
 wait
