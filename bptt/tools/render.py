@@ -58,7 +58,7 @@ def rollout(a):
     m = tk.original
     mujoco.mj_saveModel(m, str(out / "model.mjb"), None)
     np.savez(out / "rollout.npz", q=np.concatenate([q0[None, :e], q[:, :e]], 0), succ=succ[:, :e], goal_pos=gpos[:e],
-             goal_R=gR[:e].reshape(e, 3, 3), kp=np.asarray(sp.consts(tk)["kp"]), half=task.cfg.half,
+             goal_R=gR[:e].reshape(e, 3, 3), kp=np.asarray(sp.consts(tk)["kp"]), half=sp.consts(tk)["rest_z"],
              dt=float(m.opt.timestep) * tk.n_sub)
     rec = dict(run=str(run), update=u, envs=n, seed=a.seed, success_all=float(succ[-1].mean()),
                episodes=[dict(success=bool(succ[-1, i] > 0), first_success_step=int(np.argmax(succ[:, i] > 0)) if succ[-1, i] > 0 else None,
@@ -89,6 +89,10 @@ def render(a):
     r = mujoco.Renderer(m, H, W)
     data = mujoco.MjData(m)
     ob = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "obj")
+    og = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, "obj")
+    gq = np.zeros(9)
+    mujoco.mju_quat2Mat(gq, m.geom_quat[og])
+    gtype, gsize, gmat = int(m.geom_type[og]), np.array(m.geom_size[og]), gq.reshape(3, 3)
     cam = mujoco.MjvCamera()
     cam.type = mujoco.mjtCamera.mjCAMERA_FREE
     cam.azimuth, cam.elevation, cam.distance = a.view
@@ -99,14 +103,14 @@ def render(a):
         data.qpos[:] = q[0, e]
         mujoco.mj_forward(m, data)
         look = 0.5 * (np.array(data.xpos[ob]) + gpos[e])
-        cam.lookat[:] = [look[0], look[1], 0.5 * gpos[e][2] + 0.03]
+        cam.lookat[:] = a.lookat if a.lookat else [look[0], look[1], 0.5 * gpos[e][2] + 0.03]
         frames = []
         for t in range(T):
             data.qpos[:] = q[t, e]
             mujoco.mj_forward(m, data)
             r.update_scene(data, cam)
             done = t > 0 and succ[t - 1, e] > 0
-            add_geom(r.scene, mujoco.mjtGeom.mjGEOM_BOX, [half] * 3, gpos[e], gR[e],
+            add_geom(r.scene, gtype, gsize, gpos[e], gR[e] @ gmat,
                      (0.2, 0.9, 0.3, 0.45) if done else (1.0, 1.0, 1.0, 0.3))
             p, R = np.array(data.xpos[ob]), np.array(data.xmat[ob]).reshape(3, 3)
             for k, c in enumerate(COLORS):
@@ -134,6 +138,7 @@ def main():
     p.add_argument("out")
     p.add_argument("--size", type=int, nargs=2, default=[480, 640])
     p.add_argument("--view", type=float, nargs=3, default=[115.0, -25.0, 0.8])
+    p.add_argument("--lookat", type=float, nargs=3, default=None)
     a = ap.parse_args()
     (rollout if a.stage == "rollout" else render)(a)
     return 0

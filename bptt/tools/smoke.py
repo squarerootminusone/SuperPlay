@@ -72,7 +72,8 @@ def main():
              float(palm[:, 2].max())], tip_z=[float(tips[..., 2].min()), float(tips[..., 2].max())],
              tip_x_minus_palm_x=float((tips[..., 0] - palm[:, None, 0]).mean()),
              palm_minus_cube_xy=float(np.abs(palm[:, :2] - op[:, :2]).max()), obs_finite=bool(np.isfinite(o).all()),
-             obs_absmax=float(np.abs(o).max()), joints=L["joint_names"], actuators=names)
+             obs_absmax=float(np.abs(o).max()), joints=L["joint_names"], actuators=names, arm_home=c["home"],
+             rest_z=c["rest_z"])
 
     def rollout(s, A):
         def body(s, u):
@@ -151,7 +152,7 @@ def main():
             A = jnp.broadcast_to(jnp.asarray(np.stack(seq))[:, None, :], (len(seq), n, tk.nu))
             s_end, (r, tipc, z) = jax.jit(rollout)(s, A)
             z = np.asarray(z)
-            row = {"down_steps": n_down, "lifted_frac": float((z[-1] > sp.cfg.half + 0.03).mean()),
+            row = {"down_steps": n_down, "lifted_frac": float((z[-1] > c["rest_z"] + 0.03).mean()),
                    "cube_z_end_mean": float(z[-1].mean()), "tips_on_cube_after_close": float(np.asarray(tipc)[n_down + 21].mean()),
                    "reward_mean": float(np.asarray(r).mean())}
             if best is None or row["lifted_frac"] > best[0]["lifted_frac"]:

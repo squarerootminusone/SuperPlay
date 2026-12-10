@@ -1,2 +1,5 @@
 shadow_right_hand.xml is right_hand.xml of MuJoCo Menagerie's shadow_hand (google-deepmind/mujoco_menagerie, commit
 526cc49), Apache License 2.0, unchanged. handplay/scene.py edits it in memory.
+
+iiwa14.xml is iiwa14.xml of MuJoCo Menagerie's kuka_iiwa_14 (google-deepmind/mujoco_menagerie, commit 526cc49),
+BSD 3-Clause (LICENSE.iiwa14), unchanged. handplay/scene.py edits it in memory.

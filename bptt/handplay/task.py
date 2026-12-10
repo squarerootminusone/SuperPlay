@@ -15,7 +15,20 @@ from nablapo.tasks.bench.task import BenchTask
 class HandplayConfig(BenchConfig):
     family: str = opt("handplay", "task family", choices=("handplay",))
     env: str = opt("cube", "object", choices=("cube",), bitwise=True)
-    half: float = opt(0.03, "half edge of the cube, m", bitwise=True)
+    half: float = opt(0.03, "half edge of the cube, m (box: half extent along x; other shapes: radius)", bitwise=True)
+    shape: str = opt("box", "object shape; capsule and roll lie along x, cylinder stands",
+                     choices=("box", "sphere", "capsule", "cylinder", "roll"), bitwise=True)
+    half_y: float = opt(0.0, "box: half extent along y, m (0: as half)", bitwise=True)
+    half_z: float = opt(0.0, "box: half extent along z; capsule, cylinder, roll: half length, m (0: as half)",
+                        bitwise=True)
+    kp_len: float = opt(0.0, "keypoint distance from the object centre along each axis, m (0: half * kp_scale)",
+                        bitwise=True)
+    arm: str = opt("", "arm under the hand in place of the six-joint servo base", choices=("", "iiwa14"),
+                   bitwise=True)
+    arm_x: float = opt(-0.8, "arm base position along x, m (the table centre is the origin)", bitwise=True)
+    arm_z: float = opt(0.0, "arm base height above the table, m", bitwise=True)
+    d_arm: float = opt(0.02, "arm joint target change per step at action 1, rad", bitwise=True)
+    reset_arm_noise: float = opt(0.05, "start: arm joint noise, rad", bitwise=True)
     mass: float = opt(0.1, "cube mass, kg", bitwise=True)
     mu: float = opt(1.0, "sliding friction of table and cube", bitwise=True)
     self_collide: bool = opt(False, "hand parts collide with each other", bitwise=True)
@@ -158,7 +171,8 @@ class EngineEvaluator:
         self.key = jax.random.PRNGKey(int(protocol.get("seed", 1)))
         self.names = ["handplay-cube"]
         act = _actor(actor_spec, protocol)
-        sp, tk, n, half = env.task.spec, env.task, self.n, task.cfg.half
+        sp, tk, n = env.task.spec, env.task, self.n
+        half = sp.consts(tk)["rest_z"]                 # the object's centre height at rest
 
         @jax.jit
         def run(actor, key):
@@ -197,9 +211,9 @@ class MujocoEvaluator:
         self.env, self.n = env, int(protocol.get("envs", 64))
         self.key = jax.random.PRNGKey(int(protocol.get("seed", 1)))
         self.names = ["handplay-cube"]
-        self.half = task.cfg.half
         act = _actor(actor_spec, protocol)
         tk, sp = env.task, env.task.spec
+        self.half = sp.consts(tk)["rest_z"]            # the object's centre height at rest
 
         @jax.jit
         def policy(actor, s):

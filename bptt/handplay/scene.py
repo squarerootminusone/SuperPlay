@@ -14,6 +14,12 @@ from pathlib import Path
 import numpy as np
 
 HAND_XML = Path(__file__).parent / "assets" / "shadow_right_hand.xml"
+ARM_XML = Path(__file__).parent / "assets" / "iiwa14.xml"   # MuJoCo Menagerie's KUKA LBR iiwa 14
+ARM_JOINTS = tuple(f"joint{i}" for i in range(1, 8))
+ARM_ACTS = tuple(f"actuator{i}" for i in range(1, 8))
+FLANGE = "0 0 0.045"                    # the arm's attachment site in link7; the hand's forearm starts there
+LYING = "0.70710678 0 0.70710678 0"     # geom frame with its z axis along the body's x axis
+SHAPES = ("box", "sphere", "capsule", "cylinder", "roll")
 BASE = (("x", "slide", "1 0 0"), ("y", "slide", "0 1 0"), ("z", "slide", "0 0 1"), ("rx", "hinge", "1 0 0"),
         ("ry", "hinge", "0 1 0"), ("rz", "hinge", "0 0 1"))
 TIPS = ("rh_ffdistal", "rh_mfdistal", "rh_rfdistal", "rh_lfdistal", "rh_thdistal")
@@ -24,11 +30,70 @@ THUMB_TIP = dict(type="capsule", size="0.0095 0.011", pos="0 0 0.0155")
 NO_COLLIDE = ("rh_forearm", "rh_wrist", "rh_ffknuckle", "rh_mfknuckle", "rh_rfknuckle", "rh_lfknuckle")
 
 
+def obj_geom(shape, half, half_y=0.0, half_z=0.0):
+    """The object's geom attributes and the height of its centre when it rests on the table. box: half extents
+    (half, half_y, half_z); sphere: radius half; capsule: radius half, lying along x with a cylinder part of half
+    length half_z; cylinder: radius half and half height half_z, standing; roll: the same cylinder lying along x.
+    A zero half_y or half_z means half."""
+    hy, hz = half_y or half, half_z or half
+    assert shape in SHAPES, shape
+    if shape == "box":
+        return f'type="box" size="{half} {hy} {hz}"', hz
+    if shape == "sphere":
+        return f'type="sphere" size="{half}"', half
+    if shape == "capsule":
+        return f'type="capsule" size="{half} {hz}" quat="{LYING}"', half
+    if shape == "cylinder":
+        return f'type="cylinder" size="{half} {hz}"', hz
+    return f'type="cylinder" size="{half} {hz}" quat="{LYING}"', half
+
+
+def add_arm(root, hand, arm_x, arm_z):
+    """Put the published iiwa 14 under the hand: its bodies, joints, inertias and position servos (gain 2000, damping
+    200) as published. Its visual meshes are dropped and its collision spheres only draw the arm (no contacts with
+    the table or the object). The arm links and the hand's forearm are gravity compensated, as the real arm's
+    controller does. Returns the arm's base body."""
+    aroot = ET.parse(ARM_XML).getroot()
+    adef = aroot.find("default").find("default")
+    assert adef.get("class") == "iiwa"
+    for el in list(adef):
+        if el.tag == "material" or el.get("class") == "visual":
+            adef.remove(el)
+    root.find("default").append(adef)
+    base = aroot.find("worldbody").find("body")
+    base.set("pos", f"{arm_x} 0 {arm_z}")
+    link7 = None
+    for body in base.iter("body"):
+        for g in list(body.findall("geom")):
+            if g.get("class") == "visual":
+                body.remove(g)
+                continue
+            g.set("contype", "0")
+            g.set("conaffinity", "0")
+            g.set("group", "0")
+            g.set("rgba", "0.95 0.6 0.1 1")
+        for st in list(body.findall("site")):
+            body.remove(st)
+        if body.get("name") != "base":
+            body.set("gravcomp", "1")
+        if body.get("name") == "link7":
+            link7 = body
+    hand.set("pos", FLANGE)
+    hand.set("quat", "1 0 0 0")
+    hand.set("gravcomp", "1")                          # rigid on link7: one group for the engine's fused bodies
+    link7.append(hand)
+    act = root.find("actuator")
+    for a in list(aroot.find("actuator")):
+        act.append(a)
+    return base
+
+
 def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_collide=False, kp_lin=20000.0,
             kv_lin=800.0, kp_rot=400.0, kv_rot=20.0, lin_range=(0.35, 0.35, 0.5), rot_range=(0.8, 0.8, 1.6),
-            obj_first=False):
+            obj_first=False, shape="box", half_y=0.0, half_z=0.0, arm="", arm_x=-0.8, arm_z=0.0):
     """MJCF text of the scene. The base joints are named base_<x|y|z|rx|ry|rz>, their servos base_a<...>, the object
-    body, joint and geom `obj`, the palm site `grasp_site` (from the published model)."""
+    body, joint and geom `obj`, the palm site `grasp_site` (from the published model). With arm="iiwa14" the hand
+    sits on the flange of a KUKA iiwa 14 (joints joint1..7, servos actuator1..7) in place of the servo base."""
     root = ET.parse(HAND_XML).getroot()
     comp = root.find("compiler")
     comp.attrib.pop("meshdir", None)
@@ -71,31 +136,37 @@ def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_col
             g.set("rgba", "0.85 0.6 0.35 1")
             g.set("group", "0")
     wb.remove(hand)
-    hand.set("pos", "0 0 0")
-    hand.set("quat", MOUNT_QUAT)
-    inert = dict(pos="0 0 0", mass="0.05", diaginertia="1e-4 1e-4 1e-4")
-    top = cur = None
-    for n, typ, ax in BASE:
-        b = ET.Element("body", name=f"base_{n}")
-        ET.SubElement(b, "joint", name=f"base_{n}", type=typ, axis=ax, damping="0", armature="0.01", frictionloss="0")
-        ET.SubElement(b, "inertial", **inert)
-        if cur is None:
-            top = b
-        else:
-            cur.append(b)
-        cur = b
-    cur.append(hand)
+    if arm:
+        assert arm == "iiwa14", arm
+        top = add_arm(root, hand, arm_x, arm_z)
+    else:
+        hand.set("pos", "0 0 0")
+        hand.set("quat", MOUNT_QUAT)
+        inert = dict(pos="0 0 0", mass="0.05", diaginertia="1e-4 1e-4 1e-4")
+        top = cur = None
+        for n, typ, ax in BASE:
+            b = ET.Element("body", name=f"base_{n}")
+            ET.SubElement(b, "joint", name=f"base_{n}", type=typ, axis=ax, damping="0", armature="0.01",
+                          frictionloss="0")
+            ET.SubElement(b, "inertial", **inert)
+            if cur is None:
+                top = b
+            else:
+                cur.append(b)
+            cur = b
+        cur.append(hand)
     wb.append(ET.fromstring('<light pos="0.3 -0.4 1.5" dir="-0.2 0.3 -1" diffuse="0.6 0.6 0.6"/>'))
     wb.append(ET.fromstring(f'<geom name="table" type="plane" size="1 1 0.05" friction="{mu} 0.005 0.0001" '
                             f'contype="0" conaffinity="3" rgba="0.75 0.77 0.8 1"/>'))
     wb.append(top)
     # obj_first: the cube's free joint leads the state (qpos 0:7), as NablaPO's world model requires
+    geom, rest_z = obj_geom(shape, half, half_y, half_z)
     (wb.append if not obj_first else (lambda el: wb.insert(0, el)))(ET.fromstring(
-        f'<body name="obj" pos="0 0 {half}"><freejoint name="obj"/><geom name="obj" type="box" '
-        f'size="{half} {half} {half}" mass="{mass}" condim="3" friction="{mu} 0.005 0.0001" contype="2" '
+        f'<body name="obj" pos="0 0 {rest_z}"><freejoint name="obj"/><geom name="obj" {geom} '
+        f'mass="{mass}" condim="3" friction="{mu} 0.005 0.0001" contype="2" '
         f'conaffinity="1" rgba="0.2 0.5 0.85 1"/></body>'))
     act = root.find("actuator")
-    for (n, typ, _), r in zip(BASE, tuple(lin_range) + tuple(rot_range)):
+    for (n, typ, _), r in zip(() if arm else BASE, tuple(lin_range) + tuple(rot_range)):
         lin = typ == "slide"
         lo = 0.0 if n == "z" else -r                  # the base origin stays above the table
         ET.SubElement(act, "position", name=f"base_a{n}", joint=f"base_{n}", kp=str(kp_lin if lin else kp_rot),
@@ -122,9 +193,11 @@ def layout(m):
     oj = jid("obj")
     hand_q = np.array([m.jnt_qposadr[j] for j in range(m.njnt) if j != oj], np.int32)
     hand_v = np.array([m.jnt_dofadr[j] for j in range(m.njnt) if j != oj], np.int32)
-    base_act = [names.index(f"base_a{n}") for n, _, _ in BASE]
+    arm = jid(ARM_JOINTS[0]) >= 0                      # base_q, base_act: the arm's joints and servos, or the base's
+    base_j = ARM_JOINTS if arm else [f"base_{n}" for n, _, _ in BASE]
+    base_act = [names.index(n) for n in (ARM_ACTS if arm else [f"base_a{n}" for n, _, _ in BASE])]
     return dict(names=names, read=read, obj_q=int(m.jnt_qposadr[oj]), obj_v=int(m.jnt_dofadr[oj]), hand_q=hand_q,
-                hand_v=hand_v, base_q=np.array([m.jnt_qposadr[jid(f"base_{n}")] for n, _, _ in BASE], np.int32),
+                hand_v=hand_v, base_q=np.array([m.jnt_qposadr[jid(n)] for n in base_j], np.int32), arm=arm,
                 base_act=np.array(base_act, np.int32), obj_body=bid("obj"), tip_bodies=[bid(t) for t in TIPS],
                 palm_site=mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, "grasp_site"),
                 joint_names=[mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_JOINT, j) for j in range(m.njnt)])
@@ -136,3 +209,56 @@ def rest(m, L):
     d = mujoco.MjData(m)
     mujoco.mj_forward(m, d)
     return np.array(d.site_xpos[L["palm_site"]]), np.array(d.site_xmat[L["palm_site"]]).reshape(3, 3)
+
+
+def pose0(m, L):
+    """The start pose before noise: qpos0 with the four fingers bent a little and the thumb opposed."""
+    q = np.array(m.qpos0, np.float32)
+    for j in range(m.njnt):
+        a, name = int(m.jnt_qposadr[j]), L["joint_names"][j]
+        if name.endswith("J3") and name[3:5] in ("FF", "MF", "RF", "LF"):
+            q[a] = 0.3
+        if name == "rh_THJ4":
+            q[a] = 1.0
+    return q
+
+
+def arm_home(m, L, q0, pos, mat):
+    """Arm joint angles that put the palm site at pos with orientation mat (3, 3), by least squares inside the joint
+    limits from several starts. Returns the angles, the position error (m) and the orientation error (rad)."""
+    import mujoco
+    from scipy.optimize import least_squares
+    d = mujoco.MjData(m)
+    qa, site = L["base_q"], L["palm_site"]
+    lim = np.array([m.jnt_range[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n)] for n in ARM_JOINTS])
+    mid = np.array([0.0, 0.6, 0.0, -1.6, 0.0, 0.9, 0.0])
+
+    def fk(x):
+        d.qpos[:] = q0
+        d.qpos[qa] = x
+        mujoco.mj_kinematics(m, d)
+        return np.array(d.site_xpos[site]), np.array(d.site_xmat[site]).reshape(3, 3)
+
+    def res(x, seed):
+        p, R = fk(x)
+        return np.concatenate([p - pos, 0.2 * (R - mat).ravel(), 1e-3 * (x - seed)])
+    best = None
+    for s2 in (1.0, -1.0):
+        for s7 in (0.0, 1.57, -1.57, 3.0, -3.0):
+            seed = mid * np.array([1, s2, 1, s2, 1, s2, 1]) + np.array([0, 0, 0, 0, 0, 0, s7])
+            r = least_squares(res, seed, args=(seed,), bounds=(lim[:, 0] + 0.1, lim[:, 1] - 0.1))
+            p, R = fk(r.x)
+            ep = float(np.linalg.norm(p - pos))
+            er = float(np.arccos(np.clip((np.trace(R.T @ mat) - 1) / 2, -1, 1)))
+            margin = float(np.min(np.minimum(r.x - lim[:, 0], lim[:, 1] - r.x)))
+            score = (round(ep + 0.1 * er, 4), -margin)
+            if best is None or score < best[0]:
+                best = (score, r.x, ep, er)
+    return best[1].astype(np.float32), best[2], best[3]
+
+
+def palm_down():
+    """Orientation of the palm site in the scene without an arm (fingers along +x, palm down)."""
+    import mujoco
+    m = mujoco.MjModel.from_xml_string(compose())
+    return rest(m, layout(m))[1]

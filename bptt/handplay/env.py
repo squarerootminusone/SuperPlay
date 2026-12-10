@@ -42,14 +42,16 @@ class HandPlay(Spec):
         self.control_dt, self.time_limit = float(cfg.control_dt), float(cfg.episode_s)
         self.max_reward = float(cfg.w_reach + cfg.w_lift + cfg.w_goal + cfg.w_bonus)
         self.xml = scene.compose(half=cfg.half, mass=cfg.mass, mu=cfg.mu, self_collide=cfg.self_collide,
-                                 obj_first=cfg.obj_first)
+                                 obj_first=cfg.obj_first, shape=cfg.shape, half_y=cfg.half_y, half_z=cfg.half_z,
+                                 arm=cfg.arm, arm_x=cfg.arm_x, arm_z=cfg.arm_z)
         self._c = None
 
     def source(self):
         return self.xml, {}
 
     def notes(self, task):
-        return ["Shadow hand with capsule fingertips; forearm, wrist and knuckle hubs do not collide"]
+        return ["Shadow hand with capsule fingertips; forearm, wrist and knuckle hubs do not collide"] + (
+            ["KUKA iiwa 14 without contacts, gravity compensated"] if self.cfg.arm else [])
 
     # ------------------------------------------------------------------ constants
     def consts(self, env):
@@ -62,23 +64,32 @@ class HandPlay(Spec):
         site0, site_mat = scene.rest(m, L)
         lo, hi = np.array(m.actuator_ctrlrange, np.float32).T
         dscale = np.full(m.nu, cfg.d_fing, np.float32)
-        dscale[L["base_act"][:3]] = cfg.d_lin
-        dscale[L["base_act"][3:]] = cfg.d_rot
-        pose0 = np.array(m.qpos0, np.float32)
+        if L["arm"]:
+            dscale[L["base_act"]] = cfg.d_arm
+        else:
+            dscale[L["base_act"][:3]] = cfg.d_lin
+            dscale[L["base_act"][3:]] = cfg.d_rot
+        pose0 = scene.pose0(m, L)
         qlo, qhi = np.full(m.nq, -np.inf, np.float32), np.full(m.nq, np.inf, np.float32)
         for j in range(m.njnt):
-            a, name = int(m.jnt_qposadr[j]), L["joint_names"][j]
+            a = int(m.jnt_qposadr[j])
             if m.jnt_limited[j]:
                 qlo[a], qhi[a] = m.jnt_range[j]
-            if name.endswith("J3") and name[3:5] in ("FF", "MF", "RF", "LF"):
-                pose0[a] = 0.3
-            if name == "rh_THJ4":
-                pose0[a] = 1.0
+        home = None
+        if L["arm"]:                                   # the palm above the table centre, palm down, as without an arm
+            site0 = np.array([0.0, 0.0, 0.5 * (cfg.hand_z_lo + cfg.hand_z_hi)])
+            site_mat = scene.palm_down()
+            q, ep, er = scene.arm_home(m, L, pose0, site0, site_mat)
+            assert ep < 2e-3 and er < 2e-2, f"no arm pose reaches the start: {ep:.4f} m, {er:.4f} rad"
+            pose0[L["base_q"]] = q
+            home = dict(q=q.tolist(), pos_err=ep, rot_err=er)
         fingers = np.array([a for a in L["hand_q"] if a not in set(L["base_q"].tolist())], np.int32)
         tips = np.zeros((1, 5), np.float32)            # filled at the first step (needs the engine's pair list)
+        rest_z = scene.obj_geom(cfg.shape, cfg.half, cfg.half_y, cfg.half_z)[1]
+        kp = (cfg.kp_len or cfg.half * cfg.kp_scale) * KP
         self._c = dict(L=L, site0=site0.astype(np.float32), palm_normal=site_mat, lo=lo, hi=hi, dscale=dscale,
-                       pose0=pose0, qlo=qlo, qhi=qhi, fingers=fingers, kp=cfg.half * cfg.kp_scale * KP, tips=tips,
-                       read=L["read"], pair_tip=None)
+                       pose0=pose0, qlo=qlo, qhi=qhi, fingers=fingers, kp=kp, tips=tips, rest_z=float(rest_z),
+                       home=home, read=L["read"], pair_tip=None)
         return self._c
 
     def pair_tip(self, env):
@@ -131,14 +142,19 @@ class HandPlay(Spec):
         oxy = rnd.uniform((B, 2), -cfg.obj_xy, cfg.obj_xy)
         yaw = rnd.uniform((B,), -math.pi, math.pi)
         zero = jnp.zeros((B,), F32)
-        opos = jnp.concatenate([oxy, jnp.full((B, 1), cfg.half + 1e-3, F32)], -1)
+        opos = jnp.concatenate([oxy, jnp.full((B, 1), c["rest_z"] + 1e-3, F32)], -1)
         oquat = jnp.stack([jnp.cos(yaw / 2), zero, zero, jnp.sin(yaw / 2)], -1)
         a = L["obj_q"]
         q = q.at[:, a:a + 3].set(opos).at[:, a + 3:a + 7].set(oquat)
-        site = jnp.concatenate([oxy + rnd.uniform((B, 2), -cfg.hand_xy, cfg.hand_xy),
-                                rnd.uniform((B, 1), cfg.hand_z_lo, cfg.hand_z_hi)], -1)
-        base = jnp.concatenate([site - jnp.asarray(c["site0"]), rnd.uniform((B, 3), -0.05, 0.05)], -1)
-        q = q.at[:, jnp.asarray(L["base_q"])].set(base)
+        bq = jnp.asarray(L["base_q"])
+        if L["arm"]:                                   # the arm near its start pose: the palm within a few cm of it
+            an = rnd.uniform((B, len(L["base_q"])), -cfg.reset_arm_noise, cfg.reset_arm_noise)
+            q = q.at[:, bq].set(jnp.clip(q[:, bq] + an, jnp.asarray(c["qlo"])[bq], jnp.asarray(c["qhi"])[bq]))
+        else:
+            site = jnp.concatenate([oxy + rnd.uniform((B, 2), -cfg.hand_xy, cfg.hand_xy),
+                                    rnd.uniform((B, 1), cfg.hand_z_lo, cfg.hand_z_hi)], -1)
+            base = jnp.concatenate([site - jnp.asarray(c["site0"]), rnd.uniform((B, 3), -0.05, 0.05)], -1)
+            q = q.at[:, bq].set(base)
         tgt = jnp.clip(q @ jnp.asarray(c["read"]).T, jnp.asarray(c["lo"]), jnp.asarray(c["hi"]))
         # goal: a point above the table and the start orientation turned by the goal angle about a random axis
         gpos = jnp.concatenate([rnd.uniform((B, 2), -cfg.goal_xy, cfg.goal_xy),
@@ -158,16 +174,17 @@ class HandPlay(Spec):
         """The bookkeeping part of the state after a step (no gradient): servo targets, fingertip contacts, the
         success counter (keypoints within cfg.tol for cfg.hold_steps steps in a row), lift and regrasp counts."""
         cfg, a = self.cfg, s2.aux
+        c_rest = self.consts(env)["rest_z"]
         F = env.frames(s2)
         _, dmax, _, _ = self.errors(env, s2, F)
         z = self.obj_pose(env, F)[0][:, 2]
         sg = jax.lax.stop_gradient
         hold = jnp.where(sg(dmax) < cfg.tol, a["hold"] + 1.0, 0.0)
-        up = (sg(z) > cfg.half + 0.02).astype(F32)
+        up = (sg(z) > c_rest + 0.02).astype(F32)
         tipc = sg(tipc)
         return {**a, "tgt": tgt, "tipc": tipc, "hold": hold,
                 "succ": jnp.maximum(a["succ"], (hold >= cfg.hold_steps).astype(F32)),
-                "lifted": jnp.maximum(a["lifted"], (sg(z) > cfg.half + 0.03).astype(F32)),
+                "lifted": jnp.maximum(a["lifted"], (sg(z) > c_rest + 0.03).astype(F32)),
                 "regrasp": a["regrasp"] + up * jnp.sum(jnp.maximum(tipc - a["tipc"], 0.0), -1)}
 
     def obs(self, env, s, F):
@@ -193,7 +210,7 @@ class HandPlay(Spec):
         d_reach = (jnp.sum(d_tips, -1) + norm(palm - op)) / 6.0
         d_kp, d_max, _, _ = self.errors(env, s2, F)
         gz = s2.aux["goal_pos"][:, 2]
-        lift = jnp.clip((op[:, 2] - cfg.half) / (gz - cfg.half), 0.0, 1.0)
+        lift = jnp.clip((op[:, 2] - c["rest_z"]) / (gz - c["rest_z"]), 0.0, 1.0)
         terms = {"reach": cfg.w_reach * (1.0 - jnp.tanh(d_reach / 0.08)), "lift": cfg.w_lift * lift,
                  "goal": cfg.w_goal * (1.0 - jnp.tanh(d_kp / 0.10)),
                  "bonus": cfg.w_bonus * jnp.exp(-(d_kp / 0.02) ** 2),
