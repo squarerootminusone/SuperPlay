@@ -11,15 +11,17 @@
 # round objects
 1 sphere @M @K task.shape=sphere task.half=0.03
 1 capsule @M @K task.shape=capsule task.half=0.025 task.half_z=0.04
-1 cylinder @M @K task.shape=cylinder task.half=0.03 task.half_z=0.04
-1 roll @M @K task.shape=roll task.half=0.03 task.half_z=0.04
-1 cylinder_small @M @K task.shape=cylinder task.half=0.02 task.half_z=0.03
+1 capsule_long @M @K task.shape=capsule task.half=0.02 task.half_z=0.06
+# cylinders crashed the engine in the check job (illegal memory access); here with its double-precision convex
+# routine, last in the chain
+1 cylinder @M @K task.shape=cylinder task.half=0.03 task.half_z=0.04 %DK_CCD_DOUBLE=1
+1 roll @M @K task.shape=roll task.half=0.03 task.half_z=0.04 %DK_CCD_DOUBLE=1
 # a second seed of five of them
 2 cube6_seed1 @M @K run.seed=1
 2 bar_seed1 @M @K task.half=0.06 task.half_y=0.02 task.half_z=0.02 run.seed=1
 2 sphere_seed1 @M @K task.shape=sphere task.half=0.03 run.seed=1
 2 capsule_seed1 @M @K task.shape=capsule task.half=0.025 task.half_z=0.04 run.seed=1
-2 cylinder_seed1 @M @K task.shape=cylinder task.half=0.03 task.half_z=0.04 run.seed=1
+2 slab_seed1 @M @K task.half=0.04 task.half_y=0.03 task.half_z=0.015 run.seed=1
 # harder to grasp, heavier, more slippery
 3 plate @M @K task.half=0.05 task.half_y=0.05 task.half_z=0.008
 3 tower @M @K task.half=0.02 task.half_y=0.02 task.half_z=0.06

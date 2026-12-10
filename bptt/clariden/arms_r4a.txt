@@ -23,7 +23,7 @@
 2 arm_critic_big @A @M learner.critic.hidden=[1024,512,256]
 # the arm with other objects
 3 arm_bar @A @M @K task.half=0.06 task.half_y=0.02 task.half_z=0.02
-3 arm_cylinder @A @M @K task.shape=cylinder task.half=0.03 task.half_z=0.04
+3 arm_slab @A @M @K task.half=0.04 task.half_y=0.03 task.half_z=0.015
 3 arm_sphere @A @M @K task.shape=sphere task.half=0.03
 3 arm_capsule @A @M @K task.shape=capsule task.half=0.025 task.half_z=0.04
 3 arm_cube4 @A @M @K task.half=0.02
