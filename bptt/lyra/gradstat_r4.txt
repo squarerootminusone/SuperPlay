@@ -1,0 +1,9 @@
+# The runs of clariden/gradstat_r4.txt on two GPUs (Lyra's debug QoS allows two per job), most wanted first.
+0 r4a/a90_arm_m
+1 r4s/a90_cube6
+0 r4a/a90_arm_base
+1 r4a/a90_arm_h32
+0 r4a/a90_arm_180deg
+1 r4a/a90_arm_bar
+0 r4s/a90_plate
+1 r4a/a90_arm_sphere
