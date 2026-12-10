@@ -1,7 +1,7 @@
 # Round 5, node B: seed 2 of the objects on the arm, 11-minute runs of the three slowest objects (two slots each),
 # and three sizes outside round 4's range.
 =M learner.optim.muon_rms=0.1 learner.optim.mup_scale=true learner.actor.init=mup learner.actor.out_scale=0.0 learner.actor.norm=ln1p learner.critic.init=mup learner.critic.out_scale=0.0 learner.critic.norm=ln1p
-=B task.arm=iiwa14 task.kp_len=0.051
+=ARMK task.arm=iiwa14 task.kp_len=0.051
 =CUBE4 task.half=0.02
 =CUBE8 task.half=0.04
 =CUBE10 task.half=0.05
@@ -17,20 +17,20 @@
 =SMALLB task.shape=sphere task.half=0.02
 =CAPS task.shape=capsule task.half=0.025 task.half_z=0.04
 =LCAP task.shape=capsule task.half=0.02 task.half_z=0.06
-0 arm_plate_11min @B @M @PLATE run.hours=0.1833
-0 arm_cube8_seed2 @B @M @CUBE8 run.seed=2
-0 arm_slab_seed2 @B @M @SLAB run.seed=2
-0 arm_bar_seed2 @B @M @BAR run.seed=2
-1 arm_bar_11min @B @M @BAR run.hours=0.1833
-1 arm_sphere_seed2 @B @M @BALL run.seed=2
-1 arm_capsule_seed2 @B @M @CAPS run.seed=2
-1 arm_capsule_long_seed2 @B @M @LCAP run.seed=2
-2 arm_capsule_11min @B @M @CAPS run.hours=0.1833
-2 arm_plate_seed2 @B @M @PLATE run.seed=2
-2 arm_tower_seed2 @B @M @TOWER run.seed=2
-2 arm_cube6_heavy_seed2 @B @M @HEAVY run.seed=2
-3 arm_cube6_slippery_seed2 @B @M @SLIP run.seed=2
-3 arm_sphere_big_seed2 @B @M @BIGB run.seed=2
-3 arm_cube10 @B @M @CUBE10
-3 arm_rod @B @M @ROD
-3 arm_sphere_small @B @M @SMALLB
+0 arm_plate_11min @ARMK @M @PLATE run.hours=0.1833
+0 arm_cube8_seed2 @ARMK @M @CUBE8 run.seed=2
+0 arm_slab_seed2 @ARMK @M @SLAB run.seed=2
+0 arm_bar_seed2 @ARMK @M @BAR run.seed=2
+1 arm_bar_11min @ARMK @M @BAR run.hours=0.1833
+1 arm_sphere_seed2 @ARMK @M @BALL run.seed=2
+1 arm_capsule_seed2 @ARMK @M @CAPS run.seed=2
+1 arm_capsule_long_seed2 @ARMK @M @LCAP run.seed=2
+2 arm_capsule_11min @ARMK @M @CAPS run.hours=0.1833
+2 arm_plate_seed2 @ARMK @M @PLATE run.seed=2
+2 arm_tower_seed2 @ARMK @M @TOWER run.seed=2
+2 arm_cube6_heavy_seed2 @ARMK @M @HEAVY run.seed=2
+3 arm_cube6_slippery_seed2 @ARMK @M @SLIP run.seed=2
+3 arm_sphere_big_seed2 @ARMK @M @BIGB run.seed=2
+3 arm_cube10 @ARMK @M @CUBE10
+3 arm_rod @ARMK @M @ROD
+3 arm_sphere_small @ARMK @M @SMALLB
