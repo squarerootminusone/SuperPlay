@@ -246,6 +246,7 @@ def arm_home(m, L, q0, pos, mat):
     for s2 in (1.0, -1.0):
         for s7 in (0.0, 1.57, -1.57, 3.0, -3.0):
             seed = mid * np.array([1, s2, 1, s2, 1, s2, 1]) + np.array([0, 0, 0, 0, 0, 0, s7])
+            seed = np.clip(seed, lim[:, 0] + 0.15, lim[:, 1] - 0.15)
             r = least_squares(res, seed, args=(seed,), bounds=(lim[:, 0] + 0.1, lim[:, 1] - 0.1))
             p, R = fk(r.x)
             ep = float(np.linalg.norm(p - pos))
