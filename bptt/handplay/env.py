@@ -41,10 +41,25 @@ class HandPlay(Spec):
         self.cfg = cfg
         self.control_dt, self.time_limit = float(cfg.control_dt), float(cfg.episode_s)
         self.max_reward = float(cfg.w_reach + cfg.w_lift + cfg.w_goal + cfg.w_bonus)
-        self.xml = scene.compose(half=cfg.half, mass=cfg.mass, mu=cfg.mu, self_collide=cfg.self_collide,
-                                 obj_first=cfg.obj_first, shape=cfg.shape, half_y=cfg.half_y, half_z=cfg.half_z,
-                                 arm=cfg.arm, arm_x=cfg.arm_x, arm_z=cfg.arm_z)
+        # cfg.sizes: several boxes in one build, each world with its own (the engine's per-world object size and
+        # inertia). The scene then has a cube of the largest half extent, which bounds every world's box.
+        self.sizes = scene.parse_sizes(cfg.sizes) if cfg.sizes else None
+        box = dict(half=cfg.half, shape=cfg.shape, half_y=cfg.half_y, half_z=cfg.half_z)
+        if self.sizes is not None:
+            assert cfg.shape == "box" and not cfg.obj_first, "task.sizes: boxes only, not with the world model"
+            box = dict(half=float(self.sizes.max()), shape="box")
+        self.xml = scene.compose(mass=cfg.mass, mu=cfg.mu, self_collide=cfg.self_collide, obj_first=cfg.obj_first,
+                                 arm=cfg.arm, arm_x=cfg.arm_x, arm_z=cfg.arm_z, **box)
         self._c = None
+
+    def params(self):
+        """The engine's per-world parameters of a build with several box sizes, else None."""
+        if self.sizes is None:
+            return None
+        from nablaengine.params import PhysicsParams
+        return PhysicsParams(("object_size", "body_inertial"), size_geom="obj", inertial_bodies=("obj",),
+                             object_size_max=tuple(float(x) for x in self.sizes.max(0)),
+                             invweight0=self.cfg.invweight)
 
     def source(self):
         return self.xml, {}
@@ -85,11 +100,13 @@ class HandPlay(Spec):
             home = dict(q=q.tolist(), pos_err=ep, rot_err=er)
         fingers = np.array([a for a in L["hand_q"] if a not in set(L["base_q"].tolist())], np.int32)
         tips = np.zeros((1, 5), np.float32)            # filled at the first step (needs the engine's pair list)
-        rest_z = scene.obj_geom(cfg.shape, cfg.half, cfg.half_y, cfg.half_z)[1]
+        # rest_z: the object's centre height at rest (one size); with several sizes it is each world's aux["rest_z"]
+        rest_z = None if self.sizes is not None else float(scene.obj_geom(cfg.shape, cfg.half, cfg.half_y, cfg.half_z)[1])
         kp = (cfg.kp_len or cfg.half * cfg.kp_scale) * KP
+        models = None if self.sizes is None else scene.sized_models(m, self.sizes, cfg.mass)
         self._c = dict(L=L, site0=site0.astype(np.float32), palm_normal=site_mat, lo=lo, hi=hi, dscale=dscale,
-                       pose0=pose0, qlo=qlo, qhi=qhi, fingers=fingers, kp=kp, tips=tips, rest_z=float(rest_z),
-                       home=home, read=L["read"], pair_tip=None)
+                       pose0=pose0, qlo=qlo, qhi=qhi, fingers=fingers, kp=kp, tips=tips, rest_z=rest_z,
+                       home=home, read=L["read"], pair_tip=None, sizes=self.sizes, models=models)
         return self._c
 
     def pair_tip(self, env):
@@ -142,7 +159,16 @@ class HandPlay(Spec):
         oxy = rnd.uniform((B, 2), -cfg.obj_xy, cfg.obj_xy)
         yaw = rnd.uniform((B,), -math.pi, math.pi)
         zero = jnp.zeros((B,), F32)
-        opos = jnp.concatenate([oxy, jnp.full((B, 1), c["rest_z"] + 1e-3, F32)], -1)
+        extra = {}
+        if c["sizes"] is None:
+            rest = jnp.full((B,), c["rest_z"], F32)
+        else:                                          # the sizes in turn along the batch, from a random first one
+            K = len(c["sizes"])
+            oid = (jnp.arange(B) + jnp.floor(rnd.uniform((), 0.0, K)).astype(jnp.int32)) % K
+            size = jnp.asarray(c["sizes"])[oid]
+            rest = size[:, 2]
+            extra = {"osize": size, "oid": oid.astype(F32)}
+        opos = jnp.concatenate([oxy, rest[:, None] + 1e-3], -1)
         oquat = jnp.stack([jnp.cos(yaw / 2), zero, zero, jnp.sin(yaw / 2)], -1)
         a = L["obj_q"]
         q = q.at[:, a:a + 3].set(opos).at[:, a + 3:a + 7].set(oquat)
@@ -167,14 +193,14 @@ class HandPlay(Spec):
         gkp = gpos[:, None, :] + jnp.einsum("bij,kj->bki", Rg, jnp.asarray(c["kp"]))
         aux = {"tgt": tgt, "goal_pos": gpos, "goal_R": Rg.reshape(B, 9), "goal_kp": gkp.reshape(B, 12),
                "goal_angle": ang, "tipc": jnp.zeros((B, 5), F32), "hold": zero, "succ": zero, "lifted": zero,
-               "regrasp": zero}
+               "regrasp": zero, "rest_z": rest, **extra}
         return q, jnp.zeros((B, env.nv), F32), aux
 
     def after(self, env, s2, tgt, tipc):
         """The bookkeeping part of the state after a step (no gradient): servo targets, fingertip contacts, the
         success counter (keypoints within cfg.tol for cfg.hold_steps steps in a row), lift and regrasp counts."""
         cfg, a = self.cfg, s2.aux
-        c_rest = self.consts(env)["rest_z"]
+        c_rest = a["rest_z"]
         F = env.frames(s2)
         _, dmax, _, _ = self.errors(env, s2, F)
         z = self.obj_pose(env, F)[0][:, 2]
@@ -196,11 +222,13 @@ class HandPlay(Spec):
         ov = L["obj_v"]
         kp = self.obj_kp(env, F)
         held = s.qpos @ jnp.asarray(c["read"]).T
+        # several sizes: the policy also sees the box's half extents (in the box's frame, in units of 10 cm)
+        size = {} if c["sizes"] is None else {"obj_size": 10.0 * s.aux["osize"]}
         return {"hand_q": s.qpos[:, hq], "hand_v": 0.1 * s.qvel[:, hv], "tgt_err": s.aux["tgt"] - held,
                 "obj_rel": op - palm, "obj_z": op[:, 2:3], "obj_R": oR[:, :, :2].reshape(-1, 6),
                 "obj_v": jnp.concatenate([s.qvel[:, ov:ov + 3], 0.1 * s.qvel[:, ov + 3:ov + 6]], -1),
                 "tips_rel": (self.tips(env, F) - op[:, None, :]).reshape(-1, 15),
-                "kp_err": (s.aux["goal_kp"].reshape(-1, 4, 3) - kp).reshape(-1, 12)}
+                "kp_err": (s.aux["goal_kp"].reshape(-1, 4, 3) - kp).reshape(-1, 12), **size}
 
     def reward(self, env, s2, action, s, F):
         cfg, c = self.cfg, self.consts(env)
@@ -209,8 +237,8 @@ class HandPlay(Spec):
         d_tips = norm(self.tips(env, F) - op[:, None, :])
         d_reach = (jnp.sum(d_tips, -1) + norm(palm - op)) / 6.0
         d_kp, d_max, _, _ = self.errors(env, s2, F)
-        gz = s2.aux["goal_pos"][:, 2]
-        lift = jnp.clip((op[:, 2] - c["rest_z"]) / (gz - c["rest_z"]), 0.0, 1.0)
+        gz, rest = s2.aux["goal_pos"][:, 2], s2.aux["rest_z"]
+        lift = jnp.clip((op[:, 2] - rest) / (gz - rest), 0.0, 1.0)
         terms = {"reach": cfg.w_reach * (1.0 - jnp.tanh(d_reach / 0.08)), "lift": cfg.w_lift * lift,
                  "goal": cfg.w_goal * (1.0 - jnp.tanh(d_kp / 0.10)),
                  "bonus": cfg.w_bonus * jnp.exp(-(d_kp / 0.02) ** 2),
@@ -227,7 +255,20 @@ class HandTask(EngineTask):
     step, inside the actuators' control ranges; the targets are part of the state (aux["tgt"])."""
 
     def __init__(self, spec, **kw):
-        super().__init__(spec, backend="jax", **kw)
+        self.P = spec.params()
+        if self.P is None:
+            super().__init__(spec, backend="jax", **kw)
+        else:                                          # the engine Task has no argument for per-world parameters
+            from nablaengine import jax_ffi
+            init = jax_ffi.init
+            jax_ffi.init = lambda *a, **k: init(*a, params=self.P, **k)
+            try:
+                super().__init__(spec, backend="jax", **kw)
+            finally:
+                jax_ffi.init = init
+            lay = self.info["com_layout"]
+            self._com = (int(self.info["com_words"]), lay["params.object_size"][0], lay["params.body_inertial"][0])
+            assert lay["params.object_size"][1] == 3 and lay["params.body_inertial"][1] == 7, lay
         self.ctrl_lo, self.ctrl_hi = self.action_low, self.action_high
         self.action_low = -np.ones(self.nu, np.float32)
         self.action_high = np.ones(self.nu, np.float32)
@@ -246,8 +287,43 @@ class HandTask(EngineTask):
         idx = jnp.where(con["valid"] & (con["force_normal"] > 0), con["pair"], T.shape[0] - 1)
         return jnp.max(T[idx], 1)
 
+    def com(self, state):
+        """The engine's per-world input row: each world's box half extents, mass and principal moments (zero COM
+        offsets), at the columns the build names; None for a build without per-world parameters."""
+        if self.P is None:
+            return None
+        W, o_size, o_inert = self._com
+        size = jax.lax.stop_gradient(state.aux["osize"])
+        B, mass = size.shape[0], float(self.spec.cfg.mass)
+        x, y, z = size[:, 0] ** 2, size[:, 1] ** 2, size[:, 2] ** 2
+        inert = jnp.stack([jnp.full((B,), mass, F32), mass / 3.0 * (y + z), mass / 3.0 * (x + z),
+                           mass / 3.0 * (x + y)], -1)
+        com = jnp.zeros((B, W), F32)
+        return com.at[:, o_size:o_size + 3].set(size).at[:, o_inert:o_inert + 4].set(inert)
+
+    def physics(self, qpos, qvel, warm, ctrl, substeps, contacts=False, com=None):
+        """As the engine Task's, with the per-world input row com (None: the Task's own, zeros)."""
+        if com is None:
+            assert self.P is None, "a build with per-world sizes needs the com row"
+            return super().physics(qpos, qvel, warm, ctrl, substeps, contacts=contacts)
+        from nablaengine.envs.env import MAX_SUBSTEPS
+        fr = jnp.ones((qpos.shape[0],), F32)
+        left, con = int(substeps), None
+        while left:
+            k = min(left, MAX_SUBSTEPS)
+            if contacts and k == left:
+                qpos, qvel, warm, ctab = self._ffi.step(qpos, qvel, warm, ctrl, fr, com, iterations=self.iterations,
+                                                        substeps=k, contacts=True)
+                con = {key: jax.lax.stop_gradient(v) for key, v in self._ffi.contact_table(ctab).items()}
+            else:
+                qpos, qvel, warm = self._ffi.step(qpos, qvel, warm, ctrl, fr, com, iterations=self.iterations,
+                                                  substeps=k)
+            left -= k
+        return (qpos, qvel, warm, con) if contacts else (qpos, qvel, warm)
+
     def step(self, state, action):
         tgt = self.targets(state, action)
-        q, v, w, con = self.physics(state.qpos, state.qvel, state.warm, tgt, self.n_sub * self.refine, contacts=True)
+        q, v, w, con = self.physics(state.qpos, state.qvel, state.warm, tgt, self.n_sub * self.refine, contacts=True,
+                                    com=self.com(state))
         s2 = self._attach(TaskState(q, v, w, state.t + 1, state.aux))
         return self._attach(s2._replace(aux=self.spec.after(self, s2, tgt, self.tip_contacts(con))), s2)

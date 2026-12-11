@@ -24,6 +24,7 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--checks", default="geom,mujoco,speed,script,grad")
     ap.add_argument("--set", nargs="+", default=[])
+    ap.add_argument("--envs", type=int, nargs="+", default=[1024, 4096], help="batch sizes of the forward speed check")
     a = ap.parse_args()
     import jax
     import jax.numpy as jnp
@@ -50,7 +51,9 @@ def main():
     L = c["L"]
     emit("build", seconds=round(time.time() - t0, 1), nq=tk.nq, nv=tk.nv, nu=tk.nu, npair=int(tk.model.npair),
          obs_dim=tk.obs_dim, iterations=tk.iterations, n_sub=tk.n_sub, time_limit=tk.time_limit,
-         info={k: str(v) for k, v in tk.info.items() if k in ("engine", "version", "arch", "maxcon", "nefc")})
+         info={k: str(v) for k, v in tk.info.items() if k in ("engine", "version", "arch", "maxcon", "nefc",
+                                                                "com_words", "com_layout")},
+         sizes=None if c["sizes"] is None else np.round(c["sizes"], 4).tolist())
     checks = a.checks.split(",")
     key = jax.random.PRNGKey(0)
     names = L["names"]
@@ -84,12 +87,15 @@ def main():
 
     if "mujoco" in checks:
         import mujoco
-        n, T = 8, 50
+        n, T = (8 if c["models"] is None else 4 * len(c["models"])), 50
         s = env.batch_reset(jax.random.fold_in(key, 1), n)
         A = 0.5 * jax.random.normal(jax.random.fold_in(key, 2), (T, n, tk.nu))
         m = tk.original
         step = jax.jit(lambda s, u: (env.batch_step(s, u), tk.targets(s.ts, env.applied(u))))
-        datas = [mujoco.MjData(m) for _ in range(n)]
+        # several sizes: each world against the copy of the model with its box; the differences per size
+        oid = np.zeros(n, int) if c["models"] is None else np.asarray(s.ts.aux["oid"]).astype(int)
+        ms = [m] * n if c["models"] is None else [c["models"][k] for k in oid]
+        datas = [mujoco.MjData(mi) for mi in ms]
         q0, v0 = np.array(s.ts.qpos, np.float64), np.array(s.ts.qvel, np.float64)
         for i, d in enumerate(datas):
             d.qpos[:], d.qvel[:] = q0[i], v0[i]
@@ -99,12 +105,14 @@ def main():
             u = np.asarray(tgt, np.float64)
             for i, d in enumerate(datas):
                 d.ctrl[:] = u[i]
-                mujoco.mj_step(m, d, tk.n_sub)
+                mujoco.mj_step(ms[i], d, tk.n_sub)
             qe = np.asarray(s2.ts.qpos)
             qm = np.stack([d.qpos for d in datas])
             oq = L["obj_q"]
             if t in (0, 4, 19, 49):
-                rows.append({"step": t + 1, "cube_pos_diff_mm": float(1e3 * np.abs(qe[:, oq:oq + 3] - qm[:, oq:oq + 3]).max()),
+                dpos = 1e3 * np.abs(qe[:, oq:oq + 3] - qm[:, oq:oq + 3]).max(1)
+                rows.append({"step": t + 1, "cube_pos_diff_mm": float(dpos.max()),
+                             "by_size_mm": [round(float(dpos[oid == k].max()), 4) for k in sorted(set(oid.tolist()))],
                              "hand_joint_diff_max": float(np.abs(qe[:, L["hand_q"]] - qm[:, L["hand_q"]]).max()),
                              "ncon_mujoco": float(np.mean([d.ncon for d in datas]))})
             s = s2
@@ -112,7 +120,7 @@ def main():
 
     if "speed" in checks:
         rows = []
-        for n in (1024, 4096):
+        for n in a.envs:
             s = env.batch_reset(jax.random.fold_in(key, 3), n)
             A = 0.3 * jax.random.normal(jax.random.fold_in(key, 4), (20, n, tk.nu))
             f = jax.jit(rollout)
@@ -152,7 +160,7 @@ def main():
             A = jnp.broadcast_to(jnp.asarray(np.stack(seq))[:, None, :], (len(seq), n, tk.nu))
             s_end, (r, tipc, z) = jax.jit(rollout)(s, A)
             z = np.asarray(z)
-            row = {"down_steps": n_down, "lifted_frac": float((z[-1] > c["rest_z"] + 0.03).mean()),
+            row = {"down_steps": n_down, "lifted_frac": float((z[-1] > np.asarray(s.ts.aux["rest_z"]) + 0.03).mean()),
                    "cube_z_end_mean": float(z[-1].mean()), "tips_on_cube_after_close": float(np.asarray(tipc)[n_down + 21].mean()),
                    "reward_mean": float(np.asarray(r).mean())}
             if best is None or row["lifted_frac"] > best[0]["lifted_frac"]:

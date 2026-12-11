@@ -48,6 +48,41 @@ def obj_geom(shape, half, half_y=0.0, half_z=0.0):
     return f'type="cylinder" size="{half} {hz}" quat="{LYING}"', half
 
 
+def parse_sizes(text):
+    """Box half extents of several objects, "30x30x30+40x30x15" (mm, one object per '+'), as (K, 3) in metres."""
+    s = np.array([[float(v) for v in t.split("x")] for t in text.split("+")], np.float32) * 1e-3
+    assert s.ndim == 2 and s.shape[1] == 3 and (s > 0).all(), text
+    return s
+
+
+def box_inertia(mass, size):
+    """Principal moments of a uniform box of half extents size (..., 3) about its centre, in its own axes."""
+    x, y, z = size[..., 0] ** 2, size[..., 1] ** 2, size[..., 2] ** 2
+    return mass / 3.0 * np.stack([y + z, x + z, x + y], -1)
+
+
+def sized_models(m, sizes, mass):
+    """Copies of the compiled scene whose object box has each of the half extents sizes (K, 3), with the box's own
+    inertia and MuJoCo's derived constants (the models MuJoCo C steps for the worlds of a build with per-world
+    sizes). The scene must have been compiled with a cube, so that the object's inertial frame is its body frame."""
+    import copy
+    import mujoco
+    g = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, "obj")
+    b = int(m.geom_bodyid[g])
+    assert np.allclose(m.body_iquat[b], [1, 0, 0, 0]) and np.allclose(m.body_ipos[b], 0)
+    out = []
+    for s in np.asarray(sizes, np.float64):
+        mk = copy.deepcopy(m)
+        mk.geom_size[g] = s
+        mk.geom_rbound[g] = float(np.linalg.norm(s))
+        mk.geom_aabb[g] = np.concatenate([np.zeros(3), s])
+        mk.body_mass[b] = mass
+        mk.body_inertia[b] = box_inertia(mass, s)
+        mujoco.mj_setConst(mk, mujoco.MjData(mk))
+        out.append(mk)
+    return out
+
+
 def add_arm(root, hand, arm_x, arm_z):
     """Put the published iiwa 14 under the hand: its bodies, joints, inertias and position servos (gain 2000, damping
     200) as published. Its visual meshes are dropped and its collision spheres only draw the arm (no contacts with

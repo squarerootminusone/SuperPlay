@@ -21,6 +21,12 @@ class HandplayConfig(BenchConfig):
     half_y: float = opt(0.0, "box: half extent along y, m (0: as half)", bitwise=True)
     half_z: float = opt(0.0, "box: half extent along z; capsule, cylinder, roll: half length, m (0: as half)",
                         bitwise=True)
+    sizes: str = opt("", "several boxes in one training, each world with its own: half extents in mm, "
+                     "'30x30x30+40x30x15' (the policy then also sees the size; half, half_y, half_z are unused)",
+                     bitwise=True)
+    invweight: str = opt("per_world", "with sizes: the engine's constraint inverse weights, per world as MuJoCo's "
+                         "mj_setConst (per_world), from each world's mass only, or the build model's",
+                         choices=("per_world", "per_world_mass", "model"), bitwise=True)
     kp_len: float = opt(0.0, "keypoint distance from the object centre along each axis, m (0: half * kp_scale)",
                         bitwise=True)
     arm: str = opt("", "arm under the hand in place of the six-joint servo base", choices=("", "iiwa14"),
@@ -158,7 +164,10 @@ def summary(m):
             "pos_err_cm": 100 * f(m["pos_end"]), "rot_err_deg": float(np.degrees(np.mean(m["rot_end"]))),
             "rot_err_deg_lifted": float(np.degrees(np.mean(m["rot_end"][lifted]))) if lifted.any() else None,
             "regrasps": f(m["regrasp"]), "tips_on_cube": f(m["tips_mean"]), "return": f(m["ret"]),
-            "return_std": float(np.std(m["ret"])), "alive_frac": f(m["alive"]), "episodes": n}
+            "return_std": float(np.std(m["ret"])), "alive_frac": f(m["alive"]), "episodes": n,
+            # several sizes: success per size, in the order of task.sizes
+            **({f"success_obj{k}": f(m["succ"][m["oid"] == k]) for k in np.unique(m["oid"]).astype(int)}
+               if "oid" in m else {})}
 
 
 class EngineEvaluator:
@@ -172,7 +181,6 @@ class EngineEvaluator:
         self.names = ["handplay-cube"]
         act = _actor(actor_spec, protocol)
         sp, tk, n = env.task.spec, env.task, self.n
-        half = sp.consts(tk)["rest_z"]                 # the object's centre height at rest
 
         @jax.jit
         def run(actor, key):
@@ -193,8 +201,9 @@ class EngineEvaluator:
             kp, _, pos, rot = sp.errors(tk, s.ts, F)
             a = s.ts.aux
             return dict(succ=a["succ"], lifted=a["lifted"], regrasp=a["regrasp"], kp_end=kp, pos_end=pos, rot_end=rot,
-                        z_end=sp.obj_pose(tk, F)[0][:, 2], z_lift=jnp.full(n, half + 0.03), ret=ret,
-                        alive=alive.astype(jnp.float32), tips_mean=tips / env.time_limit)
+                        z_end=sp.obj_pose(tk, F)[0][:, 2], z_lift=a["rest_z"] + 0.03, ret=ret,
+                        alive=alive.astype(jnp.float32), tips_mean=tips / env.time_limit,
+                        **({"oid": a["oid"]} if "oid" in a else {}))
         self.fn = run
 
     def evaluate(self, actor):
@@ -213,7 +222,6 @@ class MujocoEvaluator:
         self.names = ["handplay-cube"]
         act = _actor(actor_spec, protocol)
         tk, sp = env.task, env.task.spec
-        self.half = sp.consts(tk)["rest_z"]            # the object's centre height at rest
 
         @jax.jit
         def policy(actor, s):
@@ -245,7 +253,9 @@ class MujocoEvaluator:
         c = tk.spec.consts(tk)
         ob, tips = c["L"]["obj_body"], c["L"]["tip_bodies"]
         s = jax.jit(lambda k: env.batch_reset(k, n))(self.key)
-        datas = [mujoco.MjData(m) for _ in range(n)]
+        # several sizes: each world on the copy of the model with its box
+        ms = [m] * n if c["models"] is None else [c["models"][int(k)] for k in np.asarray(s.ts.aux["oid"])]
+        datas = [mujoco.MjData(mi) for mi in ms]
         q, v = np.array(s.ts.qpos, np.float64), np.array(s.ts.qvel, np.float64)
         for i, d in enumerate(datas):
             d.qpos[:], d.qvel[:] = q[i], v[i]
@@ -257,14 +267,14 @@ class MujocoEvaluator:
             tipc = np.zeros((n, 5), np.float32)
             for i, d in enumerate(datas):
                 d.ctrl[:] = u[i]
-                mujoco.mj_step(m, d, tk.n_sub)
+                mujoco.mj_step(ms[i], d, tk.n_sub)
                 q[i], v[i] = d.qpos, d.qvel
                 for j in range(d.ncon):
                     con = d.contact[j]
                     b1, b2 = int(m.geom_bodyid[con.geom[0]]), int(m.geom_bodyid[con.geom[1]])
                     other = b1 if b2 == ob else b2 if b1 == ob else -1
                     if other in tips:
-                        mujoco.mj_contactForce(m, d, j, f6)
+                        mujoco.mj_contactForce(ms[i], d, j, f6)
                         if f6[0] > 0:
                             tipc[i, tips.index(other)] = 1.0
             s, r, term = self.after(s, jnp.asarray(q, jnp.float32), jnp.asarray(v, jnp.float32), tgt,
@@ -275,5 +285,6 @@ class MujocoEvaluator:
         kp, pos, rot, z = (np.asarray(x) for x in self.final(s))
         a = {k: np.asarray(x) for k, x in s.ts.aux.items()}
         return summary(dict(succ=a["succ"], lifted=a["lifted"], regrasp=a["regrasp"], kp_end=kp, pos_end=pos,
-                            rot_end=rot, z_end=z, z_lift=np.full(n, self.half + 0.03), ret=ret,
-                            alive=alive.astype(np.float32), tips_mean=tsum / env.time_limit))
+                            rot_end=rot, z_end=z, z_lift=a["rest_z"] + 0.03, ret=ret,
+                            alive=alive.astype(np.float32), tips_mean=tsum / env.time_limit,
+                            **({"oid": a["oid"]} if "oid" in a else {})))
