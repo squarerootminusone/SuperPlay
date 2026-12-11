@@ -9,7 +9,7 @@
 # file (two names: one per node); MIN, UPDATES, EVERY, TAG, MJ pass through; CHECKS = checks of the prebuild step
 # (default geom), PRE_SETS = config changes of the scene it builds.
 D=/iopsstor/scratch/cscs/paulmist/p2p-bptt-20261210; C=$D/repro/bptt
-export MIN UPDATES EVERY TAG MJ PRE_SETS
+export MIN UPDATES EVERY TAG MJ MJ_PROTO PRE_SETS
 rounds=($ROUND)
 nodes=($(scontrol show hostnames "$SLURM_JOB_NODELIST"))
 echo "start $(date +%T) nodes ${nodes[*]} commit $(cat $D/repro/COMMIT 2>/dev/null) round $ROUND min ${MIN:-6}"

@@ -27,6 +27,7 @@ class HandplayConfig(BenchConfig):
     invweight: str = opt("per_world", "with sizes: the engine's constraint inverse weights, per world as MuJoCo's "
                          "mj_setConst (per_world), from each world's mass only, or the build model's",
                          choices=("per_world", "per_world_mass", "model"), bitwise=True)
+    size_obs: bool = opt(True, "with sizes: the policy and the critic see the box's half extents", bitwise=True)
     kp_len: float = opt(0.0, "keypoint distance from the object centre along each axis, m (0: half * kp_scale)",
                         bitwise=True)
     arm: str = opt("", "arm under the hand in place of the six-joint servo base", choices=("", "iiwa14"),

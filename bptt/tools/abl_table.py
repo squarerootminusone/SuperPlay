@@ -62,6 +62,14 @@ def main():
                 cells.append("%4d / %5.1f" % (hit["wall_s"], m))
             else:
                 cells.append("   - /     -")
+        objs = sorted((k for k in (ev[-1] if ev else {}) if k.startswith("success_obj")), key=lambda k: int(k[11:]))
+        if objs:                                       # several sizes: per size, and the worst size over time
+            rec["success_by_obj"] = [round(ev[-1][k], 3) for k in objs]
+            for thr in (0.8, 0.95):
+                hit = next((e for e in ev if min(e[k] for k in objs) >= thr), None)
+                if hit:
+                    rec["sec_to_%d_worst" % round(100 * thr)] = round(hit["wall_s"])
+                    rec["msteps_to_%d_worst" % round(100 * thr)] = round((hit["update"] + 1) * per / 1e6, 1)
         if ev:
             rec.update(best=round(max(e["success"] for e in ev), 3), success=round(ev[-1]["success"], 3),
                        kp_err_cm=round(ev[-1]["kp_err_cm"], 2), rot_err_deg=round(ev[-1]["rot_err_deg"], 1),
@@ -71,12 +79,17 @@ def main():
             r = json.load(open(mj))["results"]
             r = r[max(r, key=int)]
             rec.update(mujoco_success=round(r["success"], 3), mujoco_lifted=round(r["lifted"], 2))
+            if objs:
+                rec["mujoco_by_obj"] = [round(r[k], 3) for k in objs if k in r]
         recs.append(rec)
         print("%-22s %6d %7.1f %7.1f  %-13s %-13s %-13s %5.2f %5.2f %6.2f %6.1f  %s%s" % (
             d, last["update"], ms, ksps, cells[0], cells[1], cells[2], rec.get("best", float("nan")),
             rec.get("success", float("nan")), rec.get("kp_err_cm", float("nan")), rec.get("rot_err_deg", float("nan")), state,
             "  lifted %.2f" % rec["lifted"] if "lifted" in rec else "") + (
-            "  mujoco %.2f" % rec["mujoco_success"] if "mujoco_success" in rec else ""))
+            "  mujoco %.2f" % rec["mujoco_success"] if "mujoco_success" in rec else "") + (
+            "  sizes %s  worst 80%% %s s, 95%% %s s" % (" ".join("%.2f" % x for x in rec["success_by_obj"]),
+                                                     rec.get("sec_to_80_worst", "-"), rec.get("sec_to_95_worst", "-"))
+            if objs else ""))
     if out:
         json.dump(recs, open(out, "w"))
 

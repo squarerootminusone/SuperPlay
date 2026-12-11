@@ -223,7 +223,7 @@ class HandPlay(Spec):
         kp = self.obj_kp(env, F)
         held = s.qpos @ jnp.asarray(c["read"]).T
         # several sizes: the policy also sees the box's half extents (in the box's frame, in units of 10 cm)
-        size = {} if c["sizes"] is None else {"obj_size": 10.0 * s.aux["osize"]}
+        size = {"obj_size": 10.0 * s.aux["osize"]} if c["sizes"] is not None and self.cfg.size_obs else {}
         return {"hand_q": s.qpos[:, hq], "hand_v": 0.1 * s.qvel[:, hv], "tgt_err": s.aux["tgt"] - held,
                 "obj_rel": op - palm, "obj_z": op[:, 2:3], "obj_R": oR[:, :, :2].reshape(-1, 6),
                 "obj_v": jnp.concatenate([s.qvel[:, ov:ov + 3], 0.1 * s.qvel[:, ov + 3:ov + 6]], -1),

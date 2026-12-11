@@ -1,0 +1,6 @@
+name = "handplay_engine"
+help = "the deterministic policy in NablaEngine from table starts, one 4 s episode, 1,024 episodes"
+family = "handplay"
+physics = "engine"
+envs = 1024
+seed = 1
