@@ -8,10 +8,10 @@
 =EV eval.protocol=configs/eval_engine_1024.toml
 =S4 task.sizes=20x20x20+30x30x30+40x40x40+40x30x15
 =S8 task.sizes=20x20x20+30x30x30+40x40x40+40x30x15+60x20x20+20x20x60+50x50x8+50x50x50
-=E4K learner.num_envs=4096 learner.targets.batch=16384
-=E8K learner.num_envs=8192 learner.targets.batch=32768 eval.every=10 run.ckpt_every=10
-=E16K learner.num_envs=16384 learner.targets.batch=65536 eval.every=5 run.ckpt_every=5
-=XSTEP learner.num_envs=4096 learner.targets.steps=32 learner.critic.minibatches=16
+=E4K learner.num_envs=4096 learner.targets.batch=16384 eval.every=25 run.ckpt_every=25
+=E8K learner.num_envs=8192 learner.targets.batch=32768 eval.every=12 run.ckpt_every=12
+=E16K learner.num_envs=16384 learner.targets.batch=65536 eval.every=6 run.ckpt_every=6
+=XSTEP learner.num_envs=4096 learner.targets.steps=32 learner.critic.minibatches=16 eval.every=25 run.ckpt_every=25
 =LONG run.hours=0.1667
 =K task.kp_len=0.051 task.cone=pyramidal
 0 m4_e1024 @M @K @EV @S4

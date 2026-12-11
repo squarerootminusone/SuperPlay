@@ -1,15 +1,17 @@
-# Round 7, node 2: the same on the KUKA arm. Single boxes on the arm are in round 5 (three seeds, the slower
-# solver: compare by simulator steps); four of them are repeated here with the fast solver for wall-clock times.
+# Round 7, node 2: the same on the KUKA arm. The arm scene has more than 32 bodies, where the engine's per-world
+# body inertia does not build: every box here has its own size and mass but the inertia of a 6 cm cube
+# (task.inertia=fixed). The single boxes of the comparison are built the same way (a list of one size).
 =M learner.optim.muon_rms=0.1 learner.optim.mup_scale=true learner.actor.init=mup learner.actor.out_scale=0.0 learner.actor.norm=ln1p learner.critic.init=mup learner.critic.out_scale=0.0 learner.critic.norm=ln1p
 =EV eval.protocol=configs/eval_engine_1024.toml
 =S4 task.sizes=20x20x20+30x30x30+40x40x40+40x30x15
 =S8 task.sizes=20x20x20+30x30x30+40x40x40+40x30x15+60x20x20+20x20x60+50x50x8+50x50x50
-=E4K learner.num_envs=4096 learner.targets.batch=16384
-=E8K learner.num_envs=8192 learner.targets.batch=32768 eval.every=10 run.ckpt_every=10
-=E16K learner.num_envs=16384 learner.targets.batch=65536 eval.every=5 run.ckpt_every=5
-=XSTEP learner.num_envs=4096 learner.targets.steps=32 learner.critic.minibatches=16
+=E4K learner.num_envs=4096 learner.targets.batch=16384 eval.every=25 run.ckpt_every=25
+=E8K learner.num_envs=8192 learner.targets.batch=32768 eval.every=12 run.ckpt_every=12
+=E16K learner.num_envs=16384 learner.targets.batch=65536 eval.every=6 run.ckpt_every=6
+=XSTEP learner.num_envs=4096 learner.targets.steps=32 learner.critic.minibatches=16 eval.every=25 run.ckpt_every=25
 =LONG run.hours=0.1667
-=K task.arm=iiwa14 task.kp_len=0.051 task.cone=pyramidal
+=K task.arm=iiwa14 task.kp_len=0.051 task.cone=pyramidal task.inertia=fixed
+=ONE task.size_obs=false task.sizes=
 0 arm_m4_e1024 @M @K @EV @S4
 0 arm_m4_e4096 @M @K @EV @S4 @E4K
 0 arm_m4_e4096_more @M @K @EV @S4 @XSTEP
@@ -21,8 +23,8 @@
 2 arm_m8_e16384 @M @K @EV @S8 @E16K @LONG
 2 arm_m8_e8192_seed1 @M @K @EV @S8 @E8K @LONG run.seed=1
 2 arm_m8_e8192_nosize @M @K @EV @S8 @E8K @LONG task.size_obs=false
-3 arm_one_cube4 @M @K @EV task.half=0.02
-3 arm_one_cube8 @M @K @EV task.half=0.04
-3 arm_one_slab @M @K @EV task.half=0.04 task.half_y=0.03 task.half_z=0.015
-3 arm_one_bar @M @K @EV task.half=0.06 task.half_y=0.02 task.half_z=0.02
-3 arm_one_plate @M @K @EV task.half=0.05 task.half_y=0.05 task.half_z=0.008
+3 arm_one_cube4 @M @K @EV @ONE20x20x20
+3 arm_one_cube8 @M @K @EV @ONE40x40x40
+3 arm_one_slab @M @K @EV @ONE40x30x15
+3 arm_one_bar @M @K @EV @ONE60x20x20
+3 arm_one_plate @M @K @EV @ONE50x50x8
