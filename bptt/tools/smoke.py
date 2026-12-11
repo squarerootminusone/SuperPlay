@@ -50,6 +50,7 @@ def main():
     c = sp.consts(tk)
     L = c["L"]
     emit("build", seconds=round(time.time() - t0, 1), nq=tk.nq, nv=tk.nv, nu=tk.nu, npair=int(tk.model.npair),
+         nbody=[int(tk.original.nbody), int(tk.model.nbody)],
          obs_dim=tk.obs_dim, iterations=tk.iterations, n_sub=tk.n_sub, time_limit=tk.time_limit,
          info={k: str(v) for k, v in tk.info.items() if k in ("engine", "version", "arch", "maxcon", "nefc",
                                                                 "com_words", "com_layout")},

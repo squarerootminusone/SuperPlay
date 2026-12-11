@@ -24,9 +24,13 @@ class HandplayConfig(BenchConfig):
     sizes: str = opt("", "several boxes in one training, each world with its own: half extents in mm, "
                      "'30x30x30+40x30x15' (the policy then also sees the size; half, half_y, half_z are unused)",
                      bitwise=True)
-    invweight: str = opt("per_world", "with sizes: the engine's constraint inverse weights, per world as MuJoCo's "
-                         "mj_setConst (per_world), from each world's mass only, or the build model's",
+    invweight: str = opt("model", "with sizes: the engine's constraint inverse weights, the build model's, per "
+                         "world as MuJoCo's mj_setConst (per_world) or from each world's mass only (the last two "
+                         "do not build with this hand's joint friction)",
                          choices=("per_world", "per_world_mass", "model"), bitwise=True)
+    inertia: str = opt("body", "with sizes: each world's box inertia through the engine's body_inertial field "
+                       "(body), its torso_inertia field (torso), or not at all (fixed: every box has the inertia of "
+                       "a cube of half extent `half`)", choices=("body", "torso", "fixed"), bitwise=True)
     cone: str = opt("elliptic", "friction cone of every contact (the published hand: elliptic; the engine's "
                     "per-world parameters, so task.sizes, need pyramidal)", choices=("elliptic", "pyramidal"),
                     bitwise=True)

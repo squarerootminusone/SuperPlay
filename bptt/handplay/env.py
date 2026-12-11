@@ -48,7 +48,9 @@ class HandPlay(Spec):
         if self.sizes is not None:
             assert cfg.shape == "box" and not cfg.obj_first, "task.sizes: boxes only, not with the world model"
             assert cfg.cone == "pyramidal", "task.sizes: the engine's per-world parameters need task.cone=pyramidal"
-            box = dict(half=float(self.sizes.max()), shape="box")
+            # the scene's box: a cube (its inertial frame is then the body frame) of the largest half extent, or
+            # with inertia=fixed of half cfg.half, whose inertia every world then has
+            box = dict(half=float(cfg.half if cfg.inertia == "fixed" else self.sizes.max()), shape="box")
         self.xml = scene.compose(mass=cfg.mass, mu=cfg.mu, self_collide=cfg.self_collide, obj_first=cfg.obj_first,
                                  arm=cfg.arm, arm_x=cfg.arm_x, arm_z=cfg.arm_z, cone=cfg.cone, **box)
         self._c = None
@@ -58,7 +60,10 @@ class HandPlay(Spec):
         if self.sizes is None:
             return None
         from nablaengine.params import PhysicsParams
-        return PhysicsParams(("object_size", "body_inertial"), size_geom="obj", inertial_bodies=("obj",),
+        mode = self.cfg.inertia                        # how each world gets its box's inertia (HandplayConfig.inertia)
+        extra = {"body": ("body_inertial",), "torso": ("torso_inertia",), "fixed": ()}[mode]
+        return PhysicsParams(("object_size",) + extra, size_geom="obj",
+                             inertial_bodies=("obj",) if mode == "body" else (),
                              object_size_max=tuple(float(x) for x in self.sizes.max(0)),
                              invweight0=self.cfg.invweight)
 
@@ -104,7 +109,7 @@ class HandPlay(Spec):
         # rest_z: the object's centre height at rest (one size); with several sizes it is each world's aux["rest_z"]
         rest_z = None if self.sizes is not None else float(scene.obj_geom(cfg.shape, cfg.half, cfg.half_y, cfg.half_z)[1])
         kp = (cfg.kp_len or cfg.half * cfg.kp_scale) * KP
-        models = None if self.sizes is None else scene.sized_models(m, self.sizes, cfg.mass)
+        models = None if self.sizes is None else scene.sized_models(m, self.sizes, cfg.mass, cfg.inertia != "fixed")
         self._c = dict(L=L, site0=site0.astype(np.float32), palm_normal=site_mat, lo=lo, hi=hi, dscale=dscale,
                        pose0=pose0, qlo=qlo, qhi=qhi, fingers=fingers, kp=kp, tips=tips, rest_z=rest_z,
                        home=home, read=L["read"], pair_tip=None, sizes=self.sizes, models=models)
@@ -261,15 +266,19 @@ class HandTask(EngineTask):
             super().__init__(spec, backend="jax", **kw)
         else:                                          # the engine Task has no argument for per-world parameters
             from nablaengine import jax_ffi
-            init = jax_ffi.init
-            jax_ffi.init = lambda *a, **k: init(*a, params=self.P, **k)
+            init, mode = jax_ffi.init, spec.cfg.inertia
+            body = {"com_body": "obj"} if mode == "torso" else {}      # the torso fields' body
+            jax_ffi.init = lambda *a, **k: init(*a, params=self.P, **body, **k)
             try:
                 super().__init__(spec, backend="jax", **kw)
             finally:
                 jax_ffi.init = init
             lay = self.info["com_layout"]
-            self._com = (int(self.info["com_words"]), lay["params.object_size"][0], lay["params.body_inertial"][0])
-            assert lay["params.object_size"][1] == 3 and lay["params.body_inertial"][1] == 7, lay
+            # columns of the com row: the size; the mass and three moments (body) or the three moments (torso)
+            inert = {"body": ("params.body_inertial", 7, 0), "torso": ("params.torso_inertia", 3, 1), "fixed": None}[mode]
+            assert lay["params.object_size"][1] == 3 and (inert is None or lay[inert[0]][1] == inert[1]), lay
+            self._com = (int(self.info["com_words"]), lay["params.object_size"][0],
+                         None if inert is None else (lay[inert[0]][0], inert[2]))
         self.ctrl_lo, self.ctrl_hi = self.action_low, self.action_high
         self.action_low = -np.ones(self.nu, np.float32)
         self.action_high = np.ones(self.nu, np.float32)
@@ -296,11 +305,13 @@ class HandTask(EngineTask):
         W, o_size, o_inert = self._com
         size = jax.lax.stop_gradient(state.aux["osize"])
         B, mass = size.shape[0], float(self.spec.cfg.mass)
+        com = jnp.zeros((B, W), F32).at[:, o_size:o_size + 3].set(size)
+        if o_inert is None:
+            return com
         x, y, z = size[:, 0] ** 2, size[:, 1] ** 2, size[:, 2] ** 2
         inert = jnp.stack([jnp.full((B,), mass, F32), mass / 3.0 * (y + z), mass / 3.0 * (x + z),
-                           mass / 3.0 * (x + y)], -1)
-        com = jnp.zeros((B, W), F32)
-        return com.at[:, o_size:o_size + 3].set(size).at[:, o_inert:o_inert + 4].set(inert)
+                           mass / 3.0 * (x + y)], -1)[:, o_inert[1]:]
+        return com.at[:, o_inert[0]:o_inert[0] + inert.shape[1]].set(inert)
 
     def physics(self, qpos, qvel, warm, ctrl, substeps, contacts=False, com=None):
         """As the engine Task's, with the per-world input row com (None: the Task's own, zeros)."""

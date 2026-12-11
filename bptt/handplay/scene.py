@@ -61,10 +61,11 @@ def box_inertia(mass, size):
     return mass / 3.0 * np.stack([y + z, x + z, x + y], -1)
 
 
-def sized_models(m, sizes, mass):
+def sized_models(m, sizes, mass, inertia=True):
     """Copies of the compiled scene whose object box has each of the half extents sizes (K, 3), with the box's own
-    inertia and MuJoCo's derived constants (the models MuJoCo C steps for the worlds of a build with per-world
-    sizes). The scene must have been compiled with a cube, so that the object's inertial frame is its body frame."""
+    inertia (inertia=False: the scene's) and MuJoCo's derived constants (the models MuJoCo C steps for the worlds of
+    a build with per-world sizes). The scene must have been compiled with a cube, so that the object's inertial
+    frame is its body frame."""
     import copy
     import mujoco
     g = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, "obj")
@@ -76,8 +77,9 @@ def sized_models(m, sizes, mass):
         mk.geom_size[g] = s
         mk.geom_rbound[g] = float(np.linalg.norm(s))
         mk.geom_aabb[g] = np.concatenate([np.zeros(3), s])
-        mk.body_mass[b] = mass
-        mk.body_inertia[b] = box_inertia(mass, s)
+        if inertia:
+            mk.body_mass[b] = mass
+            mk.body_inertia[b] = box_inertia(mass, s)
         mujoco.mj_setConst(mk, mujoco.MjData(mk))
         out.append(mk)
     return out
