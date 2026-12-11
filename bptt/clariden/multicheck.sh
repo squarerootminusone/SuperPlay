@@ -2,11 +2,11 @@
 # multicheck.sh TAG: several box sizes in one build (task.sizes: the engine's per-world object size and inertia).
 #   1 which inverse-weight mode the model builds with (per_world, else per_world_mass, else model)
 #   2 in parallel: GPU 0 the floating hand against MuJoCo C per size, speed up to 16,384 environments, gradients;
-#     GPU 1 the same scene on the unpatched engine; GPU 2 the arm; GPU 3 a 75 s training at 4,096 environments
+#     GPU 1 the same scene on the unpatched engine; GPU 2 the arm, then one box with the same cone; GPU 3 a 75 s training at 4,096 environments
 #     with its evaluations (engine and MuJoCo C).
 T=$HP_ROOT/runs/${1:-multicheck}; mkdir -p $T
 SZ=${SIZES:-20x20x20+30x30x30+40x40x40+40x30x15}
-S="--set learner.window.remat=false task.kp_len=0.051 task.sizes=$SZ"
+S="--set learner.window.remat=false task.kp_len=0.051 task.cone=pyramidal task.sizes=$SZ"
 show() { grep -v cuda_timer $1 | grep '"check": "\(speed\|build\|grad\|mujoco\)"\|Error\|error\|Unsupported' | cut -c1-${2:-900}; }
 IW=""
 for iw in per_world per_world_mass model; do
@@ -27,7 +27,9 @@ cond() {  # cond NAME GPU CHECKS "extra sets" [VAR=VALUE ...]
 }
 cond hand 0 mujoco,speed,script,grad "" &
 cond hand_orig 1 mujoco,speed "" PYTHONPATH=$HP_ROOT/NablaEngine_orig/src &
-cond arm 2 mujoco,speed "task.arm=iiwa14" &
+# one size with the pyramidal cone (the single-box runs of the comparison): GPU 2 after the arm
+( cond arm 2 mujoco,speed "task.arm=iiwa14"
+  S="--set learner.window.remat=false task.kp_len=0.051 task.cone=pyramidal"; cond one_pyramidal 2 mujoco,speed "" ) &
 ( export CUDA_VISIBLE_DEVICES=3
   nablapo-train configs/bptt.toml --out $T/train --set run.hours=0.021 run.updates=100000 learner.window.remat=false \
     eval.every=40 run.ckpt_every=40 run.log_every=10 task.goal_angle_min=90 task.goal_angle_max=90 \

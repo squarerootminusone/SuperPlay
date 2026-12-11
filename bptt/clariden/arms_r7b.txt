@@ -9,7 +9,7 @@
 =E16K learner.num_envs=16384 learner.targets.batch=65536 eval.every=5 run.ckpt_every=5
 =XSTEP learner.num_envs=4096 learner.targets.steps=32 learner.critic.minibatches=16
 =LONG run.hours=0.1667
-=K task.arm=iiwa14 task.kp_len=0.051
+=K task.arm=iiwa14 task.kp_len=0.051 task.cone=pyramidal
 0 arm_m4_e1024 @M @K @EV @S4
 0 arm_m4_e4096 @M @K @EV @S4 @E4K
 0 arm_m4_e4096_more @M @K @EV @S4 @XSTEP

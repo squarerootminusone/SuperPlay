@@ -19,17 +19,18 @@ def main():
     ap.add_argument("sizes")
     ap.add_argument("--arm", default="")
     ap.add_argument("--mass", type=float, default=0.1)
+    ap.add_argument("--cone", default="pyramidal")
     a = ap.parse_args()
     import mujoco
     from handplay import scene
     sizes = scene.parse_sizes(a.sizes)
-    base = mujoco.MjModel.from_xml_string(scene.compose(half=float(sizes.max()), mass=a.mass, arm=a.arm))
+    base = mujoco.MjModel.from_xml_string(scene.compose(half=float(sizes.max()), mass=a.mass, arm=a.arm, cone=a.cone))
     L = scene.layout(base)
     q0 = scene.pose0(base, L)
     oq = L["obj_q"]
     for s, mk in zip(sizes, scene.sized_models(base, sizes, a.mass)):
         mn = mujoco.MjModel.from_xml_string(scene.compose(half=float(s[0]), half_y=float(s[1]), half_z=float(s[2]),
-                                                          mass=a.mass, arm=a.arm))
+                                                          mass=a.mass, arm=a.arm, cone=a.cone))
         b = L["obj_body"]
         rows = []
         ds = []

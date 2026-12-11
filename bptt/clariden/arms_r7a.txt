@@ -2,7 +2,8 @@
 # against one policy per box. 4 sizes: 4, 6 and 8 cm cubes and the slab; 8 sizes: also the bar, the tall box, the
 # thin plate and the 10 cm cube. Environment counts from 1,024 to 16,384; E*K scale the action-target batch with the
 # environments, XSTEP keeps the batch and takes four times the gradient steps per update. 90 degree goals, recipe M,
-# 5 min per run unless LONG (10 min). Evaluation on 1,024 episodes.
+# 5 min per run unless LONG (10 min). Evaluation on 1,024 episodes. Every run has the pyramidal friction cone (the
+# engine's per-world parameters do not build with the hand's elliptic cone); one_cube6_elliptic is the earlier task.
 =M learner.optim.muon_rms=0.1 learner.optim.mup_scale=true learner.actor.init=mup learner.actor.out_scale=0.0 learner.actor.norm=ln1p learner.critic.init=mup learner.critic.out_scale=0.0 learner.critic.norm=ln1p
 =EV eval.protocol=configs/eval_engine_1024.toml
 =S4 task.sizes=20x20x20+30x30x30+40x40x40+40x30x15
@@ -12,7 +13,7 @@
 =E16K learner.num_envs=16384 learner.targets.batch=65536 eval.every=5 run.ckpt_every=5
 =XSTEP learner.num_envs=4096 learner.targets.steps=32 learner.critic.minibatches=16
 =LONG run.hours=0.1667
-=K task.kp_len=0.051
+=K task.kp_len=0.051 task.cone=pyramidal
 0 m4_e1024 @M @K @EV @S4
 0 m4_e4096 @M @K @EV @S4 @E4K
 0 m4_e4096_more @M @K @EV @S4 @XSTEP
@@ -22,7 +23,7 @@
 1 m8_e4096 @M @K @EV @S8 @E4K
 1 m8_e8192 @M @K @EV @S8 @E8K
 1 m8_e16384 @M @K @EV @S8 @E16K
-1 m8_e8192_seed1 @M @K @EV @S8 @E8K run.seed=1
+1 one_cube6_elliptic @M @EV task.kp_len=0.051
 2 one_cube4 @M @K @EV task.half=0.02
 2 one_cube8 @M @K @EV task.half=0.04
 2 one_slab @M @K @EV task.half=0.04 task.half_y=0.03 task.half_z=0.015

@@ -47,9 +47,10 @@ class HandPlay(Spec):
         box = dict(half=cfg.half, shape=cfg.shape, half_y=cfg.half_y, half_z=cfg.half_z)
         if self.sizes is not None:
             assert cfg.shape == "box" and not cfg.obj_first, "task.sizes: boxes only, not with the world model"
+            assert cfg.cone == "pyramidal", "task.sizes: the engine's per-world parameters need task.cone=pyramidal"
             box = dict(half=float(self.sizes.max()), shape="box")
         self.xml = scene.compose(mass=cfg.mass, mu=cfg.mu, self_collide=cfg.self_collide, obj_first=cfg.obj_first,
-                                 arm=cfg.arm, arm_x=cfg.arm_x, arm_z=cfg.arm_z, **box)
+                                 arm=cfg.arm, arm_x=cfg.arm_x, arm_z=cfg.arm_z, cone=cfg.cone, **box)
         self._c = None
 
     def params(self):
