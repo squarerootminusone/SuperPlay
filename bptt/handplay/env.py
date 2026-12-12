@@ -474,6 +474,8 @@ class HandTask(EngineTask):
         dv = jnp.zeros((X[0].shape[0], 3), F32)
         dw = jnp.zeros_like(dv)
         for con, other, ref, started in ((now, prev, 0, True), (prev, now, 1, False)):
+            if cfg.jump_onset and not started:
+                continue
             valid = con["pair"] >= 0
             ev = valid & ~matched(con, other)
             pr = jnp.where(valid, con["pair"], npair)
@@ -582,7 +584,10 @@ class HandTask(EngineTask):
             dur = -tst if started else tst + h                               # how long the contact acts in [-h, 0]
             # only a gap that changes sign between the two starts is a switch (the collision routine also adds and
             # drops points of a touching pair without a crossing; those get no term)
-            e = jnp.where(ev & bracket, dur - sg(dur), 0.0)                  # zero, with dur's gradient
+            if cfg.jump_value:                                               # the missed (started) or extra
+                e = jnp.where(ev & bracket, dur if started else dur - h, 0.0)  # (ended) contact time
+            else:
+                e = jnp.where(ev & bracket, dur - sg(dur), 0.0)              # zero, with dur's gradient
             fo = jnp.where((b2 == ob)[..., None], f, jnp.where((b1 == ob)[..., None], -f, 0.0))
             dv = dv + jnp.sum(e[..., None] * fo, 1) / jc["mass"]
             Xo, Ro = sg(X[ref][:, ob]), sg(Rm[ref][:, ob])

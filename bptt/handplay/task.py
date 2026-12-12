@@ -90,6 +90,14 @@ class HandplayConfig(BenchConfig):
                          "fine steps (the switch's time from the first fine step that has the new contact pattern, "
                          "its gradient from the gap model; 0: off; needs jump >= 1 and DK_HSCALE=1)", min=0,
                          bitwise=True)
+    jump_onset: bool = opt(False, "switch-time term: only contacts that start (a release has no force jump, so no "
+                           "correction)", bitwise=True)
+    jump_value: bool = opt(False, "switch-time term with a value: the contact acts from its dated start instead of "
+                           "from the next substep start (its force times the missed time is added to the object's "
+                           "velocity; ended contacts, unless jump_onset, have the extra time removed). Changes the "
+                           "simulation: the outcome becomes continuous across the switch, and the gradient of the "
+                           "dated time comes from autodiff (event-time correction as in DiffTaichi's time-of-impact "
+                           "fix)", bitwise=True)
     calls: bool = opt(False, "one engine call per substep (as adapt and jump do), for their overhead", bitwise=True)
 
 
