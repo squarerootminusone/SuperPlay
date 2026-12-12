@@ -67,7 +67,8 @@ class HandPlay(Spec):
             # with inertia=fixed of half cfg.half, whose inertia every world then has
             box = dict(half=float(cfg.half if cfg.inertia == "fixed" else self.sizes.max()), shape="box")
         self.xml = scene.compose(mass=cfg.mass, mu=cfg.mu, self_collide=cfg.self_collide, obj_first=cfg.obj_first,
-                                 arm=cfg.arm, arm_x=cfg.arm_x, arm_z=cfg.arm_z, cone=cfg.cone, **box)
+                                 arm=cfg.arm, arm_x=cfg.arm_x, arm_z=cfg.arm_z, cone=cfg.cone,
+                                 obj_solimp=cfg.obj_solimp, **box)
         self._c = None
 
     def params(self):

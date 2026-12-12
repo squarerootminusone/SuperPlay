@@ -98,6 +98,10 @@ class HandplayConfig(BenchConfig):
                            "simulation: the outcome becomes continuous across the switch, and the gradient of the "
                            "dated time comes from autodiff (event-time correction as in DiffTaichi's time-of-impact "
                            "fix)", bitwise=True)
+    obj_solimp: str = opt("", "solimp of every contact of the object (the object geom gets priority 1), e.g. "
+                          "'0,0.95,0.001,0.5,2' (commas or spaces): d0 = 0 removes the force jump at contact onset "
+                          "(empty: the model's)",
+                          bitwise=True)
     calls: bool = opt(False, "one engine call per substep (as adapt and jump do), for their overhead", bitwise=True)
 
 

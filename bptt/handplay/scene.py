@@ -127,7 +127,8 @@ def add_arm(root, hand, arm_x, arm_z):
 
 def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_collide=False, kp_lin=20000.0,
             kv_lin=800.0, kp_rot=400.0, kv_rot=20.0, lin_range=(0.35, 0.35, 0.5), rot_range=(0.8, 0.8, 1.6),
-            obj_first=False, shape="box", half_y=0.0, half_z=0.0, arm="", arm_x=-1.1, arm_z=0.0, cone="elliptic"):
+            obj_first=False, shape="box", half_y=0.0, half_z=0.0, arm="", arm_x=-1.1, arm_z=0.0, cone="elliptic",
+            obj_solimp=""):
     """MJCF text of the scene. The base joints are named base_<x|y|z|rx|ry|rz>, their servos base_a<...>, the object
     body, joint and geom `obj`, the palm site `grasp_site` (from the published model). With arm="iiwa14" the hand
     sits on the flange of a KUKA iiwa 14 (joints joint1..7, servos actuator1..7) in place of the servo base."""
@@ -202,7 +203,8 @@ def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_col
     (wb.append if not obj_first else (lambda el: wb.insert(0, el)))(ET.fromstring(
         f'<body name="obj" pos="0 0 {rest_z}"><freejoint name="obj"/><geom name="obj" {geom} '
         f'mass="{mass}" condim="3" friction="{mu} 0.005 0.0001" contype="2" '
-        f'conaffinity="1" rgba="0.2 0.5 0.85 1"/></body>'))
+        f'conaffinity="1" rgba="0.2 0.5 0.85 1"'
+        + (f' priority="1" solimp="{obj_solimp.replace(",", " ")}"' if obj_solimp else '') + '/></body>'))
     act = root.find("actuator")
     for (n, typ, _), r in zip(() if arm else BASE, tuple(lin_range) + tuple(rot_range)):
         lin = typ == "slide"
