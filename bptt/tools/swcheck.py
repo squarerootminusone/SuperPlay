@@ -33,6 +33,7 @@ def main():
     ap.add_argument("--set", nargs="*", default=[])
     ap.add_argument("--tag", default="plain")
     ap.add_argument("--seed", type=int, default=5)
+    ap.add_argument("--taylor", type=float, default=1e-4, help="step of the derivative differences (0: off)")
     a = ap.parse_args()
     import jax
     import jax.numpy as jnp
@@ -123,6 +124,30 @@ def main():
             corr_vs_fit=corr(fit), corr_vs_secant=corr(sec),
             path_over_change=float(np.median(tv[moved] / np.maximum(chg[moved], 1e-12))) if moved.any() else None)
         keep[f"J_{sg:g}"], keep[f"fit_{sg:g}"], keep[f"sec_{sg:g}"] = Js, fit, sec
+    # the idea read literally: higher derivatives of J itself at eps = 0, by central differences of the gradient at
+    # +-delta and +-2 delta, and the Taylor polynomials of order 1 to 4 against the measured change over each range
+    if a.taylor > 0:
+        dl = a.taylor
+        G = {e: np.asarray(gf(jnp.full((n,), e, jnp.float32), s)) for e in (-2 * dl, -dl, dl, 2 * dl)}
+        d2 = (G[dl] - G[-dl]) / (2 * dl)
+        d3 = (G[dl] - 2 * g + G[-dl]) / dl ** 2
+        d4 = (G[2 * dl] - 2 * G[dl] + 2 * G[-dl] - G[-2 * dl]) / (2 * dl ** 3)
+        der = [g, d2, d3, d4]
+        import math
+        tay = {}
+        for sg in SIGMAS:
+            Js = keep[f"J_{sg:g}"]
+            dJ = Js[-1] - Js[0]
+            moved = np.isfinite(dJ) & (np.abs(dJ) > 1e-6 * np.maximum(1.0, np.abs(J0)))
+            row = {}
+            for k in range(1, 5):
+                # odd terms only survive in T(sigma) - T(-sigma)
+                pred = sum(2 * der[i - 1] * sg ** i / math.factorial(i) for i in range(1, k + 1) if i % 2 == 1)
+                ok = moved & np.isfinite(pred)
+                row[f"order{k}"] = float(np.median(np.abs(pred[ok] - dJ[ok]) / np.abs(dJ[ok]))) if ok.any() else None
+            tay[f"{sg:g}"] = row
+        rec["taylor"] = dict(delta=dl, median_abs=[float(np.median(np.abs(x[np.isfinite(x)]))) for x in der], ranges=tay)
+        keep.update(d2=d2, d3=d3, d4=d4)
     np.savez_compressed(out / f"swcheck_{a.tag}.npz", **keep)
     print(json.dumps(rec), flush=True)
     print("SWCHECK_OK", flush=True)
