@@ -220,8 +220,10 @@ class HandPlay(Spec):
             aux.update(jq=jnp.repeat(q[:, None, :], 3, 1), jc_pair=jnp.full((B, M), -1.0, F32),
                        jc_pos=jnp.zeros((B, M, 3), F32), jc_nrm=jnp.zeros((B, M, 3), F32),
                        jc_dist=jnp.zeros((B, M), F32), jc_f=jnp.zeros((B, M, 3), F32))
-            if cfg.jump_local:
+            if cfg.jump_local or cfg.jump_fine:
                 aux["jv"] = jnp.zeros((B, env.nv), F32)
+            if cfg.jump_fine:
+                aux["jctl"] = tgt
         return q, jnp.zeros((B, env.nv), F32), aux
 
     def after(self, env, s2, tgt, tipc):
@@ -438,7 +440,7 @@ class HandTask(EngineTask):
             q = q.at[:, qa + 3:qa + 7].set(quat_mul(q[:, qa + 3:qa + 7], quat_exp(dq[:, da + 3:da + 6])))
         return q
 
-    def _jump(self, X, Rm, now, prev, h, K, mot=None):
+    def _jump(self, X, Rm, now, prev, h, K, mot=None, fine=None):
         """The switch-time term at the start of a substep: zero in value, its gradient that of moving each contact
         switch of the object in time. X, Rm: body positions (B, nb, 3) and rotations (B, nb, 3, 3) at the substep's
         start and the K before it (differentiable); now, prev: the contact tables there and one substep earlier. A
@@ -559,6 +561,16 @@ class HandTask(EngineTask):
             f0, f1 = fn(jnp.zeros_like(d), cs), fn(jnp.full_like(d, tau[1]), cs)
             lin = -f0 * h / jnp.where(jnp.abs(f0 - f1) > 1e-12, f0 - f1, 1e-12)
             t0 = jnp.where(bracket, 0.5 * (lo + hi), jnp.clip(lin, tau[1], 0.0))
+            if fine is not None:
+                # the switch's time from the fine re-simulation of the substep: fine[j] is the contact table at
+                # -h + j h / R (j = 0..R); a started contact switches before the first fine start that has it, an
+                # ended one before the first that lacks it; no such start: the fine run has no switch here
+                Rf = len(fine) - 1
+                P = jnp.stack([matched(con, fine[j]) for j in range(1, Rf + 1)])          # (R, B, M)
+                hit = P if started else ~P
+                first = jnp.argmax(hit, 0)
+                bracket = jnp.any(hit, 0)
+                t0 = jnp.where(bracket, -h + (first + 0.5) * (h / Rf), t0)
             if mot is None:
                 eps = 1e-3 * h
                 slope = (fn(t0 + eps, cs) - fn(t0 - eps, cs)) / (2 * eps)
@@ -599,8 +611,10 @@ class HandTask(EngineTask):
             qh = a["jq"]                                                     # (B, 3, nq): the last three starts
             prev = dict(pair=a["jc_pair"].astype(jnp.int32), pos=a["jc_pos"], normal=a["jc_nrm"], dist=a["jc_dist"],
                         force=a["jc_f"])
-            if cfg.jump_local:
+            if cfg.jump_local or cfg.jump_fine:
                 prev["vel"] = a["jv"]
+            if cfg.jump_fine:
+                prev["ctl"] = a["jctl"]
         else:
             qh, prev = jnp.zeros((B, 0), F32), {}
 
@@ -622,12 +636,23 @@ class HandTask(EngineTask):
                 X = [F0.xpos] + [fh[0][:, i] for i in range(K)]
                 Rm = [F0.xmat] + [fh[1][:, i] for i in range(K)]
                 mot = (q, qh[:, 0], v, (v - prev["vel"]) / h) if cfg.jump_local else None
-                dv, dw = self._jump(X, Rm, start, prev, h, K, mot)
+                fine = None
+                if cfg.jump_fine:
+                    # the substep before this start again, in Rf steps of h / Rf from its start (no gradient); one
+                    # more call for the table at its end
+                    Rf, sgr = int(cfg.jump_fine), jax.lax.stop_gradient
+                    qf, vf, wf, fine = sgr(qh[:, 0]), sgr(prev["vel"]), sgr(w), []
+                    for j in range(Rf + 1):
+                        qn, vn, wn, cj = self._one(qf, vf, wf, sgr(prev["ctl"]), one / Rf, com)
+                        fine.append(cj)
+                        qf, vf, wf = qn, vn, wn
+                dv, dw = self._jump(X, Rm, start, prev, h, K, mot, fine)
                 v2 = v2.at[:, ov:ov + 3].add(dv).at[:, ov + 3:ov + 6].add(dw)
                 qh = jnp.concatenate([q[:, None], qh[:, :2]], 1)
                 fh = (jnp.concatenate([F0.xpos[:, None], fh[0][:, :K - 1]], 1),
                       jnp.concatenate([F0.xmat[:, None], fh[1][:, :K - 1]], 1))
-                prev = {**{k: start[k] for k in keys}, **({"vel": v} if cfg.jump_local else {})}
+                prev = {**{k: start[k] for k in keys}, **({"vel": v} if cfg.jump_local or cfg.jump_fine else {}),
+                        **({"ctl": tgt} if cfg.jump_fine else {})}
             return q2, v2, w2, qh, fh, prev, con
 
         q, v, w, qh, fh, prev, con = sub(q, v, w, qh, fh, prev)
@@ -639,6 +664,8 @@ class HandTask(EngineTask):
         if K:
             extra = dict(jq=qh, jc_pair=prev["pair"].astype(F32), jc_pos=prev["pos"], jc_nrm=prev["normal"],
                          jc_dist=prev["dist"], jc_f=prev["force"])
-            if cfg.jump_local:
+            if cfg.jump_local or cfg.jump_fine:
                 extra["jv"] = prev["vel"]
+            if cfg.jump_fine:
+                extra["jctl"] = prev["ctl"]
         return q, v, w, con, extra

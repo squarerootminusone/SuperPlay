@@ -86,6 +86,10 @@ class HandplayConfig(BenchConfig):
                            "contact (first and second time derivatives through forward kinematics, along the motion "
                            "with the substep's velocity and acceleration) instead of the polynomial through past "
                            "substep starts (needs jump >= 1)", bitwise=True)
+    jump_fine: int = opt(0, "switch-time term: date each switch by re-simulating the substep before it in this many "
+                         "fine steps (the switch's time from the first fine step that has the new contact pattern, "
+                         "its gradient from the gap model; 0: off; needs jump >= 1 and DK_HSCALE=1)", min=0,
+                         bitwise=True)
     calls: bool = opt(False, "one engine call per substep (as adapt and jump do), for their overhead", bitwise=True)
 
 
