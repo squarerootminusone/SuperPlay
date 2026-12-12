@@ -11,7 +11,7 @@ git -C NablaPO checkout -q e5ff5c1
 [ -d NablaEngine ] || git clone -q https://github.com/sailab-ai/NablaEngine.git
 git -C NablaEngine checkout -q e1ec350
 if [ ! -f NablaEngine/.patched ]; then
-  for f in repro/bptt/engine_patches/*.patch; do git -C NablaEngine apply --check "$D/$f" && git -C NablaEngine apply "$D/$f" && echo "applied $(basename $f)"; done
+  for f in repro/bptt/engine_patches/*.patch; do { git -C NablaEngine apply --check "$D/$f" && git -C NablaEngine apply "$D/$f" && echo "applied $(basename $f)"; } || { echo "PATCH_FAILED $f"; exit 1; }; done
   git -C NablaEngine diff | sha1sum | cut -c1-8 > NablaEngine/.patched
 fi
 echo "engine e1ec350+$(cat NablaEngine/.patched)"
