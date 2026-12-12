@@ -82,6 +82,10 @@ class HandplayConfig(BenchConfig):
     jump_match: float = opt(0.004, "switch-time term: a contact of the previous substep within this distance on the "
                             "same pair is the same contact, m", bitwise=True)
     jump_scale: float = opt(1.0, "switch-time term: weight of the term in the gradient", bitwise=True)
+    jump_local: bool = opt(False, "switch-time term: date each switch from the gap's exact second-order Taylor at the "
+                           "contact (first and second time derivatives through forward kinematics, along the motion "
+                           "with the substep's velocity and acceleration) instead of the polynomial through past "
+                           "substep starts (needs jump >= 1)", bitwise=True)
     calls: bool = opt(False, "one engine call per substep (as adapt and jump do), for their overhead", bitwise=True)
 
 

@@ -32,6 +32,21 @@ def rodrigues(axis, angle):
     return jnp.eye(3, dtype=F32) + s * K + (1 - c) * (K @ K)
 
 
+def quat_mul(p, q):
+    """Hamilton products (..., 4) of quaternions (w, x, y, z)."""
+    w1, v1, w2, v2 = p[..., :1], p[..., 1:], q[..., :1], q[..., 1:]
+    return jnp.concatenate([w1 * w2 - jnp.sum(v1 * v2, -1, keepdims=True), w1 * v2 + w2 * v1 + jnp.cross(v1, v2)], -1)
+
+
+def quat_exp(th):
+    """The unit quaternions (..., 4) of rotation vectors th (..., 3), by series in |th/2|^2: smooth at zero to every
+    order (a substep turns the object by well under 0.1 rad, where the series is exact to float precision)."""
+    x = 0.25 * jnp.sum(th * th, -1, keepdims=True)
+    c = 1.0 - x / 2 + x * x / 24 - x ** 3 / 720
+    s = 1.0 - x / 6 + x * x / 120 - x ** 3 / 5040
+    return jnp.concatenate([c, 0.5 * s * th], -1)
+
+
 class HandPlay(Spec):
     domain, task = "handplay", "cube"
     max_reward = None
@@ -205,6 +220,8 @@ class HandPlay(Spec):
             aux.update(jq=jnp.repeat(q[:, None, :], 3, 1), jc_pair=jnp.full((B, M), -1.0, F32),
                        jc_pos=jnp.zeros((B, M, 3), F32), jc_nrm=jnp.zeros((B, M, 3), F32),
                        jc_dist=jnp.zeros((B, M), F32), jc_f=jnp.zeros((B, M, 3), F32))
+            if cfg.jump_local:
+                aux["jv"] = jnp.zeros((B, env.nv), F32)
         return q, jnp.zeros((B, env.nv), F32), aux
 
     def after(self, env, s2, tgt, tipc):
@@ -399,7 +416,29 @@ class HandTask(EngineTask):
                             ov=int(c["L"]["obj_v"]), npair=int(self.model.npair))
         return self._jc
 
-    def _jump(self, X, Rm, now, prev, h, K):
+    def _integrate(self, q, dq):
+        """q (B, nq) moved by the tangent dq (B, nv): slide and hinge joints add, free joints add the world linear part
+        and turn the quaternion by the body-frame rotation vector (as mj_integratePos)."""
+        if getattr(self, "_jmap", None) is None:
+            m0 = self.original
+            sq, sd, free = [], [], []
+            for j in range(m0.njnt):
+                ty, qa, da = int(m0.jnt_type[j]), int(m0.jnt_qposadr[j]), int(m0.jnt_dofadr[j])
+                assert ty in (0, 2, 3), "jump_local: free, slide and hinge joints only"
+                if ty == 0:
+                    free.append((qa, da))
+                else:
+                    sq.append(qa)
+                    sd.append(da)
+            self._jmap = (np.asarray(sq, np.int32), np.asarray(sd, np.int32), free)
+        sq, sd, free = self._jmap
+        q = q.at[:, sq].add(dq[:, sd])
+        for qa, da in free:
+            q = q.at[:, qa:qa + 3].add(dq[:, da:da + 3])
+            q = q.at[:, qa + 3:qa + 7].set(quat_mul(q[:, qa + 3:qa + 7], quat_exp(dq[:, da + 3:da + 6])))
+        return q
+
+    def _jump(self, X, Rm, now, prev, h, K, mot=None):
         """The switch-time term at the start of a substep: zero in value, its gradient that of moving each contact
         switch of the object in time. X, Rm: body positions (B, nb, 3) and rotations (B, nb, 3, 3) at the substep's
         start and the K before it (differentiable); now, prev: the contact tables there and one substep earlier. A
@@ -413,7 +452,7 @@ class HandTask(EngineTask):
         sg = jax.lax.stop_gradient
         npair, ob = jc["npair"], jc["ob"]
         b1a, b2a = jnp.asarray(jc["b1"]), jnp.asarray(jc["b2"])
-        tau = [-k * h for k in range(K + 1)]
+        tau = [-k * h for k in range(max(K, 1) + 1)]
 
         def lag(t, g):                                 # the polynomial through (tau_k, g_k) at t
             out = 0.0
@@ -452,34 +491,81 @@ class HandTask(EngineTask):
                 Xb = jnp.take_along_axis(X[k], b[..., None], 1)
                 Rb = jnp.take_along_axis(Rm[k], b[..., None, None], 1)
                 return Xb, Rb
-            X1r, R1r = at(ref, b1)
-            X2r, R2r = at(ref, b2)
-            m1 = jnp.einsum("bcji,bcj->bci", sg(R1r), sg(x - X1r))          # the contact point on each body
-            m2 = jnp.einsum("bcji,bcj->bci", sg(R2r), sg(x - X2r))
-            P1r, P2r = sg(X1r + jnp.einsum("bcij,bcj->bci", R1r, m1)), sg(X2r + jnp.einsum("bcij,bcj->bci", R2r, m2))
-            g = []
-            for k in range(K + 1):
-                X1, R1 = at(k, b1)
-                X2, R2 = at(k, b2)
-                P1, P2 = X1 + jnp.einsum("bcij,bcj->bci", R1, m1), X2 + jnp.einsum("bcij,bcj->bci", R2, m2)
-                g.append(d + jnp.sum(n * ((P2 - P2r) - (P1 - P1r)), -1))
-            gv = [sg(x_) for x_ in g]
+            if mot is None:
+                X1r, R1r = at(ref, b1)
+                X2r, R2r = at(ref, b2)
+                m1 = jnp.einsum("bcji,bcj->bci", sg(R1r), sg(x - X1r))      # the contact point on each body
+                m2 = jnp.einsum("bcji,bcj->bci", sg(R2r), sg(x - X2r))
+                P1r = sg(X1r + jnp.einsum("bcij,bcj->bci", R1r, m1))
+                P2r = sg(X2r + jnp.einsum("bcij,bcj->bci", R2r, m2))
+                g = []
+                for k in range(K + 1):
+                    X1, R1 = at(k, b1)
+                    X2, R2 = at(k, b2)
+                    P1, P2 = X1 + jnp.einsum("bcij,bcj->bci", R1, m1), X2 + jnp.einsum("bcij,bcj->bci", R2, m2)
+                    g.append(d + jnp.sum(n * ((P2 - P2r) - (P1 - P1r)), -1))
+                gv = [sg(x_) for x_ in g]
+
+                def fn(t, c):
+                    return lag(t, c)
+                cg, cs = g, gv
+            else:
+                # the local model: the same carried-point gap, as a function of time along the motion from this
+                # table's start (q there, the substep's velocity v0 and acceleration a), and its exact value, first
+                # and second time derivative there (forward-mode through forward kinematics); all three keep their
+                # gradient to the state
+                q0, qm1, v0, acc = mot
+                qa, tr = (q0, 0.0) if started else (qm1, -h)
+
+                def frames(s):
+                    F = self.kin.fk(self.o, self._integrate(qa, v0 * s + 0.5 * acc * (s * s)))
+                    return F.xpos, F.xmat
+
+                def take(Xs, Rs, b):
+                    return (jnp.take_along_axis(Xs, b[..., None], 1),
+                            jnp.take_along_axis(Rs, b[..., None, None], 1))
+                Xa, Ra = frames(jnp.zeros((), F32))
+                (X1r, R1r), (X2r, R2r) = take(sg(Xa), sg(Ra), b1), take(sg(Xa), sg(Ra), b2)
+                m1 = jnp.einsum("bcji,bcj->bci", R1r, sg(x) - X1r)
+                m2 = jnp.einsum("bcji,bcj->bci", R2r, sg(x) - X2r)
+                P1r, P2r = X1r + jnp.einsum("bcij,bcj->bci", R1r, m1), X2r + jnp.einsum("bcij,bcj->bci", R2r, m2)
+
+                def G(s):
+                    Xs, Rs = frames(s)
+                    (X1, R1), (X2, R2) = take(Xs, Rs, b1), take(Xs, Rs, b2)
+                    P1, P2 = X1 + jnp.einsum("bcij,bcj->bci", R1, m1), X2 + jnp.einsum("bcij,bcj->bci", R2, m2)
+                    return d + jnp.sum(n * ((P2 - P2r) - (P1 - P1r)), -1)
+
+                def dG(s):
+                    return jax.jvp(G, (s,), (jnp.ones_like(s),))[1]
+                s0 = jnp.zeros((), F32)
+                c0 = G(s0)
+                c1, c2 = jax.jvp(dG, (s0,), (jnp.ones_like(s0),))
+                cg, cs = (c0, c1, c2), (sg(c0), sg(c1), sg(c2))
+
+                def fn(t, c):
+                    u = t - tr
+                    return c[0] + c[1] * u + 0.5 * c[2] * u * u
             lo, hi = jnp.full_like(d, tau[1]), jnp.zeros_like(d)
-            flo, fhi = lag(lo, gv), lag(hi, gv)
+            flo, fhi = fn(lo, cs), fn(hi, cs)
             bracket = jnp.sign(flo) != jnp.sign(fhi)
             def bis(_, c):
                 lo, hi, flo = c
                 mid = 0.5 * (lo + hi)
-                fm = lag(mid, gv)
+                fm = fn(mid, cs)
                 left = jnp.sign(fm) == jnp.sign(flo)
                 return jnp.where(left, mid, lo), jnp.where(left, hi, mid), jnp.where(left, fm, flo)
             lo, hi, flo = jax.lax.fori_loop(0, 30, bis, (lo, hi, flo))
-            lin = -gv[0] * h / jnp.where(jnp.abs(gv[0] - gv[1]) > 1e-12, gv[0] - gv[1], 1e-12)
+            f0, f1 = fn(jnp.zeros_like(d), cs), fn(jnp.full_like(d, tau[1]), cs)
+            lin = -f0 * h / jnp.where(jnp.abs(f0 - f1) > 1e-12, f0 - f1, 1e-12)
             t0 = jnp.where(bracket, 0.5 * (lo + hi), jnp.clip(lin, tau[1], 0.0))
-            eps = 1e-3 * h
-            slope = (lag(t0 + eps, gv) - lag(t0 - eps, gv)) / (2 * eps)
+            if mot is None:
+                eps = 1e-3 * h
+                slope = (fn(t0 + eps, cs) - fn(t0 - eps, cs)) / (2 * eps)
+            else:
+                slope = cs[1] + cs[2] * (t0 - tr)                            # exact
             slope = jnp.where(slope >= 0, jnp.maximum(slope, cfg.jump_vmin), jnp.minimum(slope, -cfg.jump_vmin))
-            pg = lag(t0, g)
+            pg = fn(t0, cg)
             tst = t0 - (pg - sg(pg)) / slope                                 # value t0, implicit derivative
             dur = -tst if started else tst + h                               # how long the contact acts in [-h, 0]
             # only a gap that changes sign between the two starts is a switch (the collision routine also adds and
@@ -513,6 +599,8 @@ class HandTask(EngineTask):
             qh = a["jq"]                                                     # (B, 3, nq): the last three starts
             prev = dict(pair=a["jc_pair"].astype(jnp.int32), pos=a["jc_pos"], normal=a["jc_nrm"], dist=a["jc_dist"],
                         force=a["jc_f"])
+            if cfg.jump_local:
+                prev["vel"] = a["jv"]
         else:
             qh, prev = jnp.zeros((B, 0), F32), {}
 
@@ -533,12 +621,13 @@ class HandTask(EngineTask):
                 F0 = self.kin.fk(self.o, q)
                 X = [F0.xpos] + [fh[0][:, i] for i in range(K)]
                 Rm = [F0.xmat] + [fh[1][:, i] for i in range(K)]
-                dv, dw = self._jump(X, Rm, start, prev, h, K)
+                mot = (q, qh[:, 0], v, (v - prev["vel"]) / h) if cfg.jump_local else None
+                dv, dw = self._jump(X, Rm, start, prev, h, K, mot)
                 v2 = v2.at[:, ov:ov + 3].add(dv).at[:, ov + 3:ov + 6].add(dw)
                 qh = jnp.concatenate([q[:, None], qh[:, :2]], 1)
                 fh = (jnp.concatenate([F0.xpos[:, None], fh[0][:, :K - 1]], 1),
                       jnp.concatenate([F0.xmat[:, None], fh[1][:, :K - 1]], 1))
-                prev = {k: start[k] for k in keys}
+                prev = {**{k: start[k] for k in keys}, **({"vel": v} if cfg.jump_local else {})}
             return q2, v2, w2, qh, fh, prev, con
 
         q, v, w, qh, fh, prev, con = sub(q, v, w, qh, fh, prev)
@@ -550,4 +639,6 @@ class HandTask(EngineTask):
         if K:
             extra = dict(jq=qh, jc_pair=prev["pair"].astype(F32), jc_pos=prev["pos"], jc_nrm=prev["normal"],
                          jc_dist=prev["dist"], jc_f=prev["force"])
+            if cfg.jump_local:
+                extra["jv"] = prev["vel"]
         return q, v, w, con, extra
