@@ -516,25 +516,36 @@ class HandTask(EngineTask):
         else:
             qh, prev = jnp.zeros((B, 0), F32), {}
 
-        def sub(q, v, w, qh, prev):
+        # body frames at the last K substep starts, carried (one forward kinematics per substep, not K + 1)
+        if K:
+            Fs0 = [self.kin.fk(self.o, qh[:, i]) for i in range(K)]
+            fh = (jnp.stack([F.xpos for F in Fs0], 1), jnp.stack([F.xmat for F in Fs0], 1))
+        else:
+            fh = (jnp.zeros((B, 0), F32), jnp.zeros((B, 0), F32))
+
+        def sub(q, v, w, qh, fh, prev):
             if R > 1:
                 q2, v2, w2, con, start, _ = self._adaptive(q, v, w, tgt, R, com)
             else:
                 q2, v2, w2, con = self._one(q, v, w, tgt, one, com)
                 start = con
             if K:
-                Fs = [self.kin.fk(self.o, x) for x in [q] + [qh[:, i] for i in range(K)]]
-                dv, dw = self._jump([F.xpos for F in Fs], [F.xmat for F in Fs], start, prev, h, K)
+                F0 = self.kin.fk(self.o, q)
+                X = [F0.xpos] + [fh[0][:, i] for i in range(K)]
+                Rm = [F0.xmat] + [fh[1][:, i] for i in range(K)]
+                dv, dw = self._jump(X, Rm, start, prev, h, K)
                 v2 = v2.at[:, ov:ov + 3].add(dv).at[:, ov + 3:ov + 6].add(dw)
                 qh = jnp.concatenate([q[:, None], qh[:, :2]], 1)
+                fh = (jnp.concatenate([F0.xpos[:, None], fh[0][:, :K - 1]], 1),
+                      jnp.concatenate([F0.xmat[:, None], fh[1][:, :K - 1]], 1))
                 prev = {k: start[k] for k in keys}
-            return q2, v2, w2, qh, prev, con
+            return q2, v2, w2, qh, fh, prev, con
 
-        q, v, w, qh, prev, con = sub(q, v, w, qh, prev)
+        q, v, w, qh, fh, prev, con = sub(q, v, w, qh, fh, prev)
         if n > 1:
             def body(c, _):
-                return sub(*c[:5]), None
-            (q, v, w, qh, prev, con), _ = jax.lax.scan(body, (q, v, w, qh, prev, con), None, length=n - 1)
+                return sub(*c[:6]), None
+            (q, v, w, qh, fh, prev, con), _ = jax.lax.scan(body, (q, v, w, qh, fh, prev, con), None, length=n - 1)
         extra = {}
         if K:
             extra = dict(jq=qh, jc_pair=prev["pair"].astype(F32), jc_pos=prev["pos"], jc_nrm=prev["normal"],
