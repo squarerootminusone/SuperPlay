@@ -361,8 +361,8 @@ class HandTask(EngineTask):
     def step(self, state, action):
         tgt = self.targets(state, action)
         cfg = self.spec.cfg
-        if cfg.adapt > 1 or cfg.jump or cfg.calls:
-            assert self.P is None, "adapt, jump, calls: not with task.sizes"
+        if cfg.adapt > 1 or cfg.jump or cfg.calls or cfg.split:
+            assert self.P is None, "adapt, jump, calls, split: not with task.sizes"
             q, v, w, con, extra = self._step_x(state, tgt)
             aux = {**state.aux, **extra}
         else:
@@ -598,6 +598,109 @@ class HandTask(EngineTask):
             dw = dw + jnp.sum(e[..., None] * jnp.einsum("ij,bcj->bci", jnp.asarray(jc["Iinv"]), tl), 1)
         return cfg.jump_scale * dv, cfg.jump_scale * dw
 
+    def _one_hs(self, q, v, w, ctrl, hs, com):
+        """_one with a derivative with respect to the step scale hs (B,): the engine's backward gives none, so the
+        step's own rates stand in: dv'/dhs = (v' - v) / hs and dq'/dhs = (q' - q) / hs plus h (v' - v) moved into
+        position coordinates (semi-implicit Euler, the dependence of the acceleration on hs left out)."""
+        h = float(self.model.opt.timestep)
+        sgr = jax.lax.stop_gradient
+
+        @jax.custom_vjp
+        def f(q, v, w, ctrl, hs):
+            q2, v2, w2, _ = self._one(q, v, w, ctrl, hs, com)
+            return q2, v2, w2
+
+        def fwd(q, v, w, ctrl, hs):
+            (q2, v2, w2), vjp = jax.vjp(lambda a, b, c, d: self._one(a, b, c, d, sgr(hs), com)[:3], q, v, w, ctrl)
+            return (q2, v2, w2), (vjp, q, v, q2, v2, hs)
+
+        def bwd(res, cot):
+            vjp, q, v, q2, v2, hs = res
+            dq, dv, dw, dc = vjp(cot)
+            hc = jnp.maximum(hs, 1e-3)[:, None]
+            dvh = (v2 - v) / hc
+            dqh = (q2 - q) / hc + (self._integrate(q2, h * (v2 - v)) - q2)
+            dhs = jnp.sum(cot[0] * dqh, -1) + jnp.sum(cot[1] * dvh, -1)
+            return dq, dv, dw, dc, dhs
+        f.defvjp(fwd, bwd)
+        return f(q, v, w, ctrl, hs)
+
+    def _split_sub(self, q, v, w, ctrl, com, iters):
+        """One substep, redone as two steps meeting at the earliest switch of an object contact inside it (see
+        task.split). Returns q, v, w and the contact table at the substep's start."""
+        jc, cfg = self._jconsts(), self.spec.cfg
+        sgr = jax.lax.stop_gradient
+        npair, ob = jc["npair"], jc["ob"]
+        b1a, b2a = jnp.asarray(jc["b1"]), jnp.asarray(jc["b2"])
+        B = q.shape[0]
+        one = jnp.ones((B,), F32)
+        qa, va, wa, Ta = self._one(q, v, w, ctrl, one, com)                 # the plain substep, table at q
+        _, _, _, Tb = self._one(sgr(qa), sgr(va), sgr(wa), sgr(ctrl), one, com)   # the table at its end
+
+        def matched(A, Bt):
+            same = (A["pair"][:, :, None] == Bt["pair"][:, None, :]) & (Bt["pair"][:, None, :] >= 0)
+            d = jnp.sqrt(jnp.sum((A["pos"][:, :, None, :] - Bt["pos"][:, None, :, :]) ** 2, -1))
+            return jnp.any(same & (d < cfg.jump_match), -1)
+
+        def take(Xs, Rs, b):
+            return jnp.take_along_axis(Xs, b[..., None], 1), jnp.take_along_axis(Rs, b[..., None, None], 1)
+        F0, Fa = self.kin.fk(self.o, q), self.kin.fk(self.o, qa)
+        theta = jnp.ones((B,), F32)
+        for con, other, Fr in ((Tb, Ta, Fa), (Ta, Tb, F0)):                  # started (ref: end), ended (ref: start)
+            valid = con["pair"] >= 0
+            ev = valid & ~matched(con, other)
+            pr = jnp.where(valid, con["pair"], npair)
+            b1, b2 = b1a[pr], b2a[pr]
+            ev = ev & ((b1 == ob) | (b2 == ob)) & (pr < npair)
+            v3 = valid[..., None]
+            x, nn = jnp.where(v3, con["pos"], 0.0), jnp.where(v3, con["normal"], 0.0)
+            d = jnp.where(valid, con["dist"], 1.0)
+            ok = jnp.isfinite(d) & jnp.all(jnp.isfinite(x) & jnp.isfinite(nn), -1)
+            x, nn, d = jnp.where(ok[..., None], x, 0.0), jnp.where(ok[..., None], nn, 0.0), jnp.where(ok, d, 1.0)
+            ev = ev & ok
+            (X1r, R1r), (X2r, R2r) = take(sgr(Fr.xpos), sgr(Fr.xmat), b1), take(sgr(Fr.xpos), sgr(Fr.xmat), b2)
+            m1 = jnp.einsum("bcji,bcj->bci", R1r, x - X1r)
+            m2 = jnp.einsum("bcji,bcj->bci", R2r, x - X2r)
+            P1r, P2r = X1r + jnp.einsum("bcij,bcj->bci", R1r, m1), X2r + jnp.einsum("bcij,bcj->bci", R2r, m2)
+
+            def gap(F):
+                (X1, R1), (X2, R2) = take(F.xpos, F.xmat, b1), take(F.xpos, F.xmat, b2)
+                P1, P2 = X1 + jnp.einsum("bcij,bcj->bci", R1, m1), X2 + jnp.einsum("bcij,bcj->bci", R2, m2)
+                return d + jnp.sum(nn * ((P2 - P2r) - (P1 - P1r)), -1)
+            # the split aims 1 um past the switch (pressed in for a start, apart for an end), so that the second
+            # step's collision pass already has the new pattern
+            g0, g1 = gap(F0), gap(Fa)
+            br = ev & (jnp.sign(g0) != jnp.sign(g1))
+            tau = -1e-6 * jnp.sign(g0)
+            g0, g1 = g0 - tau, g1 - tau
+            den = jnp.where(jnp.abs(g0 - g1) > 1e-12, g0 - g1, 1e-12)
+            th = jnp.clip(g0 / den, 0.0, 1.0)
+            theta = jnp.minimum(theta, jnp.min(jnp.where(br, th, 1.0), -1))
+            if iters > 1:
+                # regula falsi on the full simulator: step to theta, the gaps there, the bracket that keeps the sign
+                # change (for the earliest switch only, the world's split time)
+                k = jnp.argmin(jnp.where(br, th, 2.0), -1)
+                pick = lambda z: jnp.take_along_axis(z, k[:, None], 1)[:, 0]
+                gl, gr_, tl, tr_ = pick(g0), pick(g1), jnp.zeros((B,), F32), jnp.ones((B,), F32)
+                has = jnp.any(br, -1)
+                for _ in range(iters - 1):
+                    tm = jnp.clip(theta, 1e-3, 1.0 - 1e-3)
+                    qm, _, _ = self._one_hs(q, v, w, ctrl, tm, com)
+                    gm = pick(gap(self.kin.fk(self.o, qm))) - pick(tau)
+                    left = jnp.sign(gm) != jnp.sign(gl)                     # root in [tl, tm]
+                    tr_, gr_ = jnp.where(left, tm, tr_), jnp.where(left, gm, gr_)
+                    tl, gl = jnp.where(left, tl, tm), jnp.where(left, gl, gm)
+                    dd = jnp.where(jnp.abs(gl - gr_) > 1e-12, gl - gr_, 1e-12)
+                    theta = jnp.where(has, jnp.clip(tl + (tr_ - tl) * gl / dd, 0.0, 1.0), theta)
+        split = theta < 1.0 - 1e-4
+        t1 = jnp.clip(theta, 1e-3, 1.0)
+        q1, v1, w1 = self._one_hs(q, v, w, ctrl, t1, com)
+        q2, v2, w2 = self._one_hs(q1, v1, w1, ctrl, jnp.clip(1.0 - t1, 1e-3, 1.0), com)
+
+        def sel(x, y):
+            return jnp.where(split.reshape((B,) + (1,) * (x.ndim - 1)), x, y)
+        return sel(q2, qa), sel(v2, va), sel(w2, wa), Ta
+
     def _step_x(self, state, tgt):
         """The control step one substep per engine call: with adapt the adaptive substeps, with jump the switch-time
         term added to the object's velocity after every substep (zero in value). The first substep is traced on its
@@ -632,6 +735,9 @@ class HandTask(EngineTask):
             fh = (jnp.zeros((B, 0), F32), jnp.zeros((B, 0), F32))
 
         def sub(q, v, w, qh, fh, prev):
+            if cfg.split:
+                q2, v2, w2, con = self._split_sub(q, v, w, tgt, com, int(cfg.split))
+                return q2, v2, w2, qh, fh, prev, con
             if R > 1:
                 q2, v2, w2, con, start, _ = self._adaptive(q, v, w, tgt, R, com)
             else:

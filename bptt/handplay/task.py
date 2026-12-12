@@ -98,6 +98,11 @@ class HandplayConfig(BenchConfig):
                            "simulation: the outcome becomes continuous across the switch, and the gradient of the "
                            "dated time comes from autodiff (event-time correction as in DiffTaichi's time-of-impact "
                            "fix)", bitwise=True)
+    split: int = opt(0, "event-split substeps: a substep in which a contact of the object starts or ends is redone "
+                     "as two steps that meet at the switch (the earliest one of the world), dated by the gap line "
+                     "between the substep's ends and refined by split - 1 regula-falsi re-simulations; the split time "
+                     "is differentiable (the engine call's step length gets a derivative). 0: off (needs DK_HSCALE=1)",
+                     min=0, bitwise=True)
     obj_solimp: str = opt("", "solimp of every contact of the object (the object geom gets priority 1), e.g. "
                           "'0,0.95,0.001,0.5,2' (commas or spaces): d0 = 0 removes the force jump at contact onset "
                           "(empty: the model's)",
