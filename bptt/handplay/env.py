@@ -467,12 +467,13 @@ class HandTask(EngineTask):
             lo, hi = jnp.full_like(d, tau[1]), jnp.zeros_like(d)
             flo, fhi = lag(lo, gv), lag(hi, gv)
             bracket = jnp.sign(flo) != jnp.sign(fhi)
-            for _ in range(30):
+            def bis(_, c):
+                lo, hi, flo = c
                 mid = 0.5 * (lo + hi)
                 fm = lag(mid, gv)
                 left = jnp.sign(fm) == jnp.sign(flo)
-                lo, flo = jnp.where(left, mid, lo), jnp.where(left, fm, flo)
-                hi = jnp.where(left, hi, mid)
+                return jnp.where(left, mid, lo), jnp.where(left, hi, mid), jnp.where(left, fm, flo)
+            lo, hi, flo = jax.lax.fori_loop(0, 30, bis, (lo, hi, flo))
             lin = -gv[0] * h / jnp.where(jnp.abs(gv[0] - gv[1]) > 1e-12, gv[0] - gv[1], 1e-12)
             t0 = jnp.where(bracket, 0.5 * (lo + hi), jnp.clip(lin, tau[1], 0.0))
             eps = 1e-3 * h
@@ -495,8 +496,9 @@ class HandTask(EngineTask):
 
     def _step_x(self, state, tgt):
         """The control step one substep per engine call: with adapt the adaptive substeps, with jump the switch-time
-        term added to the object's velocity after every substep (zero in value). Returns q, v, warm, the last contact
-        table and the aux entries to update (jump's history)."""
+        term added to the object's velocity after every substep (zero in value). The first substep is traced on its
+        own (for the contact table's structure), the others in a lax.scan (a ten times smaller graph to compile).
+        Returns q, v, warm, the last contact table and the aux entries to update (jump's history)."""
         cfg = self.spec.cfg
         q, v, w, a = state.qpos, state.qvel, state.warm, state.aux
         B = q.shape[0]
@@ -505,29 +507,36 @@ class HandTask(EngineTask):
         com = jnp.zeros((B, self._com_words), F32)
         one = jnp.ones((B,), F32)
         R, K = int(cfg.adapt), int(cfg.jump)
+        keys = ("pair", "pos", "normal", "dist", "force")
         if K:
-            qh = [a["jq"][:, i] for i in range(3)]                           # q at the last three substep starts
-            Fh = [self.kin.fk(self.o, x) for x in qh[:K]]
+            ov = self._jconsts()["ov"]
+            qh = a["jq"]                                                     # (B, 3, nq): the last three starts
             prev = dict(pair=a["jc_pair"].astype(jnp.int32), pos=a["jc_pos"], normal=a["jc_nrm"], dist=a["jc_dist"],
                         force=a["jc_f"])
-            ov = self._jconsts()["ov"]
-        for _ in range(n):
-            if K:
-                F0 = self.kin.fk(self.o, q)
+        else:
+            qh, prev = jnp.zeros((B, 0), F32), {}
+
+        def sub(q, v, w, qh, prev):
             if R > 1:
                 q2, v2, w2, con, start, _ = self._adaptive(q, v, w, tgt, R, com)
             else:
                 q2, v2, w2, con = self._one(q, v, w, tgt, one, com)
                 start = con
             if K:
-                Fs = [F0] + Fh[:K]
+                Fs = [self.kin.fk(self.o, x) for x in [q] + [qh[:, i] for i in range(K)]]
                 dv, dw = self._jump([F.xpos for F in Fs], [F.xmat for F in Fs], start, prev, h, K)
                 v2 = v2.at[:, ov:ov + 3].add(dv).at[:, ov + 3:ov + 6].add(dw)
-                Fh, qh = [F0] + Fh[:2], [q] + qh[:2]
-                prev = {k: start[k] for k in prev}
-            q, v, w = q2, v2, w2
+                qh = jnp.concatenate([q[:, None], qh[:, :2]], 1)
+                prev = {k: start[k] for k in keys}
+            return q2, v2, w2, qh, prev, con
+
+        q, v, w, qh, prev, con = sub(q, v, w, qh, prev)
+        if n > 1:
+            def body(c, _):
+                return sub(*c[:5]), None
+            (q, v, w, qh, prev, con), _ = jax.lax.scan(body, (q, v, w, qh, prev, con), None, length=n - 1)
         extra = {}
         if K:
-            extra = dict(jq=jnp.stack(qh, 1), jc_pair=prev["pair"].astype(F32), jc_pos=prev["pos"],
-                         jc_nrm=prev["normal"], jc_dist=prev["dist"], jc_f=prev["force"])
+            extra = dict(jq=qh, jc_pair=prev["pair"].astype(F32), jc_pos=prev["pos"], jc_nrm=prev["normal"],
+                         jc_dist=prev["dist"], jc_f=prev["force"])
         return q, v, w, con, extra
