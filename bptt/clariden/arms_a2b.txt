@@ -1,0 +1,28 @@
+# Round a2, node 2 (12 Dec): 180 degree goals, look-ahead 32, learner B, 5 min, 3 seeds.
+# r4: the uniform step divided by 4 (task.refine=4), the reference for adaptive steps; the others as on node 1.
+=B learner.actor.norm=ln1p learner.critic.norm=ln1p
+=M learner.optim.muon_rms=0.1 learner.optim.mup_scale=true learner.actor.init=mup learner.actor.out_scale=0.0 learner.actor.norm=ln1p learner.critic.init=mup learner.critic.out_scale=0.0 learner.critic.norm=ln1p
+0 b32_s0 @B learner.window.horizon=32 run.seed=0
+1 b32_s1 @B learner.window.horizon=32 run.seed=1
+2 b32_s2 @B learner.window.horizon=32 run.seed=2
+3 adapt2_h32_s0 @B learner.window.horizon=32 task.adapt=2 run.seed=0
+0 adapt2_h32_s1 @B learner.window.horizon=32 task.adapt=2 run.seed=1
+1 adapt2_h32_s2 @B learner.window.horizon=32 task.adapt=2 run.seed=2
+2 adapt4_h32_s0 @B learner.window.horizon=32 task.adapt=4 run.seed=0
+3 adapt4_h32_s1 @B learner.window.horizon=32 task.adapt=4 run.seed=1
+0 adapt4_h32_s2 @B learner.window.horizon=32 task.adapt=4 run.seed=2
+1 jump1_h32_s0 @B learner.window.horizon=32 task.jump=1 run.seed=0
+2 jump1_h32_s1 @B learner.window.horizon=32 task.jump=1 run.seed=1
+3 jump1_h32_s2 @B learner.window.horizon=32 task.jump=1 run.seed=2
+0 jump3_h32_s0 @B learner.window.horizon=32 task.jump=3 run.seed=0
+1 jump3_h32_s1 @B learner.window.horizon=32 task.jump=3 run.seed=1
+2 jump3_h32_s2 @B learner.window.horizon=32 task.jump=3 run.seed=2
+3 adapt4_jump3_h32_s0 @B learner.window.horizon=32 task.adapt=4 task.jump=3 run.seed=0
+0 adapt4_jump3_h32_s1 @B learner.window.horizon=32 task.adapt=4 task.jump=3 run.seed=1
+1 adapt4_jump3_h32_s2 @B learner.window.horizon=32 task.adapt=4 task.jump=3 run.seed=2
+2 r4_h32_s0 @B learner.window.horizon=32 task.refine=4 run.seed=0
+3 r4_h32_s1 @B learner.window.horizon=32 task.refine=4 run.seed=1
+0 r4_h32_s2 @B learner.window.horizon=32 task.refine=4 run.seed=2
+1 adapt2_jump3_h32_s0 @B learner.window.horizon=32 task.adapt=2 task.jump=3 run.seed=0
+2 adapt2_jump3_h32_s1 @B learner.window.horizon=32 task.adapt=2 task.jump=3 run.seed=1
+3 adapt2_jump3_h32_s2 @B learner.window.horizon=32 task.adapt=2 task.jump=3 run.seed=2
