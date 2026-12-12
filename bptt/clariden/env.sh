@@ -1,6 +1,6 @@
 # Environment of the BPTT ablations on Clariden (GH200, aarch64). Source it inside the uenv (see node.sh), which
 # provides nvcc 12.9 and g++ 14 for the engine's build.
-export HP_ROOT=/iopsstor/scratch/cscs/paulmist/p2p-bptt-20261210
+export HP_ROOT=/iopsstor/scratch/cscs/paulmist/p2p-adapt-20261212
 export HP_CODE=$HP_ROOT/repro/bptt
 export PATH=$HP_ROOT/venv/bin:$PATH
 export NVCC=$(command -v nvcc)
@@ -15,6 +15,10 @@ export DK_FOREST_FREE_GYRO=1 DK_FOREST_CCD_COOP=1
 # sm_90. Switched on: same physics against MuJoCo C and same gradient check (job 4150488), an update 1.3 to 1.5 times
 # faster and no longer slower once the policy holds the object (job 4150668).
 export DK_FOREST_CHOL_WIDE=1
-# Engine = public NablaEngine e1ec350 + the seven contact patches of the nabla-objects branch (bptt/engine_patches).
+# Engine = public NablaEngine e1ec350 + every patch of the nabla-objects branch as of 12 Dec (0001-0018, 9245b63) and
+# this branch's own (bptt/engine_patches).
 # Patch 0005 runs the convex-pair collision forward in double when this is set.
 export DK_CCD_DOUBLE=1
+# Patch 0009 builds the engine in float64 unless DK_FP64=0. The training code is float32 throughout (the fp64 FFI
+# needs x64 arrays), so float32 here, as in the earlier rounds.
+export DK_FP64=${DK_FP64:-0}

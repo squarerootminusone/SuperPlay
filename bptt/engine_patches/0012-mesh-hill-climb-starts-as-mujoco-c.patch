@@ -1,0 +1,74 @@
+diff --git a/src/nablaengine/forest_engine/convex.py b/src/nablaengine/forest_engine/convex.py
+index 923936c..002427b 100644
+--- a/src/nablaengine/forest_engine/convex.py
++++ b/src/nablaengine/forest_engine/convex.py
+@@ -160,7 +160,15 @@ __device__ SupportPoint cv_support(const CGeom& g, f3 dir) {
+   } else {
+     const int* gr = c_mgraph + ga;
+     const int numvert = gr[0], vert_edgeadr = 2, vert_globalid = 2 + numvert, edge_localid = 2 + 2 * numvert;
+-    int prev = -1, imax = g.index > -1 ? g.index : 0;
++    // the start of MuJoCo C 3.17 (mjc_hillclimbSupport): the extreme vertex of the direction's 3x3x3 grid cell, or the
++    // cached vertex when that is at least as far (MuJoCo Warp starts at the cached vertex or vertex 0). On a face
++    // normal to the direction its vertices tie, and the start decides which one the climb ends on
++    const int cx = (ld.x > 0.4f) - (ld.x < -0.4f) + 1, cy = (ld.y > 0.4f) - (ld.y < -0.4f) + 1,
++              cz = (ld.z > 0.4f) - (ld.z < -0.4f) + 1;
++    const int seed = c_mextrema[27 * g.mesh + cx * 9 + cy * 3 + cz];
++    int prev = -1, imax = seed;
++    if (g.index > -1 && !(dt3(ld, mvert(g.mesh, gr[vert_globalid + seed]))
++                          > dt3(ld, mvert(g.mesh, gr[vert_globalid + g.index])))) imax = g.index;
+     max_dist = dt3(ld, mvert(g.mesh, gr[vert_globalid + imax]));
+     while (imax != prev) {  // hill-climb until no change
+       prev = imax;
+diff --git a/src/nablaengine/g1_engine/cylccd.py b/src/nablaengine/g1_engine/cylccd.py
+index 45f2a79..70ed737 100644
+--- a/src/nablaengine/g1_engine/cylccd.py
++++ b/src/nablaengine/g1_engine/cylccd.py
+@@ -124,8 +124,17 @@ MESH_SUPPORT = r"""#if CY_HAS_MESH
+     } else {
+       const int* gr = c_mgraph + ga;
+       const int numvert = gr[0], vert_edgeadr = 2, vert_globalid = 2 + numvert, edge_localid = 2 + 2 * numvert;
+-      int prev = -1, imax = g.index > -1 ? g.index : 0;
+-      int q = va + gr[vert_globalid + imax];
++      // MuJoCo C 3.17's start (forest_engine.convex: the grid cell's extreme vertex, or the cached one if as far)
++      const int cx = (ld.x > 0.4f) - (ld.x < -0.4f) + 1, cy = (ld.y > 0.4f) - (ld.y < -0.4f) + 1,
++                cz = (ld.z > 0.4f) - (ld.z < -0.4f) + 1;
++      const int seed = c_mextrema[27 * g.mesh + cx * 9 + cy * 3 + cz];
++      int prev = -1, imax = seed;
++      int q = va + gr[vert_globalid + seed];
++      if (g.index > -1) {
++        const int qc = va + gr[vert_globalid + g.index];
++        if (!(dt3(ld, mk3(c_mvert[3 * q], c_mvert[3 * q + 1], c_mvert[3 * q + 2]))
++              > dt3(ld, mk3(c_mvert[3 * qc], c_mvert[3 * qc + 1], c_mvert[3 * qc + 2])))) { imax = g.index; q = qc; }
++      }
+       max_dist = dt3(ld, mk3(c_mvert[3 * q], c_mvert[3 * q + 1], c_mvert[3 * q + 2]));
+       while (imax != prev) {  // hill-climb until no change
+         prev = imax;
+diff --git a/src/nablaengine/g1_engine/mesh_tables.py b/src/nablaengine/g1_engine/mesh_tables.py
+index e136a4a..a7e771e 100644
+--- a/src/nablaengine/g1_engine/mesh_tables.py
++++ b/src/nablaengine/g1_engine/mesh_tables.py
+@@ -8,7 +8,7 @@ MESH_LAYOUT = (
+     ("c_gmesh", "i", "ng"), ("c_mvadr", "i", "nm"), ("c_mvnum", "i", "nm"), ("c_mgadr", "i", "nm"),
+     ("c_mpadr", "i", "nm"), ("c_mpnum", "i", "nm"), ("c_mvert", "f", "nv3"), ("c_mgraph", "i", "ngr"),
+     ("c_mpnorm", "f", "np3"), ("c_mpvadr", "i", "np"), ("c_mpvnum", "i", "np"), ("c_mpvert", "i", "npv"),
+-    ("c_mpmadr", "i", "nv"), ("c_mpmnum", "i", "nv"), ("c_mpmap", "i", "npm"),
++    ("c_mpmadr", "i", "nv"), ("c_mpmnum", "i", "nv"), ("c_mpmap", "i", "npm"), ("c_mextrema", "i", "nm27"),
+ )
+ 
+ 
+@@ -52,10 +52,14 @@ def mesh_tables(m, geoms):
+             t["c_mpmnum"].append(n)
+             t["c_mpmap"] += list(m.mesh_polymap[a:a + n])
+             npm += n
++        # MuJoCo C 3.17's hill-climb seeds (mesh_extrema: the graph's local vertex id of the extreme vertex in each of
++        # 3x3x3 directions); older MuJoCo has none: vertex 0, MuJoCo Warp's start
++        ex = getattr(m, "mesh_extrema", None)
++        t["c_mextrema"] += list(ex[k]) if ex is not None else [0] * 27
+         nv += vn
+         npoly += pn
+     sizes = dict(ng=len(geoms), nm=len(used), nv3=3 * nv, ngr=max(ng, 1), np3=3 * npoly, np=npoly, npv=npv, nv=nv,
+-                 npm=npm)
++                 npm=npm, nm27=27 * len(used))
+     if not t["c_mgraph"]:
+         t["c_mgraph"] = [0]
+     poly_max = max(t["c_mpvnum"]) if t["c_mpvnum"] else 0

@@ -4,11 +4,11 @@
 #SBATCH --partition=debug
 #SBATCH --nodes=2
 #SBATCH --time=00:45:00
-#SBATCH --output=/iopsstor/scratch/cscs/paulmist/p2p-bptt-20261210/logs/%x-%j.out
+#SBATCH --output=/iopsstor/scratch/cscs/paulmist/p2p-adapt-20261212/logs/%x-%j.out
 # One node per goal angle (ANGLES, default "30 90"), four GPU chains per node (chains.sh). ROUND names the arms
 # file (two names: one per node); MIN, UPDATES, EVERY, TAG, MJ pass through; CHECKS = checks of the prebuild step
 # (default geom), PRE_SETS = config changes of the scene it builds.
-D=/iopsstor/scratch/cscs/paulmist/p2p-bptt-20261210; C=$D/repro/bptt
+D=/iopsstor/scratch/cscs/paulmist/p2p-adapt-20261212; C=$D/repro/bptt
 export MIN UPDATES EVERY TAG MJ MJ_PROTO PRE_SETS
 rounds=($ROUND)
 nodes=($(scontrol show hostnames "$SLURM_JOB_NODELIST"))

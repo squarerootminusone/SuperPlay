@@ -1,7 +1,7 @@
 #!/bin/bash
 # One-time setup on a Clariden login node (network, no GPU): pinned checkouts, a Python 3.12 venv, the packages.
 set -euo pipefail
-D=/iopsstor/scratch/cscs/paulmist/p2p-bptt-20261210
+D=/iopsstor/scratch/cscs/paulmist/p2p-adapt-20261212
 UV=/iopsstor/scratch/cscs/paulmist/sg/uv/uv
 export UV_CACHE_DIR=$D/cache/uv UV_PYTHON_INSTALL_DIR=$D/py
 mkdir -p $D/cache/dk $D/cache/jax $D/runs $D/logs
@@ -11,7 +11,7 @@ git -C NablaPO checkout -q e5ff5c1
 [ -d NablaEngine ] || git clone -q https://github.com/sailab-ai/NablaEngine.git
 git -C NablaEngine checkout -q e1ec350
 if [ ! -f NablaEngine/.patched ]; then
-  for f in repro/bptt/engine_patches/000[1-7]-*.patch; do git -C NablaEngine apply --check "$D/$f" && git -C NablaEngine apply "$D/$f" && echo "applied $(basename $f)"; done
+  for f in repro/bptt/engine_patches/*.patch; do git -C NablaEngine apply --check "$D/$f" && git -C NablaEngine apply "$D/$f" && echo "applied $(basename $f)"; done
   git -C NablaEngine diff | sha1sum | cut -c1-8 > NablaEngine/.patched
 fi
 echo "engine e1ec350+$(cat NablaEngine/.patched)"
