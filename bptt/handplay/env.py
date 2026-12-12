@@ -473,15 +473,16 @@ class HandTask(EngineTask):
             pg = lag(t0, g)
             tst = t0 - (pg - sg(pg)) / slope                                 # value t0, implicit derivative
             dur = -tst if started else tst + h                               # how long the contact acts in [-h, 0]
-            e = jnp.where(ev, dur - sg(dur), 0.0)                            # zero, with dur's gradient
+            # only a gap that changes sign between the two starts is a switch (the collision routine also adds and
+            # drops points of a touching pair without a crossing; those get no term)
+            e = jnp.where(ev & bracket, dur - sg(dur), 0.0)                  # zero, with dur's gradient
             fo = jnp.where((b2 == ob)[..., None], f, jnp.where((b1 == ob)[..., None], -f, 0.0))
-            sign = 1.0 if started else 1.0
-            dv = dv + sign * jnp.sum(e[..., None] * fo, 1) / jc["mass"]
+            dv = dv + jnp.sum(e[..., None] * fo, 1) / jc["mass"]
             Xo, Ro = sg(X[ref][:, ob]), sg(Rm[ref][:, ob])
             com_ = Xo + jnp.einsum("bij,j->bi", Ro, jnp.asarray(jc["ipos"]))
             tq = jnp.cross(x - com_[:, None, :], fo)
             tl = jnp.einsum("bji,bcj->bci", Ro, tq)                          # torque in the object's frame
-            dw = dw + sign * jnp.sum(e[..., None] * jnp.einsum("ij,bcj->bci", jnp.asarray(jc["Iinv"]), tl), 1)
+            dw = dw + jnp.sum(e[..., None] * jnp.einsum("ij,bcj->bci", jnp.asarray(jc["Iinv"]), tl), 1)
         return cfg.jump_scale * dv, cfg.jump_scale * dw
 
     def _step_x(self, state, tgt):
