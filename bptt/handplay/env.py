@@ -200,6 +200,11 @@ class HandPlay(Spec):
         aux = {"tgt": tgt, "goal_pos": gpos, "goal_R": Rg.reshape(B, 9), "goal_kp": gkp.reshape(B, 12),
                "goal_angle": ang, "tipc": jnp.zeros((B, 5), F32), "hold": zero, "succ": zero, "lifted": zero,
                "regrasp": zero, "rest_z": rest, **extra}
+        if cfg.jump:                                   # the switch-time term's history (HandTask._step_x)
+            M = int(env.info["maxcon"])
+            aux.update(jq=jnp.repeat(q[:, None, :], 3, 1), jc_pair=jnp.full((B, M), -1.0, F32),
+                       jc_pos=jnp.zeros((B, M, 3), F32), jc_nrm=jnp.zeros((B, M, 3), F32),
+                       jc_dist=jnp.zeros((B, M), F32), jc_f=jnp.zeros((B, M, 3), F32))
         return q, jnp.zeros((B, env.nv), F32), aux
 
     def after(self, env, s2, tgt, tipc):
@@ -335,7 +340,185 @@ class HandTask(EngineTask):
 
     def step(self, state, action):
         tgt = self.targets(state, action)
-        q, v, w, con = self.physics(state.qpos, state.qvel, state.warm, tgt, self.n_sub * self.refine, contacts=True,
-                                    com=self.com(state))
-        s2 = self._attach(TaskState(q, v, w, state.t + 1, state.aux))
+        cfg = self.spec.cfg
+        if cfg.adapt > 1 or cfg.jump or cfg.calls:
+            assert self.P is None, "adapt, jump, calls: not with task.sizes"
+            q, v, w, con, extra = self._step_x(state, tgt)
+            aux = {**state.aux, **extra}
+        else:
+            q, v, w, con = self.physics(state.qpos, state.qvel, state.warm, tgt, self.n_sub * self.refine,
+                                        contacts=True, com=self.com(state))
+            aux = state.aux
+        s2 = self._attach(TaskState(q, v, w, state.t + 1, aux))
         return self._attach(s2._replace(aux=self.spec.after(self, s2, tgt, self.tip_contacts(con))), s2)
+
+    # ------------------------------------------------------------------ contact switches: adaptive steps, switch time
+    def _one(self, q, v, w, ctrl, hs, com):
+        """One substep of hs (B,) times the model's timestep (forest_engine.hscale; hs = 1 without it) and its contact
+        table (the contacts found at the start positions, which act during the substep)."""
+        q, v, w, ctab = self._ffi.step(q, v, w, ctrl, hs, com, iterations=self.iterations, substeps=1, contacts=True)
+        return q, v, w, {k: jax.lax.stop_gradient(x) for k, x in self._ffi.contact_table(ctab).items()}
+
+    def _pattern(self, con):
+        """(B, npair): the number of contacts of every pair in a contact table."""
+        npair = int(self.model.npair)
+        idx = jnp.where(con["pair"] >= 0, con["pair"], npair)
+        return jnp.sum(jax.nn.one_hot(idx, npair + 1, dtype=jnp.int32), 1)[:, :npair]
+
+    def _adaptive(self, q, v, w, ctrl, R, com):
+        """One substep as one step and as R steps of a R-th of its length; the R steps are kept in the worlds where the
+        contact pattern changes at one of their starts (a contact starts or ends inside the substep). Returns the
+        state, the last contact table, the table at the substep's start and the refined worlds (B,)."""
+        B = q.shape[0]
+        one = jnp.ones((B,), F32)
+        qc, vc, wc, cc = self._one(q, v, w, ctrl, one, com)
+        p0 = self._pattern(cc)
+        qr, vr, wr, changed = q, v, w, jnp.zeros((B,), bool)
+        for r in range(R):
+            qr, vr, wr, cr = self._one(qr, vr, wr, ctrl, one / R, com)
+            if r:
+                changed = changed | jnp.any(self._pattern(cr) != p0, -1)
+
+        def sel(x, y):
+            return jnp.where(changed.reshape((B,) + (1,) * (x.ndim - 1)), x, y)
+        return sel(qr, qc), sel(vr, vc), sel(wr, wc), {k: sel(cr[k], cc[k]) for k in cc}, cc, changed
+
+    def _jconsts(self):
+        if getattr(self, "_jc", None) is None:
+            import mujoco
+            from nablaengine.envs.dmc import _pair_bodies
+            m0, c = self.original, self.spec.consts(self)
+            ob = int(c["L"]["obj_body"])
+            b1, b2 = _pair_bodies(self)
+            Ri = np.zeros(9)
+            mujoco.mju_quat2Mat(Ri, np.asarray(m0.body_iquat[ob], np.float64))
+            Ri = Ri.reshape(3, 3)
+            inertia = Ri @ np.diag(np.asarray(m0.body_inertia[ob], np.float64)) @ Ri.T
+            self._jc = dict(ob=ob, b1=np.maximum(b1, 0), b2=np.maximum(b2, 0), Iinv=np.linalg.inv(inertia).astype(np.float32),
+                            ipos=np.asarray(m0.body_ipos[ob], np.float32), mass=float(m0.body_mass[ob]),
+                            ov=int(c["L"]["obj_v"]), npair=int(self.model.npair))
+        return self._jc
+
+    def _jump(self, X, Rm, now, prev, h, K):
+        """The switch-time term at the start of a substep: zero in value, its gradient that of moving each contact
+        switch of the object in time. X, Rm: body positions (B, nb, 3) and rotations (B, nb, 3, 3) at the substep's
+        start and the K before it (differentiable); now, prev: the contact tables there and one substep earlier. A
+        contact of now without a match in prev started between the two starts, one of prev without a match in now
+        ended there. Its gap over the K+1 starts (the contact point carried with both bodies) gives a polynomial of
+        degree K whose root t* in [-h, 0] dates the switch; t* is differentiated implicitly (dt* = -dg / g'(t*), |g'|
+        at least jump_vmin). Started contacts act for -t* longer, ended ones for h + t* shorter than the discrete step
+        has them: the term is (that time - its value) times the contact force's rate of change of the object's
+        velocity (linear, and angular in the object's frame). Returns (dv, dw), each (B, 3)."""
+        jc, cfg = self._jconsts(), self.spec.cfg
+        sg = jax.lax.stop_gradient
+        npair, ob = jc["npair"], jc["ob"]
+        b1a, b2a = jnp.asarray(jc["b1"]), jnp.asarray(jc["b2"])
+        tau = [-k * h for k in range(K + 1)]
+
+        def lag(t, g):                                 # the polynomial through (tau_k, g_k) at t
+            out = 0.0
+            for k in range(K + 1):
+                L = 1.0
+                for i in range(K + 1):
+                    if i != k:
+                        L = L * (t - tau[i]) / (tau[k] - tau[i])
+                out = out + g[k] * L
+            return out
+
+        def matched(a, b):
+            same = (a["pair"][:, :, None] == b["pair"][:, None, :]) & (b["pair"][:, None, :] >= 0)
+            d = jnp.sqrt(jnp.sum((a["pos"][:, :, None, :] - b["pos"][:, None, :, :]) ** 2, -1))
+            return jnp.any(same & (d < cfg.jump_match), -1)
+
+        dv = jnp.zeros((X[0].shape[0], 3), F32)
+        dw = jnp.zeros_like(dv)
+        for con, other, ref, started in ((now, prev, 0, True), (prev, now, 1, False)):
+            valid = con["pair"] >= 0
+            ev = valid & ~matched(con, other)
+            pr = jnp.where(valid, con["pair"], npair)
+            b1, b2 = b1a[pr], b2a[pr]
+            ev = ev & ((b1 == ob) | (b2 == ob)) & (pr < npair)
+            x, n, d, f = con["pos"], con["normal"], con["dist"], con["force"]
+
+            def at(k, b):
+                Xb = jnp.take_along_axis(X[k], b[..., None], 1)
+                Rb = jnp.take_along_axis(Rm[k], b[..., None, None], 1)
+                return Xb, Rb
+            X1r, R1r = at(ref, b1)
+            X2r, R2r = at(ref, b2)
+            m1 = jnp.einsum("bcji,bcj->bci", sg(R1r), sg(x - X1r))          # the contact point on each body
+            m2 = jnp.einsum("bcji,bcj->bci", sg(R2r), sg(x - X2r))
+            P1r, P2r = sg(X1r + jnp.einsum("bcij,bcj->bci", R1r, m1)), sg(X2r + jnp.einsum("bcij,bcj->bci", R2r, m2))
+            g = []
+            for k in range(K + 1):
+                X1, R1 = at(k, b1)
+                X2, R2 = at(k, b2)
+                P1, P2 = X1 + jnp.einsum("bcij,bcj->bci", R1, m1), X2 + jnp.einsum("bcij,bcj->bci", R2, m2)
+                g.append(d + jnp.sum(n * ((P2 - P2r) - (P1 - P1r)), -1))
+            gv = [sg(x_) for x_ in g]
+            lo, hi = jnp.full_like(d, tau[1]), jnp.zeros_like(d)
+            flo, fhi = lag(lo, gv), lag(hi, gv)
+            bracket = jnp.sign(flo) != jnp.sign(fhi)
+            for _ in range(30):
+                mid = 0.5 * (lo + hi)
+                fm = lag(mid, gv)
+                left = jnp.sign(fm) == jnp.sign(flo)
+                lo, flo = jnp.where(left, mid, lo), jnp.where(left, fm, flo)
+                hi = jnp.where(left, hi, mid)
+            lin = -gv[0] * h / jnp.where(jnp.abs(gv[0] - gv[1]) > 1e-12, gv[0] - gv[1], 1e-12)
+            t0 = jnp.where(bracket, 0.5 * (lo + hi), jnp.clip(lin, tau[1], 0.0))
+            eps = 1e-3 * h
+            slope = (lag(t0 + eps, gv) - lag(t0 - eps, gv)) / (2 * eps)
+            slope = jnp.where(slope >= 0, jnp.maximum(slope, cfg.jump_vmin), jnp.minimum(slope, -cfg.jump_vmin))
+            pg = lag(t0, g)
+            tst = t0 - (pg - sg(pg)) / slope                                 # value t0, implicit derivative
+            dur = -tst if started else tst + h                               # how long the contact acts in [-h, 0]
+            e = jnp.where(ev, dur - sg(dur), 0.0)                            # zero, with dur's gradient
+            fo = jnp.where((b2 == ob)[..., None], f, jnp.where((b1 == ob)[..., None], -f, 0.0))
+            sign = 1.0 if started else 1.0
+            dv = dv + sign * jnp.sum(e[..., None] * fo, 1) / jc["mass"]
+            Xo, Ro = sg(X[ref][:, ob]), sg(Rm[ref][:, ob])
+            com_ = Xo + jnp.einsum("bij,j->bi", Ro, jnp.asarray(jc["ipos"]))
+            tq = jnp.cross(x - com_[:, None, :], fo)
+            tl = jnp.einsum("bji,bcj->bci", Ro, tq)                          # torque in the object's frame
+            dw = dw + sign * jnp.sum(e[..., None] * jnp.einsum("ij,bcj->bci", jnp.asarray(jc["Iinv"]), tl), 1)
+        return cfg.jump_scale * dv, cfg.jump_scale * dw
+
+    def _step_x(self, state, tgt):
+        """The control step one substep per engine call: with adapt the adaptive substeps, with jump the switch-time
+        term added to the object's velocity after every substep (zero in value). Returns q, v, warm, the last contact
+        table and the aux entries to update (jump's history)."""
+        cfg = self.spec.cfg
+        q, v, w, a = state.qpos, state.qvel, state.warm, state.aux
+        B = q.shape[0]
+        n = self.n_sub * self.refine
+        h = float(self.model.opt.timestep)
+        com = jnp.zeros((B, self._com_words), F32)
+        one = jnp.ones((B,), F32)
+        R, K = int(cfg.adapt), int(cfg.jump)
+        if K:
+            qh = [a["jq"][:, i] for i in range(3)]                           # q at the last three substep starts
+            Fh = [self.kin.fk(self.o, x) for x in qh[:K]]
+            prev = dict(pair=a["jc_pair"].astype(jnp.int32), pos=a["jc_pos"], normal=a["jc_nrm"], dist=a["jc_dist"],
+                        force=a["jc_f"])
+            ov = self._jconsts()["ov"]
+        for _ in range(n):
+            if K:
+                F0 = self.kin.fk(self.o, q)
+            if R > 1:
+                q2, v2, w2, con, start, _ = self._adaptive(q, v, w, tgt, R, com)
+            else:
+                q2, v2, w2, con = self._one(q, v, w, tgt, one, com)
+                start = con
+            if K:
+                Fs = [F0] + Fh[:K]
+                dv, dw = self._jump([F.xpos for F in Fs], [F.xmat for F in Fs], start, prev, h, K)
+                v2 = v2.at[:, ov:ov + 3].add(dv).at[:, ov + 3:ov + 6].add(dw)
+                Fh, qh = [F0] + Fh[:2], [q] + qh[:2]
+                prev = {k: start[k] for k in prev}
+            q, v, w = q2, v2, w2
+        extra = {}
+        if K:
+            extra = dict(jq=jnp.stack(qh, 1), jc_pair=prev["pair"].astype(F32), jc_pos=prev["pos"],
+                         jc_nrm=prev["normal"], jc_dist=prev["dist"], jc_f=prev["force"])
+        return q, v, w, con, extra

@@ -71,6 +71,18 @@ class HandplayConfig(BenchConfig):
     w_goal: float = opt(2.0, "reward weight: keypoint distance to the goal", bitwise=True)
     w_bonus: float = opt(1.5, "reward weight: keypoints within about 2 cm of the goal", bitwise=True)
     w_act: float = opt(0.05, "penalty weight: mean squared action", bitwise=True)
+    # contact switches (engine with forest_engine.hscale, DK_HSCALE=1, for adapt)
+    adapt: int = opt(0, "adaptive steps: each substep also as this many shorter steps, kept where a contact starts "
+                     "or ends inside the substep (0 or 1: off; needs DK_HSCALE=1)", min=0, bitwise=True)
+    jump: int = opt(0, "switch-time term: order of the gap polynomial over the last substeps that dates each contact "
+                    "switch; the gradient then also moves the switch (0: off; 1 linear; 2; 3 cubic)", min=0,
+                    bitwise=True)
+    jump_vmin: float = opt(0.02, "switch-time term: floor on the gap's rate of change, m/s (grazing contacts)",
+                           bitwise=True)
+    jump_match: float = opt(0.004, "switch-time term: a contact of the previous substep within this distance on the "
+                            "same pair is the same contact, m", bitwise=True)
+    jump_scale: float = opt(1.0, "switch-time term: weight of the term in the gradient", bitwise=True)
+    calls: bool = opt(False, "one engine call per substep (as adapt and jump do), for their overhead", bitwise=True)
 
 
 class HandEnv(BenchEnv):
