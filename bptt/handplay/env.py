@@ -438,7 +438,15 @@ class HandTask(EngineTask):
             pr = jnp.where(valid, con["pair"], npair)
             b1, b2 = b1a[pr], b2a[pr]
             ev = ev & ((b1 == ob) | (b2 == ob)) & (pr < npair)
-            x, n, d, f = con["pos"], con["normal"], con["dist"], con["force"]
+            # the table's unused slots hold arbitrary numbers: replaced before any arithmetic, since a NaN in the branch
+            # jnp.where drops still turns its gradient into NaN
+            v3 = valid[..., None]
+            x, n = jnp.where(v3, con["pos"], 0.0), jnp.where(v3, con["normal"], 0.0)
+            d, f = jnp.where(valid, con["dist"], 1.0), jnp.where(v3, con["force"], 0.0)
+            ok = jnp.isfinite(d) & jnp.all(jnp.isfinite(x) & jnp.isfinite(n) & jnp.isfinite(f), -1)
+            x, n = jnp.where(ok[..., None], x, 0.0), jnp.where(ok[..., None], n, 0.0)
+            d, f = jnp.where(ok, d, 1.0), jnp.where(ok[..., None], f, 0.0)
+            ev = ev & ok
 
             def at(k, b):
                 Xb = jnp.take_along_axis(X[k], b[..., None], 1)

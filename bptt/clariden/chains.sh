@@ -26,7 +26,8 @@ for g in 0 1 2 3; do
       out=$R/a${ANG}_$name
       [ -f $out/DONE ] && continue
       t0=$SECONDS
-      env $envs nablapo-train configs/bptt.toml --out $out --set run.hours=$H run.updates=${UPDATES:-100000} \
+      # a hard limit: training time + 7 min for compiling and the final evaluation (a stuck run cannot block the chain)
+      env $envs timeout --kill-after=30 $(python -c "print(int(${MIN:-6} * 60 + 420))") nablapo-train configs/bptt.toml --out $out --set run.hours=$H run.updates=${UPDATES:-100000} \
         learner.window.remat=false eval.every=${EVERY:-100} run.ckpt_every=${EVERY:-100} run.log_every=25 \
         task.goal_angle_min=$ANG task.goal_angle_max=$ANG $sets > $out.log 2>&1 < /dev/null \
         || echo "ARM_FAILED a${ANG}_$name"
