@@ -8,7 +8,7 @@ Run from the upstream checkout (cwd = upstream, as the EDF / apptainer wrapper s
     P2P_PROF_N=N          ... and close it after N epochs (for nsys --capture-range=nvtx --nvtx-capture=PROFILE)
     P2P_OPT=a+b+...       speed-ups: tf32 (TF32 matmul/cuDNN), fused (fused Adam), compile (torch.compile of the actor and
                           critic networks' forward), compile_ro (the same with mode=reduce-overhead, i.e. CUDA graphs),
-                          infbf16 (rollout inference under bf16 autocast)
+                          infbf16 (rollout inference under bf16 autocast), onehot (SAPG lookups as one-hot matmuls)
 
 Times are exclusive: a stage's own time minus the stages nested in it (e.g. critic inference inside the SAPG relabelling).
 """
@@ -214,7 +214,35 @@ class _Hook(importlib.abc.MetaPathFinder):
         return spec
 
 
+class _OneHot(importlib.abc.MetaPathFinder):
+    """P2P_OPT onehot: in rl_games' network builder, the SAPG per-block lookups `self.extra_params[idxs]` and
+    `self.sigma[idxs]` (6 rows, ~10^5 indices) become one-hot @ table. Same values; the backward is a GEMM instead of
+    an index_put with 6 heavily repeated indices (indexing_backward_kernel_small_stride in the trace)."""
+    def find_spec(self, name, path=None, target=None):
+        if name != "rl_games.algos_torch.network_builder":
+            return None
+        sys.meta_path.remove(self)
+        spec = importlib.util.find_spec(name)
+        src = open(spec.origin).read()
+        new, n = re.subn(r"self\.(extra_params|sigma)\[idxs\]", r"_p2p_take(self.\1, idxs)", src)
+        new = ("import torch as _p2p_torch\n"
+               "def _p2p_take(p, i):\n"
+               "    return _p2p_torch.nn.functional.one_hot(i, p.shape[0]).to(p.dtype) @ p\n") + new
+        print(f"P2PTIMING_OPT onehot: {n} lookups replaced in {spec.origin}", flush=True)
+
+        class L(importlib.abc.Loader):
+            def create_module(self, spec_):
+                return None
+
+            def exec_module(self, module):
+                exec(compile(new, spec.origin, "exec"), module.__dict__)
+        spec.loader = L()
+        return spec
+
+
+if "onehot" in OPTS:
+    sys.meta_path.insert(0, _OneHot())
 sys.meta_path.insert(0, _Hook())
-train = os.path.join(os.getcwd(), "isaacsimenvs", "train.py")
+train =os.path.join(os.getcwd(), "isaacsimenvs", "train.py")
 sys.argv = [train] + sys.argv[1:]
 runpy.run_path(train, run_name="__main__")

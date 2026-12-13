@@ -71,7 +71,7 @@ def main():
         ranges.append((s, e, name, gt))
     # XLA's own per-thunk / per-module NVTX ranges are not stages
     ranges = [r for r in ranges if not (r[2].startswith("Thunk") or "#hlo_op" in r[2] or r[2].startswith("XlaModule")
-                                        or r[2].startswith("jit_") or r[2].startswith("Xla"))]
+                                        or r[2].startswith("jit_") or r[2].startswith("Xla") or r[2].startswith("cub::"))]
     prof = [r for r in ranges if r[2] == "PROFILE"]
     win = (min(r[0] for r in prof), max(r[1] for r in prof)) if prof else None
     stages = sorted([r for r in ranges if r[2] != "PROFILE"], key=lambda r: (r[0], -r[1]))
