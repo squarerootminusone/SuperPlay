@@ -53,6 +53,8 @@ class HandplayConfig(BenchConfig):
     obj_first: bool = opt(False, "the cube's free joint first in the state (the world model needs it there)",
                           bitwise=True)
     control_dt: float = opt(0.02, "control step, s (physics step 0.002 s)", bitwise=True)
+    timestep: float = opt(0.002, "physics substep, s; control_dt must be a whole multiple of it", min=1e-5,
+                          bitwise=True)
     episode_s: float = opt(4.0, "episode length, s", bitwise=True)
     d_lin: float = opt(0.01, "base translation target change per step at action 1, m", bitwise=True)
     d_rot: float = opt(0.05, "base rotation target change per step at action 1, rad", bitwise=True)

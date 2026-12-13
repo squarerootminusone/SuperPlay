@@ -183,6 +183,28 @@ for ph, nm, lab in [("nabla_p3", "nm_curve", "NablaMimic recipe, Sharpa"),
     pts = sorted(((v["wall_s"] / 60, v["success"]) for v in e["results"].values()), key=lambda p: p[0])
     curves.append({"label": lab, "points": [[round(a, 2), round(b, 3)] for a, b in pts]})
 
+# env count and model size (20 min each, evaluations every 50 updates)
+SIZES = [("base", "2,048 envs, [512,256,128] networks (as configured)"), ("e1024", "1,024 envs"),
+         ("big", "[1024,1024,512,512] actor and critic"), ("e1024big", "1,024 envs and the bigger networks")]
+sizes = []
+for cl, ph, pre, scene in [("lyra", "nabla_p4", "nm", "Sharpa"), ("clariden", "nabla_p5", "shnm", "Shadow")]:
+    sm = summ(cl, ph)
+    for key, lab in SIZES:
+        nm = f"{pre}_{key}20" if key == "base" else f"{pre}_{key}"
+        e = load(os.path.join(RES, cl, ph, nm, "eval_handplay_engine.json"))
+        r = sm.get(nm)
+        if not r and not e:
+            continue
+        pts = sorted(((v["wall_s"] / 60, v["success"]) for v in e["results"].values()), key=lambda p: p[0]) if e else []
+        def at(m):
+            prev = [b for a, b in pts if a <= m + 0.05]
+            return prev[-1] if prev else None
+        t50 = next((a for a, b in pts if b >= 0.5), None)
+        sizes.append({"cluster": cl, "scene": scene, "key": key, "label": lab,
+                      "update_s": r["update_s"] if r else None, "steps_per_s": r.get("env_steps_per_s") if r else None,
+                      "s10": at(10), "s20": pts[-1][1] if pts else None, "best": max((b for a, b in pts), default=None),
+                      "t50": t50, "points": [[round(a, 2), round(b, 3)] for a, b in pts]})
+
 # ---------------------------------------------------------------- extrapolation
 ext = []
 for cl in ("lyra", "clariden"):
@@ -219,7 +241,7 @@ for n in nabla:
                    "same_steps_h": 86.0e9 / sps / 3600,
                    "bptt_4x_h": 86.0e9 / 4 / sps / 3600, "bptt_85x_h": 86.0e9 / 8.5 / sps / 3600})
 
-data = {"isaac": isaac, "nabla": nabla, "jax_opts": jax_opts, "curves": curves, "ext": ext, "nm_ext": nm_ext}
+data = {"isaac": isaac, "nabla": nabla, "jax_opts": jax_opts, "curves": curves, "sizes": sizes, "ext": ext, "nm_ext": nm_ext}
 json.dump(data, open(os.path.join(HERE, "data.json"), "w"), indent=1)
 tpl = open(os.path.join(HERE, "template.html")).read()
 open(os.path.join(HERE, "index.html"), "w").write(tpl.replace("/*DATA*/null", json.dumps(data)))
