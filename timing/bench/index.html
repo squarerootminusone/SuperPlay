@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Play2Perfect benchmarks on Clariden</title>
+<meta name="claude:search" content="Benchmarks of Play2Perfect dexterous-hand training on Clariden GH200: Isaac Lab with SAPG versus NablaMimic backpropagation through the NablaEngine simulator, with per-part time breakdowns, training-environment scaling from 20 to 24,576, network size, physics substeps and learning speed on a cube.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=Inter:wght@600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#f8f8f8;--ink:#444;--head:#535353;--mute:#777;--rule:#e2e2e2;--link:#0181eb;--card:#fff;
+--c1:#257de0;--c2:#f47230;--c3:#00b894;--c4:#f2a600;--c5:#ee7fac;--c6:#008a17;--c7:#6a4ce2}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
+main{max-width:46rem;margin:0 auto;padding:2.5rem 1.1rem 4rem}
+.wide{max-width:60rem;margin-left:50%;transform:translateX(-50%);width:min(60rem,calc(100vw - 2.2rem))}
+h1,h2,h3{font-family:Inter,system-ui,sans-serif;font-weight:600;color:var(--head);line-height:1.15}
+h1{font-size:clamp(30px,5vw,42px);margin:.2rem 0 1rem}
+h2{font-size:26px;margin:2.6rem 0 .6rem}
+h3{font-size:19px;margin:1.8rem 0 .4rem}
+a{color:var(--link)}
+p,li{max-width:44rem}
+.sub{color:var(--mute);font-size:15px;margin:0}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:.6rem 0 1rem;background:var(--card)}
+th,td{padding:6px 8px;border-bottom:1px solid var(--rule);text-align:right;vertical-align:top}
+th:first-child,td:first-child{text-align:left}
+th{font-weight:600;color:var(--head);font-size:14px}
+.scroll{overflow-x:auto}
+figure{margin:1.2rem 0 1.6rem}
+figcaption{color:var(--mute);font-size:14px;margin-top:.4rem}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:14px;margin:.3rem 0 .6rem}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:12px;height:12px;border-radius:3px;display:inline-block}
+.bars{display:grid;grid-template-columns:minmax(0,15rem) minmax(0,1fr) 4.6rem;gap:6px 10px;align-items:center;font-size:14px}
+.bars .lab{line-height:1.25}
+.bars .lab small{color:var(--mute);display:block}
+.bar{display:flex;height:22px;gap:2px}
+.bar b{display:block;height:100%;min-width:0}
+.bar b:first-child{border-radius:4px 0 0 4px}.bar b:last-child{border-radius:0 4px 4px 0}
+.bars .val{text-align:right;font-variant-numeric:tabular-nums}
+.grp{grid-column:1/-1;font-weight:600;color:var(--head);margin-top:.6rem}
+#tip{position:fixed;pointer-events:none;background:#fff;border:1px solid var(--rule);border-radius:6px;padding:6px 9px;font-size:13px;
+box-shadow:0 2px 10px rgba(0,0,0,.08);display:none;z-index:9;max-width:18rem}
+details{margin:.4rem 0 1rem;font-size:14px}
+summary{cursor:pointer;color:var(--link)}
+svg text{font:12px "IBM Plex Sans",sans-serif;fill:#666}
+.note{font-size:15px;color:var(--mute)}
+@media(max-width:600px){.bars{grid-template-columns:minmax(0,1fr) 4rem}.bars .lab{grid-column:1/-1}table{font-size:13px}}
+.multi{display:grid;grid-template-columns:1fr 1fr;gap:16px}.ptitle{font-size:14px;color:#666;margin:0 0 4px 40px}
+@media(max-width:700px){.multi{grid-template-columns:1fr}}
+
+td small{color:var(--mute)}
+td:not(:first-child){white-space:nowrap}
+.lead li{margin:.2rem 0}
+</style>
+</head>
+<body>
+<main>
+<p class="sub">Benchmarks, 13 December 2026 · Clariden, one GH200 (H100 GPU, Grace CPU) per run</p>
+<h1>Play2Perfect training: Isaac Lab vs NablaEngine</h1>
+<ul class="lead">
+<li>Isaac Lab play: 1.99 s per epoch (198k steps/s), 5.0 days for the released 86 B-step play run. TF32 and a one-hot
+SAPG lookup bring it to 1.53 s and 3.9 days. PhysX is only 23% of the epoch; the networks are about half.</li>
+<li>NablaEngine on the cube: the simulator is 89% of an update at 2,048 envs. Throughput tops out near 105k steps/s at
+8,192 envs; 16,384 and up only fit with remat and drop to 76k.</li>
+<li>1,024 envs, bigger networks and larger physics substeps each learn faster on the clock. With all three at Isaac's
+2 × 8.33 ms, the cube reaches 50% success in 4.0 min against 17.5 for the recipe as configured, at 194k steps/s.</li>
+</ul>
+
+<h2>Isaac Lab + SAPG (the authors' setup)</h2>
+<p class="note">One epoch = 16 control steps of every environment, then the update. Play: 24,576 envs, 1,200 objects.
+Finetune: tight insertion, 12,288 envs. Times per epoch, medians from epoch 8 on.</p>
+<figure class="wide">
+<div class="legend" id="leg-i"></div>
+<div class="bars" id="bars-i"></div>
+</figure>
+<div class="wide scroll" id="tab-i"></div>
+<div class="scroll" id="tab-ie"></div>
+
+<h2>NablaEngine + NablaMimic (backprop through the simulator)</h2>
+<p class="note">Shadow hand on the KUKA arm, one 6 cm cube, 180° goal turns. One update = a 64-step window of every
+training env, forward and backward through the simulator, plus a forward-only step of 4,096 collector envs. Part split (legend names, short in the tables)
+from Nsight Systems over updates 12 to 14, scaled to the measured update time.</p>
+<h3>Training configurations</h3>
+<figure class="wide">
+<div class="legend" id="leg-n"></div>
+<div class="bars" id="bars-n"></div>
+</figure>
+<div class="wide scroll" id="tab-n"></div>
+<p class="note">Success is judged in each run's own physics, so the coarser-substep runs are scored on their own,
+less accurate contacts. The 10 × 2 ms configuration rerun in the same job as the substep runs: 79% at 10 min, 50% at
+7.7 min (7.6 in its first run).</p>
+<figure class="wide">
+<div class="legend" id="leg-c"></div>
+<div class="multi">
+<div><div class="ptitle">env count and network size</div><svg id="curve-a" width="100%" height="250" role="img" aria-label="Success over minutes"></svg></div>
+<div><div class="ptitle">physics substeps (1,024 envs, bigger nets)</div><svg id="curve-b" width="100%" height="250" role="img" aria-label="Success over minutes"></svg></div>
+</div>
+<figcaption>Success of the EMA policy on 256 evaluation episodes, every 50 updates; minutes of training, evaluation
+not counted. 20 minutes each.</figcaption>
+</figure>
+
+<h3>Training-env count</h3>
+<p class="note">Below about 1,000 envs an update is bound by latency: 20 envs still take 0.46 s, since the 640
+substeps of a window run one after another forward and back whatever the batch. Throughput saturates near 8,192 envs.
+16,384 and 24,576 envs need 108 and 162 GB without remat, more than the H100's 96 GB.</p>
+<figure class="wide">
+<svg id="scale" width="100%" height="260" role="img" aria-label="Simulated steps per second over training envs"></svg>
+<figcaption>Differentiated simulator steps per second (training windows only) against the number of training envs,
+as configured otherwise. Hollow points: the backward recomputes the forward instead of storing it (remat).</figcaption>
+</figure>
+<div class="wide scroll" id="tab-s"></div>
+
+<p class="note">Code: branch <code>timing</code> of play2perfect-repro, folder <code>timing/</code>
+(<code>bench/build.py</code> builds this page, <code>nabla_runs.sh</code> and <code>isaac_runs.sh</code> the runs, arm
+files <code>nabla_p5</code>–<code>p7</code>, <code>isaac_p6</code>). Runs and Nsight reports:
+<code>/iopsstor/scratch/cscs/paulmist/p2p-time-20261213/runs</code>. The longer report with Lyra and the Nsight details
+of the Isaac epoch: <a href="https://claude.ai/artifact/TrAfmfq27ek6hwKMa7PhBH">Play2Perfect training time</a>.</p>
+</main>
+<div id="tip"></div>
+<script>
+const D = {"isaac": [{"cluster": "clariden", "run": "play_base", "label": "authors' setup", "stage": "play", "epoch_s": 1.887315, "period_s": 1.9876399799728395, "period_measured": false, "samples_per_s": 197830.5950584538, "cats": [["PhysX simulation", 0.4589], ["env code (resets, observations, rewards)", 0.2917], ["policy and critic inference", 0.2348], ["rollout bookkeeping", 0.1134], ["actor update", 0.4437], ["critic update", 0.3448], ["rl_games outer loop (logging, statistics)", 0.1003]], "phase": "isaac_p1"}, {"cluster": "clariden", "run": "play_tf32oh", "label": "+ TF32 + one-hot lookup", "stage": "play", "epoch_s": 1.4414799999999999, "period_s": 1.52839994430542, "period_measured": true, "samples_per_s": 257272.97456733204, "cats": [["PhysX simulation", 0.4765], ["env code (resets, observations, rewards)", 0.2773], ["policy and critic inference", 0.1455], ["rollout bookkeeping", 0.1133], ["actor update", 0.3371], ["critic update", 0.0917], ["rl_games outer loop (logging, statistics)", 0.0869]], "phase": "isaac_p6"}, {"cluster": "clariden", "run": "play_alldef", "label": "+ TF32 + one-hot + fused Adam + torch.compile (default mode)", "stage": "play", "epoch_s": 1.43737, "period_s": 1.5511000156402588, "period_measured": true, "samples_per_s": 253507.83059446324, "cats": [["PhysX simulation", 0.4767], ["env code (resets, observations, rewards)", 0.2828], ["policy and critic inference", 0.15], ["rollout bookkeeping", 0.1165], ["actor update", 0.3278], ["critic update", 0.0837], ["rl_games outer loop (logging, statistics)", 0.1137]], "phase": "isaac_p6"}, {"cluster": "clariden", "run": "ft_base", "label": "authors' setup", "stage": "ft", "epoch_s": 1.59253, "period_s": 1.7283000946044922, "period_measured": true, "samples_per_s": 113758.02189317833, "cats": [["PhysX simulation", 0.5903], ["env code (resets, observations, rewards)", 0.401], ["policy and critic inference", 0.1362], ["rollout bookkeeping", 0.0843], ["actor update", 0.2094], ["critic update", 0.1713], ["rl_games outer loop (logging, statistics)", 0.1358]], "phase": "isaac_p6"}, {"cluster": "clariden", "run": "ft_alldef", "label": "+ TF32 + one-hot + fused Adam + torch.compile (default mode)", "stage": "ft", "epoch_s": 1.3562349999999999, "period_s": 1.482100009918213, "period_measured": true, "samples_per_s": 132655.01564287115, "cats": [["PhysX simulation", 0.5915], ["env code (resets, observations, rewards)", 0.3903], ["policy and critic inference", 0.104], ["rollout bookkeeping", 0.0798], ["actor update", 0.1507], ["critic update", 0.04], ["rl_games outer loop (logging, statistics)", 0.1259]], "phase": "isaac_p6"}], "ext": {"cluster": "clariden", "play_h": 120.82421740481564, "play_best_h": 92.9080361700058, "play_best": "+ TF32 + one-hot lookup", "gpu_vs_a6000": 1.3904497261267101, "ft_h": 17.260602486402234, "ft_best_h": 14.801792348536154, "ft_best": "+ TF32 + one-hot + fused Adam + torch.compile (default mode)", "total_h": 189.86662735042458, "total_best_h": 152.11520556415041}, "scaling": [{"envs": 20, "remat": false, "update_s": 0.46219825744628906, "steps": 1280, "steps_per_s": 2769.374352625606, "parts": [0.2439, 0.1034, 0.108, 0.0056, 0.0013]}, {"envs": 40, "remat": false, "update_s": 0.48620080947875977, "steps": 2560, "steps_per_s": 5265.314146112783, "parts": [0.2337, 0.1016, 0.1434, 0.0064, 0.0011]}, {"envs": 80, "remat": false, "update_s": 0.5223240852355957, "steps": 5120, "steps_per_s": 9802.343305096892, "parts": [0.2697, 0.1175, 0.1271, 0.0071, 0.0009]}, {"envs": 160, "remat": false, "update_s": 0.5610888004302979, "steps": 10240, "steps_per_s": 18250.230609035443, "parts": [0.2992, 0.1417, 0.1102, 0.0089, 0.0011]}, {"envs": 320, "remat": false, "update_s": 0.5956275463104248, "steps": 20480, "steps_per_s": 34383.90337529215, "parts": [0.3102, 0.159, 0.1172, 0.0082, 0.001]}, {"envs": 640, "remat": false, "update_s": 0.710242509841919, "steps": 40960, "steps_per_s": 57670.44274654386, "parts": [0.3472, 0.232, 0.1209, 0.0092, 0.0009]}, {"envs": 1024, "remat": false, "update_s": 0.8781442642211914, "steps": 65536, "steps_per_s": 74630.1065441936, "parts": [0.3873, 0.3442, 0.134, 0.0111, 0.0015]}, {"envs": 2048, "remat": false, "update_s": 1.4212613105773926, "steps": 131072, "steps_per_s": 92222.30917321707, "parts": [0.6012, 0.6578, 0.1456, 0.0154, 0.0013]}, {"envs": 4096, "remat": false, "update_s": 2.589096784591675, "steps": 262144, "steps_per_s": 101249.20843441649, "parts": [1.0969, 1.2984, 0.1666, 0.0256, 0.0016]}, {"envs": 8192, "remat": false, "update_s": 4.9984965324401855, "steps": 524288, "steps_per_s": 104889.13948371813, "parts": [2.1575, 2.5937, 0.2026, 0.0432, 0.0015]}, {"envs": 16384, "remat": true, "update_s": 13.843779802322388, "steps": 1048576, "steps_per_s": 75743.47576838042, "parts": [8.4254, 5.099, 0.2407, 0.0764, 0.0023]}, {"envs": 24576, "remat": true, "update_s": 20.78116726875305, "steps": 1572864, "steps_per_s": 75686.99003568426, "parts": [12.6781, 7.6991, 0.2906, 0.1114, 0.0021]}], "configs": [{"label": "2,048 envs, [512,256,128] nets, 10 \u00d7 2 ms (as configured)", "timing": {"update_s": 1.4212613105773926, "steps": 131072, "steps_per_s": 92222.30917321707, "parts": [0.6012, 0.6578, 0.1456, 0.0154, 0.0013]}, "points": [[1.11, 0.0], [2.25, 0.0], [3.41, 0.0], [4.57, 0.0], [5.76, 0.0], [7.0, 0.0], [8.24, 0.016], [9.51, 0.051], [10.81, 0.129], [12.13, 0.211], [13.45, 0.262], [14.79, 0.316], [16.13, 0.445], [17.46, 0.5], [18.78, 0.535], [20.01, 0.59]], "s10": 0.051, "s20": 0.59, "t50": 17.46}, {"label": "1,024 envs", "timing": {"update_s": 0.8781442642211914, "steps": 65536, "steps_per_s": 74630.1065441936, "parts": [0.3873, 0.3442, 0.134, 0.0111, 0.0015]}, "points": [[0.7, 0.0], [1.38, 0.0], [2.06, 0.0], [2.77, 0.0], [3.49, 0.0], [4.21, 0.0], [4.94, 0.004], [5.67, 0.004], [6.41, 0.0], [7.15, 0.051], [7.9, 0.078], [8.64, 0.172], [9.38, 0.266], [10.12, 0.398], [10.86, 0.477], [11.59, 0.559], [12.32, 0.633], [13.05, 0.648], [13.78, 0.68], [14.51, 0.742], [15.24, 0.785], [15.98, 0.824], [16.71, 0.844], [17.45, 0.848], [18.19, 0.887], [18.93, 0.898], [19.67, 0.906], [20.01, 0.914]], "s10": 0.266, "s20": 0.914, "t50": 11.59}, {"label": "[1024,1024,512,512] actor and critic", "timing": {"update_s": 1.520569086074829, "steps": 131072, "steps_per_s": 86199.30603636499, "parts": [0.625, 0.6581, 0.19, 0.0455, 0.0019]}, "points": [[1.24, 0.0], [2.45, 0.0], [3.67, 0.004], [4.93, 0.051], [6.22, 0.082], [7.52, 0.242], [8.82, 0.371], [10.12, 0.582], [11.43, 0.762], [12.75, 0.785], [14.05, 0.906], [15.34, 0.914], [16.63, 0.938], [17.89, 0.953], [19.15, 0.965], [20.01, 0.969]], "s10": 0.371, "s20": 0.969, "t50": 10.12}, {"label": "1,024 envs + bigger nets", "timing": {"update_s": 0.9321885108947754, "steps": 65536, "steps_per_s": 70303.3766604721, "parts": [0.3969, 0.3454, 0.1617, 0.0266, 0.0015]}, "points": [[0.76, 0.0], [1.47, 0.0], [2.2, 0.0], [2.95, 0.004], [3.71, 0.027], [4.48, 0.043], [5.26, 0.078], [6.04, 0.188], [6.83, 0.348], [7.62, 0.543], [8.4, 0.656], [9.17, 0.793], [9.94, 0.871], [10.7, 0.922], [11.45, 0.949], [12.19, 0.93], [12.93, 0.945], [13.66, 0.977], [14.4, 0.973], [15.13, 0.953], [15.87, 0.945], [16.6, 0.953], [17.34, 0.961], [18.08, 0.988], [18.83, 0.98], [19.57, 0.984], [20.0, 0.984]], "s10": 0.871, "s20": 0.984, "t50": 7.62}, {"label": "1,024 envs + bigger nets, 5 \u00d7 4 ms substeps", "timing": {"update_s": 0.5633449554443359, "steps": 65536, "steps_per_s": 116333.69459802611, "parts": [0.2222, 0.1542, 0.1603, 0.0255, 0.0011]}, "points": [[0.49, 0.0], [0.93, 0.0], [1.38, 0.004], [1.83, 0.023], [2.29, 0.051], [2.76, 0.066], [3.23, 0.117], [3.7, 0.223], [4.17, 0.32], [4.63, 0.473], [5.1, 0.598], [5.57, 0.758], [6.04, 0.828], [6.5, 0.871], [6.97, 0.934], [7.42, 0.941], [7.88, 0.945], [8.35, 0.941], [8.81, 0.961], [9.27, 0.965], [9.73, 0.969], [10.19, 0.973], [10.65, 0.973], [11.12, 0.984], [11.58, 0.973], [12.04, 0.973], [12.51, 0.977], [12.98, 0.973], [13.45, 0.996], [13.92, 0.973], [14.39, 0.988], [14.86, 0.98], [15.33, 0.992], [15.8, 0.977], [16.28, 0.984], [16.75, 0.984], [17.22, 1.0], [17.69, 0.984], [18.16, 0.984], [18.64, 0.984], [19.11, 0.988], [19.58, 0.996], [20.01, 0.98]], "s10": 0.969, "s20": 0.98, "t50": 5.1}, {"label": "1,024 envs + bigger nets, 4 \u00d7 5 ms substeps", "timing": {"update_s": 0.4885129928588867, "steps": 65536, "steps_per_s": 134154.0572267459, "parts": [0.1838, 0.1183, 0.1589, 0.0257, 0.0018]}, "points": [[0.43, 0.0], [0.81, 0.0], [1.2, 0.004], [1.59, 0.02], [1.97, 0.027], [2.37, 0.066], [2.77, 0.105], [3.17, 0.188], [3.57, 0.293], [3.97, 0.453], [4.36, 0.621], [4.76, 0.73], [5.16, 0.855], [5.55, 0.898], [5.95, 0.91], [6.34, 0.961], [6.73, 0.957], [7.13, 0.949], [7.53, 0.953], [7.92, 0.973], [8.33, 0.969], [8.73, 0.977], [9.12, 0.98], [9.52, 0.984], [9.92, 0.996], [10.32, 0.98], [10.72, 0.988], [11.11, 0.984], [11.51, 0.984], [11.91, 0.988], [12.31, 0.988], [12.71, 0.992], [13.11, 0.984], [13.51, 0.98], [13.91, 0.988], [14.31, 0.988], [14.71, 0.984], [15.11, 0.996], [15.51, 0.988], [15.91, 0.992], [16.31, 0.996], [16.72, 0.988], [17.12, 0.98], [17.52, 0.977], [17.92, 0.984], [18.33, 0.996], [18.73, 0.98], [19.13, 0.988], [19.54, 0.988], [19.95, 0.988], [20.01, 0.98]], "s10": 0.996, "s20": 0.98, "t50": 4.36}, {"label": "1,024 envs + bigger nets, Isaac's 2 \u00d7 8.33 ms at 60 Hz", "timing": {"update_s": 0.33843541145324707, "steps": 65536, "steps_per_s": 193644.0389573519, "parts": [0.079, 0.0409, 0.1963, 0.0209, 0.0013]}, "points": [[0.3, 0.0], [0.56, 0.0], [0.82, 0.0], [1.08, 0.004], [1.33, 0.016], [1.6, 0.016], [1.86, 0.023], [2.13, 0.027], [2.4, 0.055], [2.67, 0.098], [2.94, 0.172], [3.21, 0.246], [3.48, 0.34], [3.75, 0.387], [4.02, 0.516], [4.29, 0.555], [4.56, 0.637], [4.83, 0.703], [5.1, 0.738], [5.37, 0.793], [5.64, 0.84], [5.9, 0.844], [6.17, 0.848], [6.44, 0.852], [6.71, 0.883], [6.98, 0.914], [7.25, 0.871], [7.52, 0.91], [7.79, 0.895], [8.06, 0.938], [8.33, 0.945], [8.6, 0.949], [8.88, 0.941], [9.15, 0.965], [9.42, 0.957], [9.69, 0.957], [9.95, 0.984], [10.22, 0.977], [10.49, 0.992], [10.76, 0.973], [11.03, 0.965], [11.3, 0.977], [11.57, 0.977], [11.84, 0.98], [12.11, 0.984], [12.37, 0.973], [12.64, 0.992], [12.91, 0.98], [13.18, 0.984], [13.45, 0.996], [13.72, 0.992], [13.98, 0.988], [14.25, 0.988], [14.52, 0.992], [14.79, 0.996], [15.05, 1.0], [15.32, 0.992], [15.59, 0.992], [15.86, 0.992], [16.12, 1.0], [16.39, 0.984], [16.66, 1.0], [16.93, 0.996], [17.19, 0.992], [17.46, 0.996], [17.72, 0.992], [17.99, 0.988], [18.25, 0.992], [18.52, 0.992], [18.78, 0.992], [19.04, 0.984], [19.31, 0.996], [19.57, 0.988], [19.83, 0.988], [20.01, 0.988]], "s10": 0.984, "s20": 0.988, "t50": 4.02}], "dt2": {"points": [[0.77, 0.0], [1.49, 0.0], [2.23, 0.0], [2.99, 0.004], [3.76, 0.027], [4.54, 0.043], [5.34, 0.078], [6.13, 0.188], [6.93, 0.348], [7.73, 0.543], [8.52, 0.656], [9.31, 0.793], [10.09, 0.871], [10.85, 0.922], [11.61, 0.949], [12.36, 0.93], [13.11, 0.945], [13.85, 0.977], [14.6, 0.973], [15.34, 0.953], [16.09, 0.945], [16.83, 0.953], [17.58, 0.961], [18.33, 0.988], [19.08, 0.98], [19.83, 0.984], [20.02, 0.988]], "s10": 0.793, "s20": 0.988, "t50": 7.73}, "parts": ["NablaEngine forward", "NablaEngine backward", "XLA work around it (policy fwd/bwd, rewards, observations, action-target fit, copies)", "critic fit", "EMA, statistics, sampler"]};
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const COL = ["--c1","--c2","--c3","--c4","--c5","--c6","--c7"];
+const tip = document.getElementById("tip");
+const ms = v => v == null ? "–" : (v >= 1 ? v.toFixed(2) + " s" : Math.round(1000 * v) + " ms");
+const pc = v => v == null ? "–" : Math.round(100 * v) + "%";
+const fk = x => x == null ? "–" : Math.round(x / 1000).toLocaleString("en") + "k";
+function hover(el) {
+  el.addEventListener("mousemove", e => {
+    const t = e.target.dataset && e.target.dataset.t;
+    if (!t) { tip.style.display = "none"; return; }
+    tip.textContent = t; tip.style.display = "block";
+    tip.style.left = Math.min(e.clientX + 12, innerWidth - 300) + "px"; tip.style.top = (e.clientY + 14) + "px";
+  });
+  el.addEventListener("mouseleave", () => tip.style.display = "none");
+}
+function legend(id, names, cols) {
+  document.getElementById(id).innerHTML = names.map((n, i) => `<span><i style="background:var(${cols[i]})"></i>${esc(n)}</span>`).join("");
+}
+function bars(id, groups, names, cols, sub) {
+  const max = Math.max(...groups.flatMap(g => g.rows.map(r => r.vals.reduce((a, b) => a + b, 0))));
+  let h = "";
+  for (const g of groups) {
+    if (g.title) h += `<div class="grp">${esc(g.title)}</div>`;
+    for (const r of g.rows) {
+      const tot = r.vals.reduce((a, b) => a + b, 0);
+      h += `<div class="lab">${esc(r.label)}<small>${esc(r.sub || "")}</small></div><div class="bar" style="width:${(100 * tot / max).toFixed(1)}%">` +
+        r.vals.map((v, i) => v > 0 ? `<b style="flex:${v};background:var(${cols[i]})" data-t="${esc(r.label)}: ${esc(names[i])} ${ms(v)} (${pc(v / tot)})"></b>` : "").join("") +
+        `</div><div class="val">${ms(tot)}</div>`;
+    }
+  }
+  const el = document.getElementById(id); el.innerHTML = h; hover(el);
+}
+function table(id, head, rows) {
+  document.getElementById(id).innerHTML = `<table><thead><tr>${head.map(x => `<th>${x}</th>`).join("")}</tr></thead><tbody>${
+    rows.map(r => `<tr>${r.map(x => `<td>${x}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+}
+const SHORT_N = ["engine forward", "engine backward", "XLA around it", "critic fit", "EMA etc."];
+const SHORT_I = ["PhysX", "env code", "inference", "rollout bookkeeping", "actor update", "critic update", "rl_games outer loop"];
+const cell = (v, tot) => v == null ? "–" : `${ms(v)} <small>${pc(v / tot)}</small>`;
+
+// Isaac
+{
+  const names = D.isaac[0].cats.map(c => c[0]);
+  legend("leg-i", names, COL);
+  const groups = ["play", "ft"].map(st => ({title: st === "play" ? "play" : "finetune (tight insertion)",
+    rows: D.isaac.filter(r => r.stage === st).map(r => ({label: r.label, sub: fk(r.samples_per_s) + " steps/s", vals: r.cats.map(c => c[1])}))}));
+  bars("bars-i", groups, names, COL);
+  table("tab-i", ["run", "epoch", ...SHORT_I], D.isaac.map(r => {
+    const tot = r.period_s;
+    return [`${r.stage === "play" ? "play" : "finetune"}, ${esc(r.label)}`, ms(tot), ...r.cats.map(c => cell(c[1], tot))];
+  }));
+  const e = D.ext, fh = x => x == null ? "–" : (x >= 48 ? (x / 24).toFixed(1) + " d" : x.toFixed(1) + " h");
+  table("tab-ie", ["full run (one GH200)", "authors' setup", "fastest"], [
+    ["play (218,836 epochs, 86 B steps)", fh(e.play_h), fh(e.play_best_h)],
+    ["one finetune", fh(e.ft_h), fh(e.ft_best_h)],
+    ["play + 4 finetunes", fh(e.total_h), fh(e.total_best_h)]]);
+}
+
+// NablaEngine configurations
+{
+  const names = D.parts, cols = ["--c1", "--c2", "--c3", "--c6", "--c7"];
+  legend("leg-n", names, cols);
+  const rows = D.configs.filter(c => c.timing && c.timing.parts);
+  bars("bars-n", [{rows: rows.map(c => ({label: c.label, sub: fk(c.timing.steps_per_s) + " steps/s", vals: c.timing.parts}))}], names, cols);
+  table("tab-n", ["configuration", "update", "steps/s", ...SHORT_N, "success at 10 min", "at 20 min", "min to 50%"],
+    D.configs.map(c => {
+      const t = c.timing, tot = t ? t.update_s : null;
+      return [esc(c.label), t ? ms(tot) : "–", t ? fk(t.steps_per_s) : "–",
+        ...names.map((_, i) => t && t.parts ? cell(t.parts[i], tot) : "–"), pc(c.s10), pc(c.s20), c.t50 == null ? "–" : c.t50.toFixed(1)];
+    }));
+  // curves
+  const A = D.configs.slice(0, 4), B = [{...D.configs[3], label: "10 × 2 ms (as configured)"}, ...D.configs.slice(4)];
+  const ca = ["--c1", "--c2", "--c3", "--c4"];
+  document.getElementById("leg-c").innerHTML = [...A.map((c, i) => [c.label, ca[i]]), ...B.slice(1).map((c, i) => [c.label.replace("1,024 envs + bigger nets, ", ""), ["--c5", "--c6", "--c7"][i]])]
+    .map(([l, c]) => `<span><svg width="22" height="10"><line x1="0" y1="5" x2="22" y2="5" stroke="var(${c})" stroke-width="2"/></svg>${esc(l)}</span>`).join("");
+  const draw = (id, series) => {
+    const svg = document.getElementById(id);
+    const go = () => {
+      const W = svg.clientWidth || 400, H = 250, L = 38, R = 8, T = 8, Bm = 32;
+      const xmax = 20, x = v => L + (W - L - R) * v / xmax, y = v => T + (H - T - Bm) * (1 - v);
+      let g = "";
+      for (const v of [0, .25, .5, .75, 1]) g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#e6e6e6"/><text x="${L - 5}" y="${y(v) + 4}" text-anchor="end">${v * 100}%</text>`;
+      for (let m = 0; m <= xmax; m += 5) g += `<text x="${x(m)}" y="${H - 14}" text-anchor="middle">${m}</text>`;
+      g += `<text x="${(L + W - R) / 2}" y="${H - 1}" text-anchor="middle">minutes</text>`;
+      for (const s of series) {
+        if (!s.points.length) continue;
+        g += `<path d="${s.points.map((p, i) => `${i ? "L" : "M"}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join("")}" fill="none" stroke="var(${s.col})" stroke-width="2"/>`;
+        g += s.points.map(p => `<circle cx="${x(p[0])}" cy="${y(p[1])}" r="7" fill="transparent" data-t="${esc(s.label)}: ${pc(p[1])} at ${p[0].toFixed(1)} min"/>`).join("");
+      }
+      svg.innerHTML = g;
+    };
+    new ResizeObserver(go).observe(svg); hover(svg);
+  };
+  draw("curve-a", A.map((c, i) => ({...c, col: ca[i]})));
+  const b0 = D.dt2.points.length ? {label: "10 × 2 ms, same job", points: D.dt2.points, col: "--c4"} : {...B[0], col: "--c4"};
+  draw("curve-b", [b0, ...B.slice(1).map((c, i) => ({...c, col: ["--c5", "--c6", "--c7"][i]}))]);
+}
+
+// env scaling
+{
+  const S = D.scaling, names = D.parts, plain = S.filter(s => !s.remat), rem = S.filter(s => s.remat);
+  const svg = document.getElementById("scale");
+  const go = () => {
+    const W = svg.clientWidth || 600, H = 260, L = 52, R = 10, T = 10, Bm = 34;
+    const lx = v => Math.log2(v), x0 = lx(16), x1 = lx(32768);
+    const ymax = Math.max(1, ...S.map(s => s.steps_per_s)) * 1.1;
+    const x = v => L + (W - L - R) * (lx(v) - x0) / (x1 - x0), y = v => T + (H - T - Bm) * (1 - v / ymax);
+    let g = "";
+    const step = ymax > 2e5 ? 50000 : 25000;
+    for (let v = 0; v <= ymax; v += step) g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#e6e6e6"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${Math.round(v / 1000)}k</text>`;
+    for (const n of [20, 80, 320, 1024, 4096, 16384]) g += `<text x="${x(n)}" y="${H - 16}" text-anchor="middle">${n.toLocaleString("en")}</text>`;
+    g += `<text x="${(L + W - R) / 2}" y="${H - 1}" text-anchor="middle">training envs (log scale)</text>`;
+    g += `<path d="${plain.map((s, i) => `${i ? "L" : "M"}${x(s.envs).toFixed(1)},${y(s.steps_per_s).toFixed(1)}`).join("")}" fill="none" stroke="var(--c1)" stroke-width="2"/>`;
+    for (const s of S) g += `<circle cx="${x(s.envs)}" cy="${y(s.steps_per_s)}" r="4" fill="${s.remat ? "#fff" : "var(--c1)"}" stroke="var(--c1)" stroke-width="2"/><circle cx="${x(s.envs)}" cy="${y(s.steps_per_s)}" r="9" fill="transparent" data-t="${s.envs.toLocaleString("en")} envs${s.remat ? " (remat)" : ""}: ${fk(s.steps_per_s)} steps/s, update ${ms(s.update_s)}"/>`;
+    svg.innerHTML = g;
+  };
+  new ResizeObserver(go).observe(svg); hover(svg);
+  table("tab-s", ["training envs", "update", "steps/s", ...SHORT_N], S.map(s =>
+    [s.envs.toLocaleString("en") + (s.remat ? " (remat)" : ""), ms(s.update_s), fk(s.steps_per_s), ...names.map((_, i) => s.parts ? cell(s.parts[i], s.update_s) : "–")]));
+}
+</script>
+</body>
+</html>

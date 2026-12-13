@@ -1,0 +1,119 @@
+"""Builds the compact Clariden benchmark page (bench/index.html) from timing/results/clariden and report/data.json."""
+import json
+import os
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+RES = os.path.join(HERE, "..", "results", "clariden")
+
+
+def load(p):
+    try:
+        return json.load(open(p))
+    except (OSError, ValueError):
+        return None
+
+
+def log_rows(run_dir, skip):
+    rows = []
+    p = os.path.join(run_dir, "log.jsonl")
+    if os.path.exists(p):
+        for line in open(p):
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue
+            if r.get("update", 0) >= skip and "update_s" in r:
+                rows.append(r)
+    return rows
+
+
+def med(x):
+    x = sorted(x)
+    return x[len(x) // 2] if x else None
+
+
+ENGINE_F, ENGINE_B = "engine forward (k_pre/k_post/k_*_fwd)", "engine backward (k_adjoint)"
+PARTS = ["NablaEngine forward", "NablaEngine backward",
+         "XLA work around it (policy fwd/bwd, rewards, observations, action-target fit, copies)",
+         "critic fit", "EMA, statistics, sampler"]
+
+
+def split(nsys, update_s):
+    """Part times of one update: kernel classes per NVTX stage from nsys, scaled to the measured update time."""
+    S = nsys["stages"]
+    a, col = S.get("actor_step", {}), S.get("collector", {})
+    fwd = a.get("by_class_ms", {}).get(ENGINE_F, 0) + col.get("by_class_ms", {}).get(ENGINE_F, 0)
+    bwd = a.get("by_class_ms", {}).get(ENGINE_B, 0)
+    xla = a.get("wall_ms", 0) + col.get("wall_ms", 0) - fwd - bwd
+    crit = S.get("critic", {}).get("wall_ms", 0)
+    oth = sum(S.get(k, {}).get("wall_ms", 0) for k in ("ema", "stats", "sampler", "task_update", "wm_fit"))
+    v = [fwd, bwd, xla, crit, oth]
+    t = sum(v)
+    return [round(update_s * x / t, 4) for x in v] if t else None
+
+
+def nabla_run(phase, name, envs, horizon=64, collector=4096, nsys_phase=None, nsys_name=None, skip=4):
+    d = os.path.join(RES, phase, name)
+    rows = log_rows(d, skip)
+    if not rows:
+        return None
+    u = med([r["update_s"] for r in rows])
+    ns = load(os.path.join(RES, nsys_phase or phase, (nsys_name or name) + "_nsys.json"))
+    steps = envs * horizon
+    return {"update_s": u, "steps": steps, "steps_per_s": steps / u, "parts": split(ns, u) if ns else None}
+
+
+def curve(phase, name):
+    e = load(os.path.join(RES, phase, name, "eval_handplay_engine.json"))
+    if not e:
+        return []
+    return [[round(v["wall_s"] / 60, 2), round(v["success"], 3)]
+            for v in sorted(e["results"].values(), key=lambda v: v["wall_s"])]
+
+
+def learn(pts):
+    t50 = next((a for a, b in pts if b >= 0.5), None)
+    at10 = [b for a, b in pts if a <= 10.05]
+    return {"s10": at10[-1] if at10 else None, "s20": pts[-1][1] if pts else None, "t50": t50}
+
+
+# ---- Isaac (Clariden rows of the full report)
+rep = load(os.path.join(HERE, "..", "report", "data.json"))
+isaac = [r for r in rep["isaac"] if r["cluster"] == "clariden"]
+ext = next(e for e in rep["ext"] if e["cluster"] == "clariden")
+
+# ---- NablaEngine: env count (nsys runs of phase 6)
+ENVS = [20, 40, 80, 160, 320, 640, 1024, 2048, 4096, 8192, 16384, 24576]
+scaling = []
+for n in ENVS:
+    r = nabla_run("nabla_p6", f"shnm_n{n}", n)
+    if r:
+        scaling.append({"envs": n, "remat": False, **r})
+for n in (16384, 24576):
+    r = nabla_run("nabla_p6", f"shnm_n{n}r", n)
+    if r:
+        scaling.append({"envs": n, "remat": True, **r})
+
+# ---- NablaEngine training configurations: timing (nsys runs) + learning (20 min runs)
+CONF = [  # label, nsys run (phase 6), envs, 20-min run (phase, name)
+    ("2,048 envs, [512,256,128] nets, 10 × 2 ms (as configured)", "shnm_n2048", 2048, ("nabla_p5", "shnm_base20")),
+    ("1,024 envs", "shnm_n1024", 1024, ("nabla_p5", "shnm_e1024")),
+    ("[1024,1024,512,512] actor and critic", "shnm_big", 2048, ("nabla_p5", "shnm_big")),
+    ("1,024 envs + bigger nets", "shnm_e1024big", 1024, ("nabla_p5", "shnm_e1024big")),
+    ("1,024 envs + bigger nets, 5 × 4 ms substeps", "shnm_sub4", 1024, ("nabla_p7", "shnm_dt4")),
+    ("1,024 envs + bigger nets, 4 × 5 ms substeps", "shnm_sub5", 1024, ("nabla_p7", "shnm_dt5")),
+    ("1,024 envs + bigger nets, Isaac's 2 × 8.33 ms at 60 Hz", "shnm_isaacdt", 1024, ("nabla_p7", "shnm_dtisaac")),
+]
+configs = []
+for lab, nsr, n, (ph, nm) in CONF:
+    t = nabla_run("nabla_p6", nsr, n)
+    pts = curve(ph, nm)
+    configs.append({"label": lab, "timing": t, "points": pts, **learn(pts)})
+same_dt2 = curve("nabla_p7", "shnm_dt2")  # phase 5's best again, same job as the substep runs
+
+data = {"isaac": isaac, "ext": ext, "scaling": scaling, "configs": configs, "dt2": {"points": same_dt2, **learn(same_dt2)},
+        "parts": PARTS}
+json.dump(data, open(os.path.join(HERE, "data.json"), "w"), indent=1)
+tpl = open(os.path.join(HERE, "template.html")).read()
+open(os.path.join(HERE, "index.html"), "w").write(tpl.replace("/*DATA*/null", json.dumps(data)))
+print({k: len(v) if isinstance(v, list) else "" for k, v in data.items()})
