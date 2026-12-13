@@ -2,6 +2,8 @@
 per process (MUJOCO_GL is read when mujoco is imported):
 
   python tools/render.py rollout RUN OUT [--episodes 5] [--envs 64] [--seed 1]     episodes of RUN's last policy
+      [--fail K]  keep the first EPISODES successes and the first K failures instead of the first EPISODES episodes
+      [--set task.x=y ...]  task changes for the rollout only (e.g. a soft-trained policy in the default physics)
   MUJOCO_GL=egl python tools/render.py render OUT [--size 480 640] [--view AZIMUTH ELEVATION DISTANCE]
 
 rollout writes OUT/rollout.npz (joint positions per control step, goals, outcomes) and OUT/model.mjb; render draws
@@ -9,6 +11,7 @@ them with MuJoCo: the goal pose as a translucent cube (white, green once the suc
 keypoints as coloured balls on the cube and on the goal. One mp4 and one contact sheet per episode.
 """
 import argparse
+import dataclasses
 import json
 import sys
 from pathlib import Path
@@ -32,7 +35,13 @@ def rollout(a):
     run, out = Path(a.run), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     cfg = resolve(run / "config.resolved.toml").config
-    task = registry.get(cfg.task.family)(cfg.task)
+    tcfg = cfg.task
+    for kv in a.set:
+        k, v = kv.split("=", 1)
+        k = k[5:]
+        cur = getattr(tcfg, k)
+        tcfg = dataclasses.replace(tcfg, **{k: (v.lower() in ("1", "true")) if isinstance(cur, bool) else type(cur)(v)})
+    task = registry.get(tcfg.family)(tcfg)
     env = task.make_env()
     spec = actor_spec_for(env, cfg, task.actor_family)
     act = _actor(spec, {})
@@ -54,14 +63,21 @@ def rollout(a):
         kp, _, pos, rot = sp.errors(tk, s2.ts, tk.frames(s2.ts))
         return s.ts.qpos, q, succ, s.ts.aux["goal_pos"], s.ts.aux["goal_R"], s.ts.aux["goal_angle"], kp, pos, rot
     q0, q, succ, gpos, gR, gang, kp, pos, rot = (np.asarray(x) for x in jax.device_get(run_fn(actor, jax.random.PRNGKey(a.seed))))
-    e = a.episodes
+    if a.fail is None:
+        idx = np.arange(a.episodes)
+    else:
+        ok = succ[-1] > 0
+        idx = np.concatenate([np.flatnonzero(ok)[:a.episodes], np.flatnonzero(~ok)[:a.fail]])
+    q0, q, succ_all, succ, gpos, gR, gang, kp, pos, rot = (q0[idx], q[:, idx], succ, succ[:, idx], gpos[idx], gR[idx],
+                                                        gang[idx], kp[idx], pos[idx], rot[idx])
+    e = len(idx)
     m = tk.original
     mujoco.mj_saveModel(m, str(out / "model.mjb"), None)
-    np.savez(out / "rollout.npz", q=np.concatenate([q0[None, :e], q[:, :e]], 0), succ=succ[:, :e], goal_pos=gpos[:e],
-             goal_R=gR[:e].reshape(e, 3, 3), kp=np.asarray(sp.consts(tk)["kp"]), half=sp.consts(tk)["rest_z"],
+    np.savez(out / "rollout.npz", q=np.concatenate([q0[None], q], 0), succ=succ, goal_pos=gpos,
+             goal_R=gR.reshape(e, 3, 3), kp=np.asarray(sp.consts(tk)["kp"]), half=sp.consts(tk)["rest_z"],
              dt=float(m.opt.timestep) * tk.n_sub)
-    rec = dict(run=str(run), update=u, envs=n, seed=a.seed, success_all=float(succ[-1].mean()),
-               episodes=[dict(success=bool(succ[-1, i] > 0), first_success_step=int(np.argmax(succ[:, i] > 0)) if succ[-1, i] > 0 else None,
+    rec = dict(run=str(run), update=u, envs=n, seed=a.seed, success_all=float(succ_all[-1].mean()),
+               episodes=[dict(env=int(idx[i]), success=bool(succ[-1, i] > 0), first_success_step=int(np.argmax(succ[:, i] > 0)) if succ[-1, i] > 0 else None,
                               goal_angle_deg=float(np.degrees(gang[i])), kp_err_cm=float(100 * kp[i]),
                               pos_err_cm=float(100 * pos[i]), rot_err_deg=float(np.degrees(rot[i]))) for i in range(e)])
     (out / "rollout.json").write_text(json.dumps(rec, indent=1))
@@ -151,6 +167,8 @@ def main():
     p.add_argument("--episodes", type=int, default=5)
     p.add_argument("--envs", type=int, default=64)
     p.add_argument("--seed", type=int, default=1)
+    p.add_argument("--fail", type=int, default=None)
+    p.add_argument("--set", nargs="*", default=[])
     p = sub.add_parser("render")
     p.add_argument("out")
     p.add_argument("--size", type=int, nargs=2, default=[480, 640])
