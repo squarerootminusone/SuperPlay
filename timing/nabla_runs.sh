@@ -51,7 +51,8 @@ arm() {  # arm GPU NAME LEARNER CHANGES MODE MIN
                --cuda-graph-trace=node --capture-range=nvtx --nvtx-capture=PROFILE --capture-range-end=stop-shutdown
                --env-var=NSYS_NVTX_PROFILER_REGISTER_ONLY=0);;
     timers) envs+=(NABLAPO_STAGE_TIMERS=1);;
-  esac
+    plain) case $lr in *nm) sets+=(eval.every=50);; *) sets+=(eval.every=200);; esac;;  # success curve (eval time is
+  esac                                                                                   # not training time)
   local out=$RUN/$nm t0=$SECONDS
   rm -rf $out
   echo "arm $nm gpu $g start $(date +%T) learner=$lr changes=[$ch] mode=$mode min=$min"
