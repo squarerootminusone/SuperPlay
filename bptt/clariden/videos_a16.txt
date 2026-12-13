@@ -1,0 +1,11 @@
+# 13 Dec: clips drawn with the arm's (and the Sharpa's) visual meshes (render.py rollout --visual). Close view: 3
+# successes and 3 failures from 256 episodes; wide view: 1 and 1. The a14 clips again (same episodes, now with the
+# arm drawn), the Sharpa on the arm (a16) and the Shadow on the arm with table contacts (a16).
+0 a16/a180_sharpa_s15 video_a16/sharpa --size 480 640 --view 120 -20 0.45 --slow 2 --after 1.5 :: --episodes 3 --fail 3 --envs 256 --visual
+0 a16/a180_sharpa_s15 video_a16/sharpa_wide --size 480 640 --view 120 -18 1.5 --lookat -0.4 0 0.2 --slow 2 --after 1.5 :: --episodes 1 --fail 1 --envs 256 --visual
+1 a14/a180_arm_b16_s15 video_a16/arm_plain --size 480 640 --view 120 -20 0.45 --slow 2 --after 1.5 :: --episodes 3 --fail 3 --envs 256 --visual
+1 a14/a180_arm_b16_s15 video_a16/arm_plain_wide --size 480 640 --view 120 -18 1.5 --lookat -0.4 0 0.2 --slow 2 --after 1.5 :: --episodes 1 --fail 1 --envs 256 --visual
+2 a14/a180_arm_soft16_w2_s3 video_a16/arm_soft_default --size 480 640 --view 120 -20 0.45 --slow 2 --after 1.5 :: --episodes 3 --fail 3 --envs 256 --set task.obj_solimp= --visual
+2 a14/a180_arm_soft16_w2_s3 video_a16/arm_soft_default_wide --size 480 640 --view 120 -18 1.5 --lookat -0.4 0 0.2 --slow 2 --after 1.5 :: --episodes 1 --fail 1 --envs 256 --set task.obj_solimp= --visual
+3 a16/a180_shadow_table_s15 video_a16/shadow_table --size 480 640 --view 120 -20 0.45 --slow 2 --after 1.5 :: --episodes 3 --fail 3 --envs 256 --visual
+3 a16/a180_shadow_table_s15 video_a16/shadow_table_wide --size 480 640 --view 120 -18 1.5 --lookat -0.4 0 0.2 --slow 2 --after 1.5 :: --episodes 1 --fail 1 --envs 256 --visual
