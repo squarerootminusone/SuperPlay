@@ -417,6 +417,14 @@ class HandTask(EngineTask):
             self._jc = dict(ob=ob, b1=np.maximum(b1, 0), b2=np.maximum(b2, 0), Iinv=np.linalg.inv(inertia).astype(np.float32),
                             ipos=np.asarray(m0.body_ipos[ob], np.float32), mass=float(m0.body_mass[ob]),
                             ov=int(c["L"]["obj_v"]), npair=int(self.model.npair))
+            # jump_exact: k/b of each pair's soft constraint (MuJoCo: b = 2/(dmax tc), k = d(r)/(dmax^2 tc^2 zeta^2),
+            # so k/b = d / (2 dmax tc zeta^2); d(r) taken at the end of the solimp width, i.e. dmax), and the slot past
+            # the last pair for unused table rows
+            pm = self.model                            # the engine's model, whose contacts are explicit pairs
+            tc, zeta = np.asarray(pm.pair_solref[:, 0], np.float64), np.asarray(pm.pair_solref[:, 1], np.float64)
+            assert (tc > 0).all() and (zeta > 0).all(), "jump_exact: the standard solref form only"
+            kb = 1.0 / (2.0 * tc * zeta ** 2)
+            self._jc["kb"] = np.append(kb, 0.0).astype(np.float32)
         return self._jc
 
     def _integrate(self, q, dq):
@@ -475,7 +483,7 @@ class HandTask(EngineTask):
         dv = jnp.zeros((X[0].shape[0], 3), F32)
         dw = jnp.zeros_like(dv)
         for con, other, ref, started in ((now, prev, 0, True), (prev, now, 1, False)):
-            if cfg.jump_onset and not started:
+            if (cfg.jump_onset or cfg.jump_exact) and not started:
                 continue
             valid = con["pair"] >= 0
             ev = valid & ~matched(con, other)
@@ -579,7 +587,12 @@ class HandTask(EngineTask):
                 slope = (fn(t0 + eps, cs) - fn(t0 - eps, cs)) / (2 * eps)
             else:
                 slope = cs[1] + cs[2] * (t0 - tr)                            # exact
-            slope = jnp.where(slope >= 0, jnp.maximum(slope, cfg.jump_vmin), jnp.minimum(slope, -cfg.jump_vmin))
+            vmin = 1e-4 if cfg.jump_exact else cfg.jump_vmin
+            if cfg.jump_exact:                                               # the force jump at gap zero
+                kb = jnp.asarray(jc["kb"])[pr]
+                rate = sg(jnp.abs(slope))
+                f = f * (rate / (rate + kb * sg(jnp.maximum(-d, 0.0)) + 1e-12))[..., None]
+            slope = jnp.where(slope >= 0, jnp.maximum(slope, vmin), jnp.minimum(slope, -vmin))
             pg = fn(t0, cg)
             tst = t0 - (pg - sg(pg)) / slope                                 # value t0, implicit derivative
             dur = -tst if started else tst + h                               # how long the contact acts in [-h, 0]

@@ -92,6 +92,12 @@ class HandplayConfig(BenchConfig):
                          bitwise=True)
     jump_onset: bool = opt(False, "switch-time term: only contacts that start (a release has no force jump, so no "
                            "correction)", bitwise=True)
+    jump_exact: bool = opt(False, "switch-time term, the exact saltation form at contact onsets only: the force jump "
+                           "is the force the contact has at gap zero (the detected force with its spring part removed: "
+                           "times |g'| / (|g'| + k/b |r|), k and b from the pair's solref and solimp, r the detected "
+                           "penetration), no correction at releases, and no floor on the gap rate beyond 1e-4 m/s "
+                           "(the onset force goes to zero with the closing speed, so the product stays bounded)",
+                           bitwise=True)
     jump_value: bool = opt(False, "switch-time term with a value: the contact acts from its dated start instead of "
                            "from the next substep start (its force times the missed time is added to the object's "
                            "velocity; ended contacts, unless jump_onset, have the extra time removed). Changes the "
