@@ -68,7 +68,7 @@ def isaac_row(cluster, phase, name, label, stage, outer):
 def outer_loop(cluster, stage):
     """period - epoch for runs that carry wall stamps (phase 3/4)."""
     xs = []
-    for ph in ("isaac_p3", "isaac_p4", "isaac_p5"):
+    for ph in ("isaac_p3", "isaac_p5", "isaac_p6"):
         for nm, r in summ(cluster, ph).items():
             if r.get("period_s") and nm.startswith(stage):
                 xs.append(r["period_s"] - r["epoch_s"])
@@ -87,9 +87,10 @@ ISAAC_RUNS = {
              ("isaac_p1", "ft_opt", "+ TF32 + fused Adam + torch.compile", "ft"),
              ("isaac_p3|isaac_p5", "ft_all", "+ TF32 + one-hot + fused Adam + torch.compile", "ft")],
     "clariden": [("isaac_p1", "play_base", "authors' setup", "play"),
-                 ("isaac_p4", "play_alldef", "+ TF32 + one-hot + fused Adam + torch.compile (default mode)", "play"),
-                 ("isaac_p4", "ft_base", "authors' setup", "ft"),
-                 ("isaac_p4", "ft_alldef", "+ TF32 + one-hot + fused Adam + torch.compile (default mode)", "ft")],
+                 ("isaac_p6", "play_tf32oh", "+ TF32 + one-hot lookup", "play"),
+                 ("isaac_p6", "play_alldef", "+ TF32 + one-hot + fused Adam + torch.compile (default mode)", "play"),
+                 ("isaac_p6", "ft_base", "authors' setup", "ft"),
+                 ("isaac_p6", "ft_alldef", "+ TF32 + one-hot + fused Adam + torch.compile (default mode)", "ft")],
 }
 
 isaac = []

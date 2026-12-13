@@ -43,6 +43,88 @@
   },
   {
    "cluster": "lyra",
+   "run": "play_onehot",
+   "label": "+ one-hot lookup",
+   "stage": "play",
+   "epoch_s": 1.921605,
+   "period_s": 2.1142001152038574,
+   "period_measured": true,
+   "samples_per_s": 185988.0704632754,
+   "cats": [
+    [
+     "PhysX simulation",
+     0.5105
+    ],
+    [
+     "env code (resets, observations, rewards)",
+     0.1844
+    ],
+    [
+     "policy and critic inference",
+     0.4019
+    ],
+    [
+     "rollout bookkeeping",
+     0.073
+    ],
+    [
+     "actor update",
+     0.3847
+    ],
+    [
+     "critic update",
+     0.3671
+    ],
+    [
+     "rl_games outer loop (logging, statistics)",
+     0.1926
+    ]
+   ],
+   "phase": "isaac_p5"
+  },
+  {
+   "cluster": "lyra",
+   "run": "play_tf32",
+   "label": "+ TF32",
+   "stage": "play",
+   "epoch_s": 1.6197249999999999,
+   "period_s": 1.8767001628875732,
+   "period_measured": true,
+   "samples_per_s": 209525.21227204488,
+   "cats": [
+    [
+     "PhysX simulation",
+     0.5324
+    ],
+    [
+     "env code (resets, observations, rewards)",
+     0.1857
+    ],
+    [
+     "policy and critic inference",
+     0.1484
+    ],
+    [
+     "rollout bookkeeping",
+     0.0738
+    ],
+    [
+     "actor update",
+     0.4978
+    ],
+    [
+     "critic update",
+     0.1816
+    ],
+    [
+     "rl_games outer loop (logging, statistics)",
+     0.257
+    ]
+   ],
+   "phase": "isaac_p5"
+  },
+  {
+   "cluster": "lyra",
    "run": "play_tf32oh",
    "label": "+ TF32 + one-hot lookup",
    "stage": "play",
@@ -170,9 +252,9 @@
    "label": "authors' setup",
    "stage": "ft",
    "epoch_s": 1.56888,
-   "period_s": 1.8435900524520874,
+   "period_s": 1.8549575143051147,
    "period_measured": false,
-   "samples_per_s": 106644.09896251032,
+   "samples_per_s": 105990.56769968734,
    "cats": [
     [
      "PhysX simulation",
@@ -200,7 +282,7 @@
     ],
     [
      "rl_games outer loop (logging, statistics)",
-     0.2747
+     0.2861
     ]
    ],
    "phase": "isaac_p1"
@@ -252,9 +334,9 @@
    "label": "+ TF32 + fused Adam + torch.compile",
    "stage": "ft",
    "epoch_s": 1.17695,
-   "period_s": 1.4516600524520873,
+   "period_s": 1.4630275143051146,
    "period_measured": false,
-   "samples_per_s": 135436.66760540628,
+   "samples_per_s": 134384.34894601535,
    "cats": [
     [
      "PhysX simulation",
@@ -282,7 +364,7 @@
     ],
     [
      "rl_games outer loop (logging, statistics)",
-     0.2747
+     0.2861
     ]
    ],
    "phase": "isaac_p1"
@@ -334,9 +416,9 @@
    "label": "authors' setup",
    "stage": "play",
    "epoch_s": 1.887315,
-   "period_s": 2.0673150000000002,
+   "period_s": 1.9876399799728395,
    "period_measured": false,
-   "samples_per_s": 190206.13694574844,
+   "samples_per_s": 197830.5950584538,
    "cats": [
     [
      "PhysX simulation",
@@ -364,10 +446,174 @@
     ],
     [
      "rl_games outer loop (logging, statistics)",
-     0.18
+     0.1003
     ]
    ],
    "phase": "isaac_p1"
+  },
+  {
+   "cluster": "clariden",
+   "run": "play_tf32oh",
+   "label": "+ TF32 + one-hot lookup",
+   "stage": "play",
+   "epoch_s": 1.4414799999999999,
+   "period_s": 1.52839994430542,
+   "period_measured": true,
+   "samples_per_s": 257272.97456733204,
+   "cats": [
+    [
+     "PhysX simulation",
+     0.4765
+    ],
+    [
+     "env code (resets, observations, rewards)",
+     0.2773
+    ],
+    [
+     "policy and critic inference",
+     0.1455
+    ],
+    [
+     "rollout bookkeeping",
+     0.1133
+    ],
+    [
+     "actor update",
+     0.3371
+    ],
+    [
+     "critic update",
+     0.0917
+    ],
+    [
+     "rl_games outer loop (logging, statistics)",
+     0.0869
+    ]
+   ],
+   "phase": "isaac_p6"
+  },
+  {
+   "cluster": "clariden",
+   "run": "play_alldef",
+   "label": "+ TF32 + one-hot + fused Adam + torch.compile (default mode)",
+   "stage": "play",
+   "epoch_s": 1.43737,
+   "period_s": 1.5511000156402588,
+   "period_measured": true,
+   "samples_per_s": 253507.83059446324,
+   "cats": [
+    [
+     "PhysX simulation",
+     0.4767
+    ],
+    [
+     "env code (resets, observations, rewards)",
+     0.2828
+    ],
+    [
+     "policy and critic inference",
+     0.15
+    ],
+    [
+     "rollout bookkeeping",
+     0.1165
+    ],
+    [
+     "actor update",
+     0.3278
+    ],
+    [
+     "critic update",
+     0.0837
+    ],
+    [
+     "rl_games outer loop (logging, statistics)",
+     0.1137
+    ]
+   ],
+   "phase": "isaac_p6"
+  },
+  {
+   "cluster": "clariden",
+   "run": "ft_base",
+   "label": "authors' setup",
+   "stage": "ft",
+   "epoch_s": 1.59253,
+   "period_s": 1.7283000946044922,
+   "period_measured": true,
+   "samples_per_s": 113758.02189317833,
+   "cats": [
+    [
+     "PhysX simulation",
+     0.5903
+    ],
+    [
+     "env code (resets, observations, rewards)",
+     0.401
+    ],
+    [
+     "policy and critic inference",
+     0.1362
+    ],
+    [
+     "rollout bookkeeping",
+     0.0843
+    ],
+    [
+     "actor update",
+     0.2094
+    ],
+    [
+     "critic update",
+     0.1713
+    ],
+    [
+     "rl_games outer loop (logging, statistics)",
+     0.1358
+    ]
+   ],
+   "phase": "isaac_p6"
+  },
+  {
+   "cluster": "clariden",
+   "run": "ft_alldef",
+   "label": "+ TF32 + one-hot + fused Adam + torch.compile (default mode)",
+   "stage": "ft",
+   "epoch_s": 1.3562349999999999,
+   "period_s": 1.482100009918213,
+   "period_measured": true,
+   "samples_per_s": 132655.01564287115,
+   "cats": [
+    [
+     "PhysX simulation",
+     0.5915
+    ],
+    [
+     "env code (resets, observations, rewards)",
+     0.3903
+    ],
+    [
+     "policy and critic inference",
+     0.104
+    ],
+    [
+     "rollout bookkeeping",
+     0.0798
+    ],
+    [
+     "actor update",
+     0.1507
+    ],
+    [
+     "critic update",
+     0.04
+    ],
+    [
+     "rl_games outer loop (logging, statistics)",
+     0.1259
+    ]
+   ],
+   "phase": "isaac_p6"
   }
  ],
  "nabla": [
@@ -859,22 +1105,22 @@
    "play_best": "+ TF32 + fused Adam + torch.compile",
    "gpu_vs_a6000": 1.2612015123754379,
    "ft_h": 19.029472899058508,
-   "ft_best_h": 14.663383529295515,
+   "ft_best_h": 14.57352408420304,
    "ft_best": "+ TF32 + one-hot lookup",
    "total_h": 209.32420188964358,
-   "total_best_h": 155.45080752840303
+   "total_best_h": 155.09136974803312
   },
   {
    "cluster": "clariden",
-   "play_h": 125.66748481666667,
-   "play_best_h": 125.66748481666667,
-   "play_best": "authors' setup",
-   "gpu_vs_a6000": 1.3368613229196975,
-   "ft_h": 17.95249783095238,
-   "ft_best_h": null,
-   "ft_best": null,
-   "total_h": 197.4774761404762,
-   "total_best_h": 197.4774761404762
+   "play_h": 120.82421740481564,
+   "play_best_h": 92.9080361700058,
+   "play_best": "+ TF32 + one-hot lookup",
+   "gpu_vs_a6000": 1.3904497261267101,
+   "ft_h": 17.260602486402234,
+   "ft_best_h": 14.801792348536154,
+   "ft_best": "+ TF32 + one-hot + fused Adam + torch.compile (default mode)",
+   "total_h": 189.86662735042458,
+   "total_best_h": 152.11520556415041
   }
  ],
  "nm_ext": [

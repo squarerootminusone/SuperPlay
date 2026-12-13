@@ -53,7 +53,21 @@ svg text{font:12px "IBM Plex Sans",sans-serif;fill:#666}
 <p class="sub">Research note, 13 December 2026 · Lyra (RTX PRO 6000 Blackwell) and Clariden (GH200)</p>
 <h1>How long Play2Perfect takes to train, and what makes it faster</h1>
 
-<!--SUMMARY-->
+
+<p>The released play checkpoint of Play2Perfect was trained for 218,836 epochs, 86 billion samples. At the speed I
+measured for the authors' setup that is 5.6 days on one Lyra GPU and 5.0 days on one Clariden GPU, close to the
+paper's 7 days on an A6000. Play plus the four finetunes comes to 8.7 days on Lyra and 7.9 days on Clariden.</p>
+<p>More than half of every epoch is spent in the networks, not in PhysX, and the critic runs in plain fp32. Two small
+changes, TF32 matmuls and a one-hot form of SAPG's per-block parameter lookup, make an epoch 1.30 times faster on
+both clusters. That saves about 1.3 days of play on Lyra and 1.2 days on Clariden. Fused Adam and
+<code>torch.compile</code> add nothing beyond run-to-run noise on top.</p>
+<p>NablaMimic's recipe on our NablaEngine port of the task runs 189,000 differentiated steps per second on Lyra,
+about as many steps per second as Isaac Lab, and 95,000 on Clariden. Three quarters or more of its update is the
+simulator's own CUDA kernels, so XLA flags, CUDA graphs and matmul precision change nothing. Whether it would finish
+the play stage faster depends on how many fewer steps it needs: at 4 to 8.5 times fewer (what BPTT needed on the cube
+task) that is 15 to 32 hours on Lyra. On the arm scene with one box the repo's own BPTT learner reaches 50% success
+after 3.3 minutes, NablaMimic's recipe after 12.</p>
+
 
 <h2>What I timed</h2>
 
@@ -78,8 +92,9 @@ and a set of XLA scheduler and autotuning flags.</li>
 </ol>
 <p>Every stage of a step runs inside a timer that waits for the GPU at both edges and opens an NVTX range of the same
 name. Nsight Systems recorded three epochs (Isaac) or four updates (NablaEngine) of each setup, and a small script
-attributes every kernel to the stage it ran in. The waits cost the Isaac epoch about 1.5% against untimed runs; the
-NablaEngine totals below come from separate runs without timers. Lyra has RTX PRO 6000 Blackwell GPUs with AMD EPYC
+attributes every kernel to the stage it ran in. The waits make an Isaac epoch a few percent slower (about 7% against one untimed run), so its absolute times
+below lean slightly long, while the comparisons between configurations, all timed the same way, hold. The
+NablaEngine totals come from separate runs without timers. Lyra has RTX PRO 6000 Blackwell GPUs with AMD EPYC
 9535 CPUs. Clariden has GH200 nodes (H100 GPU, Grace ARM CPU). Each Lyra job ran two processes on two GPUs of one node,
 each Clariden job one process at a time unless noted.</p>
 <p>One step is not the same physics in the two simulators. Isaac Lab steps the policy at 60 Hz with two PhysX substeps.
@@ -88,13 +103,35 @@ NablaEngine steps it at 50 Hz with ten substeps of 2 ms, and every NablaMimic st
 
 <h2>Results</h2>
 <h3>The original setup, one epoch at a time</h3>
-<!--ISAAC_TEXT-->
+
+<p>On Lyra one play epoch of the authors' setup takes 2.19 s from one epoch to the next (2.01 s inside rl_games'
+<code>train_epoch</code>, the rest is its logging and bookkeeping between epochs). That is 180,000 samples per
+second. PhysX takes about 0.52 s of it, the env's Python code 0.17 s, inference of actor and critic during the
+rollout 0.39 s, the actor update 0.47 s and the critic update 0.41 s. More than half of the epoch is the networks,
+not the simulator.</p>
+<p>The speed-ups only touch that half. TF32 alone brings the epoch to 1.88 s, mostly by cutting the critic's update
+and inference to under half. The one-hot lookup alone saves less, 2.11 s, because it only removes the slow backward
+of the block lookup. Together they reach 1.69 s (1.30 times faster), with the critic update at 133 ms and the actor
+update at 402 ms. Adding fused Adam and <code>torch.compile</code> of both networks gives 1.59 to 1.67 s; compile
+and the one-hot lookup fix the same kernel, so they do not add up. On the finetune the picture is the same: 1.85 s
+for the authors' setup (its gap between epochs taken from the other finetune runs, which logged it), 1.42 s with TF32 and the one-hot lookup, 1.46 to 1.53 s with compile on top.</p>
+<p>Two processes ran side by side on each Lyra node, and the same configuration measured twice differed by up to 10%
+in period (the finetune with TF32 and one-hot lookup: 1.42 s and 1.56 s). Differences smaller than that between
+the faster configurations are noise. The gap to the authors' setup is not.</p>
+
+<p>On Clariden, with one process per node, the authors' play epoch takes 1.89 s in <code>train_epoch</code> and about
+1.99 s from one epoch to the next, slightly faster than Lyra. PhysX is faster there (0.46 s), the env's Python code
+slower (0.29 s, it runs on the Grace CPU). TF32 and the one-hot lookup bring the period to 1.53 s, again 1.30 times
+faster. <code>torch.compile</code> in its default mode on top gives 1.55 s. The finetune goes from 1.73 s to 1.48 s
+with all changes; its larger share of env code and physics leaves less for the speed-ups to cut.</p>
+
+
 <figure class="wide">
 <div class="legend" id="leg-i"></div>
 <div class="bars" id="bars-i"></div>
 <figcaption>One SAPG epoch (16 control steps of every environment, then the update). Play: 24,576 environments,
-393,216 samples per epoch. Finetune (tight insertion): 12,288 environments, 196,608 samples. Times are medians over
-epochs 8 to 32, measured with the GPU synchronised at every stage edge.</figcaption>
+393,216 samples per epoch. Finetune (tight insertion): 12,288 environments, 196,608 samples. Times are medians from
+epoch 8 on, measured with the GPU synchronised at every stage edge.</figcaption>
 <details><summary>Table view</summary><div class="scroll" id="tab-i"></div></details>
 </figure>
 
@@ -120,7 +157,7 @@ I left it alone.</p>
 <p>PhysX itself takes 556 ms per epoch on Clariden and 597 ms on Lyra under Nsight, with the GPU idle about 20% of
 that time between solver launches. The largest kernels are the articulation constraint solve
 (<code>artiSolveInternalConstraintsTGS1T</code>, 140 ms per epoch) and the convex narrow phase (54 ms). None of the
-speed-ups below touch it.</p>
+speed-ups touch it.</p>
 
 
 <h3>NablaMimic on NablaEngine, one update at a time</h3>
@@ -175,9 +212,21 @@ evaluation time not counted.</figcaption>
 </figure>
 
 <h2>Extrapolation to full runs</h2>
-<!--EXT_TEXT-->
+
+<p>For the play stage I multiply the period between epochs by the 218,836 epochs of the released checkpoint. The
+paper gives one A6000-day per finetune; I convert it with the ratio between the paper's 7 days of play and my play
+estimate on each cluster, which assumes a finetune speeds up on our GPUs as much as play does, and scale it by the
+finetune's own measured speed-up. The fastest configuration is whichever measured fastest on that cluster; the
+differences between the faster ones are within the noise described above.</p>
+
 <div class="scroll" id="tab-ext"></div>
-<!--EXT_NM_TEXT-->
+
+<p>For NablaMimic there is no released run to copy the number of steps from. At the same 86 billion steps it would
+take 5.3 days on Lyra, no faster than Isaac Lab. Learning by backpropagation through the simulator needed 4 to 8.5
+times fewer steps than PPO on the cube task in our earlier rounds, which would put the play stage at 15 to 32 hours
+on Lyra and 30 to 63 hours on Clariden's Shadow-hand scene. That ratio is not measured on this task, and the learning
+curves above suggest NablaMimic's recipe is not the fastest BPTT learner for it.</p>
+
 <div class="scroll" id="tab-extnm"></div>
 
 <h2>Limits</h2>
@@ -192,8 +241,11 @@ noise or delay, and the object's velocity in the observation. It also lacks the 
 without the wide Cholesky solve, the double-precision CCD or the cooperative CCD). Another session is looking into
 it. Clariden's NablaEngine numbers therefore use the Shadow hand on the same arm; Lyra has both hands.</li>
 <li>Four Isaac processes on one GH200 node slow each other down: the CPU-side env code took up to 3× longer than with
-one process. A finetune that runs at 1.86 s per epoch alone ran at 1.86 to 3.1 s with three neighbours. If four
-finetunes share a node, as in our earlier 5-hour runs, Clariden's numbers below are optimistic.</li>
+one process. A finetune with TF32, fused Adam and compile took up to 3.1 s per epoch with three neighbours; alone, the
+same plus the one-hot lookup took 1.36 s.
+If four finetunes share a node, as in our earlier 5-hour runs, Clariden's numbers above are optimistic.</li>
+<li>One Clariden node lost its GPU (Vulkan <code>ERROR_DEVICE_LOST</code>) at simulation start in two runs in a row;
+the same runs on other nodes went through.</li>
 <li><code>torch.compile</code> with max-autotune spent more than 35 minutes benchmarking kernels on Clariden without
 reaching a timed epoch, so Clariden uses the default compile mode. On Lyra max-autotune finished in about 4 minutes.</li>
 <li>The finetune budget in the extrapolation is the paper's one A6000-day per task, converted with the play stage's
@@ -326,7 +378,7 @@ table("tab-ext", ["cluster", "GPU vs A6000", "play, authors' setup", "play, fast
   "play + 4 finetunes, authors'", "play + 4 finetunes, fastest"], D.ext.map(e =>
   [CL[e.cluster], e.gpu_vs_a6000.toFixed(2) + "×", fh(e.play_h), fh(e.play_best_h), fh(e.ft_h), fh(e.ft_best_h), fh(e.total_h), fh(e.total_best_h)]));
 table("tab-extnm", ["NablaMimic recipe", "steps/s", "86 billion steps (as many as the play stage)", "4× fewer steps", "8.5× fewer steps"],
-  D.nm_ext.map(e => [`${CL[e.cluster]}, ${e.scene} hand`, fk(e.steps_per_s), fh(e.same_steps_h), fh(e.bptt_4x_h), fh(e.bptt_85x_h)]));
+  D.nm_ext.map(e => [`${CL[e.cluster]}, ${e.scene} hand`, fk(e.steps_per_s), fh(e.same_steps_h), e.bptt_4x_h.toFixed(0) + " h", e.bptt_85x_h.toFixed(0) + " h"]));
 }
 </script>
 </body>
