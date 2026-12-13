@@ -68,7 +68,7 @@ def isaac_row(cluster, phase, name, label, stage, outer):
 def outer_loop(cluster, stage):
     """period - epoch for runs that carry wall stamps (phase 3/4)."""
     xs = []
-    for ph in ("isaac_p3", "isaac_p4"):
+    for ph in ("isaac_p3", "isaac_p4", "isaac_p5"):
         for nm, r in summ(cluster, ph).items():
             if r.get("period_s") and nm.startswith(stage):
                 xs.append(r["period_s"] - r["epoch_s"])
@@ -77,18 +77,19 @@ def outer_loop(cluster, stage):
 
 ISAAC_RUNS = {
     "lyra": [("isaac_p1", "play_base", "authors' setup", "play"),
+             ("isaac_p5", "play_onehot", "+ one-hot lookup", "play"),
+             ("isaac_p5", "play_tf32", "+ TF32", "play"),
              ("isaac_p3", "play_tf32oh", "+ TF32 + one-hot lookup", "play"),
-             ("isaac_p1", "play_opt", "+ TF32 + fused Adam + torch.compile (no one-hot)", "play"),
+             ("isaac_p1", "play_opt", "+ TF32 + fused Adam + torch.compile", "play"),
              ("isaac_p3", "play_all", "+ TF32 + one-hot + fused Adam + torch.compile", "play"),
              ("isaac_p1", "ft_base", "authors' setup", "ft"),
-             ("isaac_p3", "ft_tf32oh", "+ TF32 + one-hot lookup", "ft"),
-             ("isaac_p1", "ft_opt", "+ TF32 + fused Adam + torch.compile (no one-hot)", "ft"),
-             ("isaac_p3", "ft_all", "+ TF32 + one-hot + fused Adam + torch.compile", "ft")],
+             ("isaac_p3|isaac_p5", "ft_tf32oh", "+ TF32 + one-hot lookup", "ft"),
+             ("isaac_p1", "ft_opt", "+ TF32 + fused Adam + torch.compile", "ft"),
+             ("isaac_p3|isaac_p5", "ft_all", "+ TF32 + one-hot + fused Adam + torch.compile", "ft")],
     "clariden": [("isaac_p1", "play_base", "authors' setup", "play"),
-                 ("isaac_p4", "play_tf32oh", "+ TF32 + one-hot lookup", "play"),
-                 ("isaac_p4", "play_alldef", "+ TF32 + one-hot + fused Adam + torch.compile", "play"),
+                 ("isaac_p4", "play_alldef", "+ TF32 + one-hot + fused Adam + torch.compile (default mode)", "play"),
                  ("isaac_p4", "ft_base", "authors' setup", "ft"),
-                 ("isaac_p4", "ft_alldef", "+ TF32 + one-hot + fused Adam + torch.compile", "ft")],
+                 ("isaac_p4", "ft_alldef", "+ TF32 + one-hot + fused Adam + torch.compile (default mode)", "ft")],
 }
 
 isaac = []
@@ -97,7 +98,9 @@ for cl, runs in ISAAC_RUNS.items():
         o = outer_loop(cl, stg)
         if o is None:
             o = 0.18 if stg == "play" else 0.30
-        row = isaac_row(cl, ph, nm, lab, stg, o)
+        row = None
+        for p_ in ph.split("|"):  # first phase that has the run
+            row = row or isaac_row(cl, p_, nm, lab, stg, o)
         if row:
             isaac.append(row)
 
@@ -167,9 +170,8 @@ if r.get("shnm_at4") and r.get("shnm_plain"):
 curves = []
 for ph, nm, lab in [("nabla_p3", "nm_curve", "NablaMimic recipe, Sharpa"),
                     ("nabla_p3", "ref_curve", "reference learner, Sharpa"),
-                    ("nabla_p2", "shnm_plain", "NablaMimic recipe, Shadow"),
-                    ("nabla_p2", "shref_plain", "reference learner, Shadow"),
-                    ("nabla_p3", "shnm_curve", "NablaMimic recipe, Shadow (6 min)")]:
+                    ("nabla_p3", "shnm_curve", "NablaMimic recipe, Shadow"),
+                    ("nabla_p2", "shref_plain", "reference learner, Shadow")]:
     e = load(os.path.join(RES, "lyra", ph, nm, "eval_handplay_engine.json"))
     if not e:
         continue

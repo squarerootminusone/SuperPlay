@@ -99,10 +99,48 @@ epochs 8 to 32, measured with the GPU synchronised at every stage edge.</figcapt
 </figure>
 
 <h3>What Nsight Systems shows inside the epoch</h3>
-<!--NSYS_TEXT-->
+
+<p>I recorded epochs 30 to 32 of the play run on both clusters and attributed every kernel to the stage that launched
+it. Four things stand out.</p>
+<p>The critic's matrix multiplies run in plain fp32, without tensor cores. rl_games trains the actor under fp16
+autocast, but the central-value network is trained in its own loop without autocast, and PyTorch leaves TF32 off by
+default. On Clariden the critic update spends 253 ms of every epoch in fp32 GEMM kernels (CUTLASS <code>simt_sgemm</code>
+and <code>ffma</code> variants), and rollout inference another 146 ms. With TF32 switched on, the critic update fell
+from 406 to about 133 ms per epoch on Lyra and its inference from 201 to 54 ms.</p>
+<p>SAPG looks up a learned embedding and a log standard deviation for each of its 6 exploration blocks with
+<code>table[idx]</code>, about 100,000 indices into 6 rows. The backward of that lookup is an indexed add with only 6
+distinct targets, which PyTorch's <code>indexing_backward_kernel_small_stride</code> processes nearly serially: 167 ms
+per epoch on Clariden and 134 ms on Lyra, in the actor and critic updates together. Writing the lookup as a one-hot
+matrix times the table gives the same numbers and turns the backward into a small GEMM; the kernel disappears from the
+trace. <code>torch.compile</code> removes it too, because Inductor generates its own scatter for it.</p>
+<p>Many stages are bound by kernel launches. The actor update leaves the GPU idle 25% of its wall time on Clariden
+(10% on Lyra), rollout inference 15 to 31%. The env code (resets, observations, dones) keeps the GPU busy only 5 to 30%
+of its time: the reset alone launches about 2,700 small kernels per epoch. That code belongs to the environment and
+I left it alone.</p>
+<p>PhysX itself takes 556 ms per epoch on Clariden and 597 ms on Lyra under Nsight, with the GPU idle about 20% of
+that time between solver launches. The largest kernels are the articulation constraint solve
+(<code>artiSolveInternalConstraintsTGS1T</code>, 140 ms per epoch) and the convex narrow phase (54 ms). None of the
+speed-ups below touch it.</p>
+
 
 <h3>NablaMimic on NablaEngine, one update at a time</h3>
-<!--NABLA_TEXT-->
+
+<p>On Lyra one update of NablaMimic's recipe on the Sharpa scene takes 0.69 s: 2,048 windows of 64 steps, so 131,072
+simulated steps, plus a forward-only collector step of 4,096 environments. That is 189,000 differentiated steps per
+second, about the same number of steps per second as Isaac Lab's 180,000 to 200,000 samples per second, but each of
+these steps runs ten physics substeps forward and backward. The reference learner's update is 0.13 s for 16,384 steps
+(122,000 steps per second).</p>
+<p>The simulator dominates. In NablaMimic's update the engine's forward kernels (<code>k_pre</code>,
+<code>k_post</code>) take 287 ms and its adjoint (<code>k_adjoint</code>) 248 ms, 78% of the update. Everything XLA
+generates around it, the policy forward and backward at every step, rewards, observations, the action-target fit and
+about 15,000 device-to-device copies per update, takes 136 ms (20%). The critic fit is 15 ms. The GPU is busy 96% of
+the actor step, and the small kernels already run inside CUDA graphs that XLA builds itself.</p>
+<p>Clariden is 1.86 times slower on the same Shadow-hand scene (1.37 s per update against 0.74 s). The difference is
+almost all in the engine: 1.21 s of simulation on Clariden against about 0.57 s on Lyra (Lyra's split taken from the
+shares of its Sharpa trace). The XLA part is about 145 ms on both. Earlier
+measurements on these machines put the H100 at 0.55 times the Blackwell card's speed on plain fp32 element-wise work,
+which is what the engine's kernels mostly are.</p>
+
 <figure class="wide">
 <div class="legend" id="leg-n"></div>
 <div class="bars" id="bars-n"></div>
@@ -110,11 +148,24 @@ epochs 8 to 32, measured with the GPU synchronised at every stage edge.</figcapt
 the critic fit. Totals are the untimed update time; the split comes from Nsight Systems over four updates.</figcaption>
 <details><summary>Table view</summary><div class="scroll" id="tab-n"></div></details>
 </figure>
-<!--JAX_TEXT-->
+
+<p>Because 78% of the update is the engine's own CUDA code, there is little left for speed-ups of inference and the
+update to win. None of the changes I tried moved the update time by more than the run-to-run spread:</p>
+
 <div class="scroll" id="tab-jax"></div>
 
 <h3>Learning speed on the arm scene</h3>
-<!--CURVE_TEXT-->
+
+<p>Steps per second say nothing about how many steps a learner needs, so I also let both learners train on Lyra for
+a few minutes on the arm scenes with 180° goal turns and evaluated the policy every 50 updates (NablaMimic) or 200
+updates (reference learner). Each evaluation runs 256 episodes and counts the share that reach the goal pose within the success tolerance.</p>
+<p>On the Sharpa scene the reference learner passes 50% success after 3.3 minutes and reaches 86% at 8 minutes.
+NablaMimic's recipe stays near zero for 7 minutes, then climbs to 52% at 12 minutes and 73% at 15 minutes, where I
+stopped it. It is not stuck in that time: it lifts the box in 89% of episodes after 2.3 minutes and 95% after 4, and the
+remaining rotation error falls steadily from 121° at 2.3 minutes to 93° at 6, 44° at 10 and 24° at 14. It turns
+the box slowly rather than not at all. The Shadow-hand scene gives the same order: the reference learner reaches 90%
+in 4 minutes, NablaMimic 18% in 6.</p>
+
 <figure class="wide">
 <div class="legend" id="leg-c"></div>
 <svg id="curve" width="100%" height="300" role="img" aria-label="Success rate over training minutes"></svg>
@@ -234,7 +285,7 @@ bars("bars-n", gn, CN, COLN, "s");
 table("tab-n", ["learner", "hand", "cluster", ...CN, "update (s)", "steps/s"], D.nabla.map(r =>
   [r.label, r.scene, CL[r.cluster], ...CN.map(c => { const x = (r.cats || []).find(z => z[0] === c); return x ? (1000 * x[1]).toFixed(0) + " ms" : "–"; }),
    f3(r.update_s), fk(r.steps_per_s)]));
-table("tab-jax", ["NablaMimic recipe on Lyra, Sharpa scene", "update (s)", "speed vs as configured"],
+table("tab-jax", ["NablaMimic recipe, change", "update (s)", "speed vs as configured"],
   D.jax_opts.map(o => [o.label, f3(o.update_s), o.rel.toFixed(2) + "×"]));
 
 // learning curves

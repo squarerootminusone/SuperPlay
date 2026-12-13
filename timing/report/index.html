@@ -56,7 +56,35 @@ svg text{font:12px "IBM Plex Sans",sans-serif;fill:#666}
 <!--SUMMARY-->
 
 <h2>What I timed</h2>
-<!--SETUP-->
+
+<p>I compared three ways of training the play stage of Play2Perfect (Lum, Kedia et al., 2026), the stage in which a
+KUKA iiwa 14 arm with a 22-joint Sharpa hand learns to move procedurally generated objects through random 6D goal poses.
+None of these were full runs. Each run started up, trained for 40 epochs or 3 to 15 minutes, and I extrapolate from the
+time per epoch or per update.</p>
+<ol>
+<li>The original: the authors' code at the pinned commit: Isaac Lab 2.3.2 with PhysX, rl_games with their SAPG
+config (LSTM actor with 1,024 units, a separate MLP critic that sees privileged state, 6 exploration blocks). Play runs
+24,576 environments with 1,200 objects; the finetune is tight insertion with 12,288 environments from the released play
+checkpoint.</li>
+<li>The original task with NablaMimic. NablaMimic trains by backpropagation through a differentiable simulator.
+I ran its recipe from NablaPO (2,048 windows of 64 control steps, a replay collector with 4,096 environments, Muon
+with muP, bf16 matmuls, action targets with step 0.03) on our port of the play task to NablaEngine: the Sharpa hand on
+the KUKA arm, arm links touching the table, one box, 180° goal turns. I also timed this repo's own BPTT learner on the
+same scene (1,024 windows of 16 steps, layer norm), because it learned much faster in earlier rounds.</li>
+<li>Speed-ups of inference and updates. For the original these are PyTorch changes: TF32 matmuls, a one-hot
+form of SAPG's per-block parameter lookup, fused Adam and <code>torch.compile</code> of the actor and critic. For
+NablaMimic, which is JAX and already compiled by XLA, I tried XLA's CUDA graphs on and off, TF32 in place of bf16,
+and a set of XLA scheduler and autotuning flags.</li>
+</ol>
+<p>Every stage of a step runs inside a timer that waits for the GPU at both edges and opens an NVTX range of the same
+name. Nsight Systems recorded three epochs (Isaac) or four updates (NablaEngine) of each setup, and a small script
+attributes every kernel to the stage it ran in. The waits cost the Isaac epoch about 1.5% against untimed runs; the
+NablaEngine totals below come from separate runs without timers. Lyra has RTX PRO 6000 Blackwell GPUs with AMD EPYC
+9535 CPUs. Clariden has GH200 nodes (H100 GPU, Grace ARM CPU). Each Lyra job ran two processes on two GPUs of one node,
+each Clariden job one process at a time unless noted.</p>
+<p>One step is not the same physics in the two simulators. Isaac Lab steps the policy at 60 Hz with two PhysX substeps.
+NablaEngine steps it at 50 Hz with ten substeps of 2 ms, and every NablaMimic step is also differentiated backward.</p>
+
 
 <h2>Results</h2>
 <h3>The original setup, one epoch at a time</h3>
@@ -71,10 +99,48 @@ epochs 8 to 32, measured with the GPU synchronised at every stage edge.</figcapt
 </figure>
 
 <h3>What Nsight Systems shows inside the epoch</h3>
-<!--NSYS_TEXT-->
+
+<p>I recorded epochs 30 to 32 of the play run on both clusters and attributed every kernel to the stage that launched
+it. Four things stand out.</p>
+<p>The critic's matrix multiplies run in plain fp32, without tensor cores. rl_games trains the actor under fp16
+autocast, but the central-value network is trained in its own loop without autocast, and PyTorch leaves TF32 off by
+default. On Clariden the critic update spends 253 ms of every epoch in fp32 GEMM kernels (CUTLASS <code>simt_sgemm</code>
+and <code>ffma</code> variants), and rollout inference another 146 ms. With TF32 switched on, the critic update fell
+from 406 to about 133 ms per epoch on Lyra and its inference from 201 to 54 ms.</p>
+<p>SAPG looks up a learned embedding and a log standard deviation for each of its 6 exploration blocks with
+<code>table[idx]</code>, about 100,000 indices into 6 rows. The backward of that lookup is an indexed add with only 6
+distinct targets, which PyTorch's <code>indexing_backward_kernel_small_stride</code> processes nearly serially: 167 ms
+per epoch on Clariden and 134 ms on Lyra, in the actor and critic updates together. Writing the lookup as a one-hot
+matrix times the table gives the same numbers and turns the backward into a small GEMM; the kernel disappears from the
+trace. <code>torch.compile</code> removes it too, because Inductor generates its own scatter for it.</p>
+<p>Many stages are bound by kernel launches. The actor update leaves the GPU idle 25% of its wall time on Clariden
+(10% on Lyra), rollout inference 15 to 31%. The env code (resets, observations, dones) keeps the GPU busy only 5 to 30%
+of its time: the reset alone launches about 2,700 small kernels per epoch. That code belongs to the environment and
+I left it alone.</p>
+<p>PhysX itself takes 556 ms per epoch on Clariden and 597 ms on Lyra under Nsight, with the GPU idle about 20% of
+that time between solver launches. The largest kernels are the articulation constraint solve
+(<code>artiSolveInternalConstraintsTGS1T</code>, 140 ms per epoch) and the convex narrow phase (54 ms). None of the
+speed-ups below touch it.</p>
+
 
 <h3>NablaMimic on NablaEngine, one update at a time</h3>
-<!--NABLA_TEXT-->
+
+<p>On Lyra one update of NablaMimic's recipe on the Sharpa scene takes 0.69 s: 2,048 windows of 64 steps, so 131,072
+simulated steps, plus a forward-only collector step of 4,096 environments. That is 189,000 differentiated steps per
+second, about the same number of steps per second as Isaac Lab's 180,000 to 200,000 samples per second, but each of
+these steps runs ten physics substeps forward and backward. The reference learner's update is 0.13 s for 16,384 steps
+(122,000 steps per second).</p>
+<p>The simulator dominates. In NablaMimic's update the engine's forward kernels (<code>k_pre</code>,
+<code>k_post</code>) take 287 ms and its adjoint (<code>k_adjoint</code>) 248 ms, 78% of the update. Everything XLA
+generates around it, the policy forward and backward at every step, rewards, observations, the action-target fit and
+about 15,000 device-to-device copies per update, takes 136 ms (20%). The critic fit is 15 ms. The GPU is busy 96% of
+the actor step, and the small kernels already run inside CUDA graphs that XLA builds itself.</p>
+<p>Clariden is 1.86 times slower on the same Shadow-hand scene (1.37 s per update against 0.74 s). The difference is
+almost all in the engine: 1.21 s of simulation on Clariden against about 0.57 s on Lyra (Lyra's split taken from the
+shares of its Sharpa trace). The XLA part is about 145 ms on both. Earlier
+measurements on these machines put the H100 at 0.55 times the Blackwell card's speed on plain fp32 element-wise work,
+which is what the engine's kernels mostly are.</p>
+
 <figure class="wide">
 <div class="legend" id="leg-n"></div>
 <div class="bars" id="bars-n"></div>
@@ -82,11 +148,25 @@ epochs 8 to 32, measured with the GPU synchronised at every stage edge.</figcapt
 the critic fit. Totals are the untimed update time; the split comes from Nsight Systems over four updates.</figcaption>
 <details><summary>Table view</summary><div class="scroll" id="tab-n"></div></details>
 </figure>
-<!--JAX_TEXT-->
+
+<p>Because 78% of the update is the engine's own CUDA code, there is little left for speed-ups of inference and the
+update to win. None of the changes I tried moved the update time by more than the run-to-run spread:</p>
+
 <div class="scroll" id="tab-jax"></div>
 
 <h3>Learning speed on the arm scene</h3>
-<!--CURVE_TEXT-->
+
+<p>Steps per second say nothing about how many steps a learner needs, so I also let both learners train on Lyra for
+a few minutes on the arm scenes with 180° goal turns and evaluated the policy every 50 updates (NablaMimic) or 200
+updates (reference learner). A goal counts as reached when the box is within the paper's success tolerance of the goal
+pose.</p>
+<p>On the Sharpa scene the reference learner passes 50% success after 3.3 minutes and reaches 86% at 8 minutes.
+NablaMimic's recipe stays near zero for 7 minutes, then climbs to 52% at 12 minutes and 73% at 15 minutes, where I
+stopped it. It lifts the box early (over 90% of episodes from the second minute) but takes much longer to turn it.
+The Shadow-hand scene gives the same order: the reference learner reaches 90% in 4 minutes, NablaMimic 18% in 6.
+Both learners reach a working policy for one box within a quarter of an hour, which is what makes the gap in steps
+per second to Isaac Lab matter less than it looks.</p>
+
 <figure class="wide">
 <div class="legend" id="leg-c"></div>
 <svg id="curve" width="100%" height="300" role="img" aria-label="Success rate over training minutes"></svg>
@@ -102,15 +182,42 @@ evaluation time not counted.</figcaption>
 <div class="scroll" id="tab-extnm"></div>
 
 <h2>Limits</h2>
-<!--LIMITS-->
+
+<ul>
+<li>All runs are short. Per-epoch and per-update times were flat after the first few epochs or updates, so the
+extrapolation of time is safe. The extrapolation of how many steps NablaMimic would need for the full play task is
+not: I have no run of it on 1,200 objects, and the ratios I use come from a cube and a box.</li>
+<li>The NablaEngine port is easier than the paper's play task: one box instead of 1,200 objects, observations without
+noise or delay, and the object's velocity in the observation. It also lacks the paper's domain randomization.</li>
+<li>The Sharpa scene crashes NablaEngine on Clariden's GH200 (illegal memory access in <code>k_diag_fwd</code>, with or
+without the wide Cholesky solve, the double-precision CCD or the cooperative CCD). Another session is looking into
+it. Clariden's NablaEngine numbers therefore use the Shadow hand on the same arm; Lyra has both hands.</li>
+<li>Four Isaac processes on one GH200 node slow each other down: the CPU-side env code took up to 3× longer than with
+one process. A finetune that runs at 1.86 s per epoch alone ran at 1.86 to 3.1 s with three neighbours. If four
+finetunes share a node, as in our earlier 5-hour runs, Clariden's numbers below are optimistic.</li>
+<li><code>torch.compile</code> with max-autotune spent more than 35 minutes benchmarking kernels on Clariden without
+reaching a timed epoch, so Clariden uses the default compile mode. On Lyra max-autotune finished in about 4 minutes.</li>
+<li>The finetune budget in the extrapolation is the paper's one A6000-day per task, converted with the play stage's
+speed ratio. Tasks other than tight insertion step their physics more slowly (beam assembly about 2 to 3 s per epoch,
+screwing about 13 s in our earlier runs), so the same number of epochs would take longer there.</li>
+</ul>
+
 
 <h2>Code and data</h2>
-<!--CODE-->
+
+<p>Branch <code>timing</code> of the play2perfect-repro repository, folder <code>timing/</code>:
+<code>isaac_timed.py</code> (stage timers, NVTX ranges and the speed-up options for rl_games),
+<code>nablapo-stage-timers.patch</code> (the same for NablaPO), <code>isaac_runs.sh</code> and
+<code>nabla_runs.sh</code> (the runs), <code>nsys_breakdown.py</code> (kernels per stage), <code>summarize.py</code>,
+<code>tb_period.py</code>, and <code>report/build.py</code>, which builds this page from <code>timing/results/</code>.
+Run roots: <code>/scratch/misterka/p2p-time-20261213</code> on Lyra and
+<code>/iopsstor/scratch/cscs/paulmist/p2p-time-20261213</code> on Clariden; the Nsight reports are there.</p>
+
 </main>
 <div id="tip"></div>
 <script>
 {
-const D = {"isaac": [{"cluster": "lyra", "run": "play_base", "label": "authors' setup", "stage": "play", "epoch_s": 2.011445, "period_s": 2.191333770751953, "period_measured": true, "samples_per_s": 179441.40014100567, "cats": [["PhysX simulation", 0.5158], ["env code (resets, observations, rewards)", 0.1652], ["policy and critic inference", 0.3882], ["rollout bookkeeping", 0.0686], ["actor update", 0.4665], ["critic update", 0.407], ["rl_games outer loop (logging, statistics)", 0.1799]], "phase": "isaac_p1"}, {"cluster": "lyra", "run": "play_opt", "label": "+ TF32 + fused Adam + torch.compile (no one-hot)", "stage": "play", "epoch_s": 1.37341, "period_s": 1.5923805236816406, "period_measured": true, "samples_per_s": 246935.95164733022, "cats": [["PhysX simulation", 0.5162], ["env code (resets, observations, rewards)", 0.1697], ["policy and critic inference", 0.1441], ["rollout bookkeeping", 0.0684], ["actor update", 0.3439], ["critic update", 0.1312], ["rl_games outer loop (logging, statistics)", 0.219]], "phase": "isaac_p1"}, {"cluster": "lyra", "run": "ft_base", "label": "authors' setup", "stage": "ft", "epoch_s": 1.56888, "period_s": 1.86888, "period_measured": false, "samples_per_s": 105200.97598561704, "cats": [["PhysX simulation", 0.613], ["env code (resets, observations, rewards)", 0.2454], ["policy and critic inference", 0.2108], ["rollout bookkeeping", 0.0477], ["actor update", 0.2385], ["critic update", 0.2135], ["rl_games outer loop (logging, statistics)", 0.3]], "phase": "isaac_p1"}, {"cluster": "lyra", "run": "ft_opt", "label": "+ TF32 + fused Adam + torch.compile (no one-hot)", "stage": "ft", "epoch_s": 1.17695, "period_s": 1.47695, "period_measured": false, "samples_per_s": 133117.57337756865, "cats": [["PhysX simulation", 0.5764], ["env code (resets, observations, rewards)", 0.2275], ["policy and critic inference", 0.0902], ["rollout bookkeeping", 0.0454], ["actor update", 0.1698], ["critic update", 0.0678], ["rl_games outer loop (logging, statistics)", 0.3]], "phase": "isaac_p1"}, {"cluster": "clariden", "run": "play_base", "label": "authors' setup", "stage": "play", "epoch_s": 1.887315, "period_s": 2.0673150000000002, "period_measured": false, "samples_per_s": 190206.13694574844, "cats": [["PhysX simulation", 0.4589], ["env code (resets, observations, rewards)", 0.2917], ["policy and critic inference", 0.2348], ["rollout bookkeeping", 0.1134], ["actor update", 0.4437], ["critic update", 0.3448], ["rl_games outer loop (logging, statistics)", 0.18]], "phase": "isaac_p1"}], "nabla": [{"cluster": "lyra", "label": "NablaMimic recipe", "scene": "Sharpa", "learner": "nm", "update_s": 0.6880006790161133, "steps_per_s": 188850.9029774791, "cats": [["simulation forward", 0.2866], ["simulation backward (adjoint)", 0.2476], ["policy forward/backward, rewards, observations (XLA)", 0.1364], ["critic update", 0.015], ["other (EMA, statistics, sampler)", 0.0024]], "share_src": "own trace"}, {"cluster": "lyra", "label": "reference BPTT learner", "scene": "Sharpa", "learner": "ref", "update_s": 0.13292646408081055, "steps_per_s": 121575.22128261442, "cats": [["simulation forward", 0.0527], ["simulation backward (adjoint)", 0.0426], ["policy forward/backward, rewards, observations (XLA)", 0.0281], ["critic update", 0.0088], ["other (EMA, statistics, sampler)", 0.0008]], "share_src": "own trace"}, {"cluster": "lyra", "label": "NablaMimic recipe", "scene": "Shadow", "learner": "nm", "update_s": 0.740054726600647, "steps_per_s": 175569.18114144477, "cats": [["simulation forward", 0.3083], ["simulation backward (adjoint)", 0.2664], ["policy forward/backward, rewards, observations (XLA)", 0.1467], ["critic update", 0.0161], ["other (EMA, statistics, sampler)", 0.0026]], "share_src": "Sharpa trace on Lyra"}, {"cluster": "lyra", "label": "reference BPTT learner", "scene": "Shadow", "learner": "ref", "update_s": 0.1654425859451294, "steps_per_s": 99574.23999112763, "cats": [["simulation forward", 0.0656], ["simulation backward (adjoint)", 0.053], ["policy forward/backward, rewards, observations (XLA)", 0.0349], ["critic update", 0.0109], ["other (EMA, statistics, sampler)", 0.001]], "share_src": "Sharpa trace on Lyra"}, {"cluster": "clariden", "label": "NablaMimic recipe", "scene": "Shadow", "learner": "nm", "update_s": 1.3734805583953857, "steps_per_s": 95256.91215883102, "cats": [["simulation forward", 0.6773], ["simulation backward (adjoint)", 0.5335], ["policy forward/backward, rewards, observations (XLA)", 0.1448], ["critic update", 0.0165], ["other (EMA, statistics, sampler)", 0.0014]], "share_src": "own trace"}, {"cluster": "clariden", "label": "reference BPTT learner", "scene": "Shadow", "learner": "ref", "update_s": 0.2442007064819336, "steps_per_s": 66837.39671284046, "cats": [["simulation forward", 0.106], ["simulation backward (adjoint)", 0.0824], ["policy forward/backward, rewards, observations (XLA)", 0.0432], ["critic update", 0.011], ["other (EMA, statistics, sampler)", 0.0017]], "share_src": "own trace"}], "jax_opts": [{"label": "as configured (bf16 matmuls, XLA CUDA graphs on)", "update_s": 0.6880006790161133, "rel": 1.0}, {"label": "XLA CUDA graphs (command buffers) off", "update_s": 0.7051318883895874, "rel": 0.9757049572490628}, {"label": "TF32 matmuls in place of bf16", "update_s": 0.6856580972671509, "rel": 1.0034165450073431}, {"label": "XLA autotune 4, latency-hiding scheduler, while-loop double buffering, log every 50", "update_s": 0.7131942510604858, "rel": 0.9646750208559436}, {"label": "Clariden, Shadow scene: XLA autotune level 4", "update_s": 1.3634123802185059, "rel": 1.0073845436076108}], "curves": [{"label": "NablaMimic recipe, Shadow", "points": [[0.66, 0.0], [1.27, 0.0], [1.88, 0.0], [2.51, 0.0], [3.14, 0.004], [3.78, 0.023], [4.01, 0.023]]}, {"label": "reference learner, Shadow", "points": [[0.6, 0.051], [1.16, 0.176], [1.7, 0.578], [2.25, 0.672], [2.8, 0.746], [3.35, 0.781], [3.89, 0.898], [4.0, 0.902]]}], "ext": [{"cluster": "lyra", "play_h": 133.20631029340956, "play_best_h": 96.79727341122097, "play_best": "+ TF32 + fused Adam + torch.compile (no one-hot)", "gpu_vs_a6000": 1.2612015123754379, "ft_h": 19.029472899058508, "ft_best_h": 15.038729077449842, "ft_best": "+ TF32 + fused Adam + torch.compile (no one-hot)", "total_h": 209.32420188964358, "total_best_h": 156.95218972102035}, {"cluster": "clariden", "play_h": 125.66748481666667, "play_best_h": 125.66748481666667, "play_best": "authors' setup", "gpu_vs_a6000": 1.3368613229196975, "ft_h": 17.95249783095238, "ft_best_h": null, "ft_best": null, "total_h": 197.4774761404762, "total_best_h": 197.4774761404762}], "nm_ext": [{"cluster": "lyra", "scene": "Sharpa", "steps_per_s": 188850.9029774791, "same_steps_h": 126.49602682459873, "bptt_4x_h": 31.624006706149682, "bptt_85x_h": 14.881885508776323}, {"cluster": "lyra", "scene": "Shadow", "steps_per_s": 175569.18114144477, "same_steps_h": 136.06538877482802, "bptt_4x_h": 34.016347193707006, "bptt_85x_h": 16.007692797038594}, {"cluster": "clariden", "scene": "Shadow", "steps_per_s": 95256.91215883102, "same_steps_h": 250.78378405817568, "bptt_4x_h": 62.69594601454392, "bptt_85x_h": 29.503974595079494}]};
+const D = {"isaac": [{"cluster": "lyra", "run": "play_base", "label": "authors' setup", "stage": "play", "epoch_s": 2.011445, "period_s": 2.191333770751953, "period_measured": true, "samples_per_s": 179441.40014100567, "cats": [["PhysX simulation", 0.5158], ["env code (resets, observations, rewards)", 0.1652], ["policy and critic inference", 0.3882], ["rollout bookkeeping", 0.0686], ["actor update", 0.4665], ["critic update", 0.407], ["rl_games outer loop (logging, statistics)", 0.1799]], "phase": "isaac_p1"}, {"cluster": "lyra", "run": "play_tf32oh", "label": "+ TF32 + one-hot lookup", "stage": "play", "epoch_s": 1.482085, "period_s": 1.6861000061035156, "period_measured": true, "samples_per_s": 233210.36627518942, "cats": [["PhysX simulation", 0.5378], ["env code (resets, observations, rewards)", 0.1845], ["policy and critic inference", 0.1509], ["rollout bookkeeping", 0.0735], ["actor update", 0.4024], ["critic update", 0.133], ["rl_games outer loop (logging, statistics)", 0.204]], "phase": "isaac_p3"}, {"cluster": "lyra", "run": "play_opt", "label": "+ TF32 + fused Adam + torch.compile", "stage": "play", "epoch_s": 1.37341, "period_s": 1.5923805236816406, "period_measured": true, "samples_per_s": 246935.95164733022, "cats": [["PhysX simulation", 0.5162], ["env code (resets, observations, rewards)", 0.1697], ["policy and critic inference", 0.1441], ["rollout bookkeeping", 0.0684], ["actor update", 0.3439], ["critic update", 0.1312], ["rl_games outer loop (logging, statistics)", 0.219]], "phase": "isaac_p1"}, {"cluster": "lyra", "run": "play_all", "label": "+ TF32 + one-hot + fused Adam + torch.compile", "stage": "play", "epoch_s": 1.44367, "period_s": 1.6717000007629395, "period_measured": true, "samples_per_s": 235219.23779418675, "cats": [["PhysX simulation", 0.5154], ["env code (resets, observations, rewards)", 0.1881], ["policy and critic inference", 0.1571], ["rollout bookkeeping", 0.077], ["actor update", 0.3744], ["critic update", 0.1317], ["rl_games outer loop (logging, statistics)", 0.228]], "phase": "isaac_p3"}, {"cluster": "lyra", "run": "ft_base", "label": "authors' setup", "stage": "ft", "epoch_s": 1.56888, "period_s": 1.8435900524520874, "period_measured": false, "samples_per_s": 106644.09896251032, "cats": [["PhysX simulation", 0.613], ["env code (resets, observations, rewards)", 0.2454], ["policy and critic inference", 0.2108], ["rollout bookkeeping", 0.0477], ["actor update", 0.2385], ["critic update", 0.2135], ["rl_games outer loop (logging, statistics)", 0.2747]], "phase": "isaac_p1"}, {"cluster": "lyra", "run": "ft_tf32oh", "label": "+ TF32 + one-hot lookup", "stage": "ft", "epoch_s": 1.160295, "period_s": 1.4205999374389648, "period_measured": true, "samples_per_s": 138397.86615395872, "cats": [["PhysX simulation", 0.552], ["env code (resets, observations, rewards)", 0.2207], ["policy and critic inference", 0.0887], ["rollout bookkeeping", 0.0457], ["actor update", 0.1854], ["critic update", 0.0678], ["rl_games outer loop (logging, statistics)", 0.2603]], "phase": "isaac_p3"}, {"cluster": "lyra", "run": "ft_opt", "label": "+ TF32 + fused Adam + torch.compile", "stage": "ft", "epoch_s": 1.17695, "period_s": 1.4516600524520873, "period_measured": false, "samples_per_s": 135436.66760540628, "cats": [["PhysX simulation", 0.5764], ["env code (resets, observations, rewards)", 0.2275], ["policy and critic inference", 0.0902], ["rollout bookkeeping", 0.0454], ["actor update", 0.1698], ["critic update", 0.0678], ["rl_games outer loop (logging, statistics)", 0.2747]], "phase": "isaac_p1"}, {"cluster": "lyra", "run": "ft_all", "label": "+ TF32 + one-hot + fused Adam + torch.compile", "stage": "ft", "epoch_s": 1.242785, "period_s": 1.53190016746521, "period_measured": true, "samples_per_s": 128342.56707819378, "cats": [["PhysX simulation", 0.6073], ["env code (resets, observations, rewards)", 0.2391], ["policy and critic inference", 0.096], ["rollout bookkeeping", 0.0474], ["actor update", 0.1852], ["critic update", 0.0678], ["rl_games outer loop (logging, statistics)", 0.2891]], "phase": "isaac_p3"}, {"cluster": "clariden", "run": "play_base", "label": "authors' setup", "stage": "play", "epoch_s": 1.887315, "period_s": 2.0673150000000002, "period_measured": false, "samples_per_s": 190206.13694574844, "cats": [["PhysX simulation", 0.4589], ["env code (resets, observations, rewards)", 0.2917], ["policy and critic inference", 0.2348], ["rollout bookkeeping", 0.1134], ["actor update", 0.4437], ["critic update", 0.3448], ["rl_games outer loop (logging, statistics)", 0.18]], "phase": "isaac_p1"}], "nabla": [{"cluster": "lyra", "label": "NablaMimic recipe", "scene": "Sharpa", "learner": "nm", "update_s": 0.6880006790161133, "steps_per_s": 188850.9029774791, "cats": [["simulation forward", 0.2866], ["simulation backward (adjoint)", 0.2476], ["policy forward/backward, rewards, observations (XLA)", 0.1364], ["critic update", 0.015], ["other (EMA, statistics, sampler)", 0.0024]], "share_src": "own trace"}, {"cluster": "lyra", "label": "reference BPTT learner", "scene": "Sharpa", "learner": "ref", "update_s": 0.13292646408081055, "steps_per_s": 121575.22128261442, "cats": [["simulation forward", 0.0527], ["simulation backward (adjoint)", 0.0426], ["policy forward/backward, rewards, observations (XLA)", 0.0281], ["critic update", 0.0088], ["other (EMA, statistics, sampler)", 0.0008]], "share_src": "own trace"}, {"cluster": "lyra", "label": "NablaMimic recipe", "scene": "Shadow", "learner": "nm", "update_s": 0.740054726600647, "steps_per_s": 175569.18114144477, "cats": [["simulation forward", 0.3083], ["simulation backward (adjoint)", 0.2664], ["policy forward/backward, rewards, observations (XLA)", 0.1467], ["critic update", 0.0161], ["other (EMA, statistics, sampler)", 0.0026]], "share_src": "Sharpa trace on Lyra"}, {"cluster": "lyra", "label": "reference BPTT learner", "scene": "Shadow", "learner": "ref", "update_s": 0.1654425859451294, "steps_per_s": 99574.23999112763, "cats": [["simulation forward", 0.0656], ["simulation backward (adjoint)", 0.053], ["policy forward/backward, rewards, observations (XLA)", 0.0349], ["critic update", 0.0109], ["other (EMA, statistics, sampler)", 0.001]], "share_src": "Sharpa trace on Lyra"}, {"cluster": "clariden", "label": "NablaMimic recipe", "scene": "Shadow", "learner": "nm", "update_s": 1.3734805583953857, "steps_per_s": 95256.91215883102, "cats": [["simulation forward", 0.6773], ["simulation backward (adjoint)", 0.5335], ["policy forward/backward, rewards, observations (XLA)", 0.1448], ["critic update", 0.0165], ["other (EMA, statistics, sampler)", 0.0014]], "share_src": "own trace"}, {"cluster": "clariden", "label": "reference BPTT learner", "scene": "Shadow", "learner": "ref", "update_s": 0.2442007064819336, "steps_per_s": 66837.39671284046, "cats": [["simulation forward", 0.106], ["simulation backward (adjoint)", 0.0824], ["policy forward/backward, rewards, observations (XLA)", 0.0432], ["critic update", 0.011], ["other (EMA, statistics, sampler)", 0.0017]], "share_src": "own trace"}], "jax_opts": [{"label": "as configured (bf16 matmuls, XLA CUDA graphs on)", "update_s": 0.6880006790161133, "rel": 1.0}, {"label": "XLA CUDA graphs (command buffers) off", "update_s": 0.7051318883895874, "rel": 0.9757049572490628}, {"label": "TF32 matmuls in place of bf16", "update_s": 0.6856580972671509, "rel": 1.0034165450073431}, {"label": "XLA autotune 4, latency-hiding scheduler, while-loop double buffering, log every 50", "update_s": 0.7131942510604858, "rel": 0.9646750208559436}, {"label": "Clariden, Shadow scene: XLA autotune level 4", "update_s": 1.3634123802185059, "rel": 1.0073845436076108}], "curves": [{"label": "NablaMimic recipe, Sharpa", "points": [[0.54, 0.0], [1.1, 0.0], [1.68, 0.0], [2.28, 0.004], [2.89, 0.0], [3.51, 0.0], [4.15, 0.004], [4.79, 0.012], [5.44, 0.0], [6.1, 0.02], [6.77, 0.023], [7.43, 0.02], [8.09, 0.074], [8.75, 0.121], [9.4, 0.152], [10.05, 0.234], [10.7, 0.328], [11.34, 0.41], [11.99, 0.523], [12.62, 0.559], [13.25, 0.629], [13.86, 0.676], [14.48, 0.711], [15.0, 0.727]]}, {"label": "reference learner, Sharpa", "points": [[0.51, 0.012], [1.01, 0.016], [1.48, 0.094], [1.94, 0.207], [2.38, 0.363], [2.81, 0.465], [3.25, 0.57], [3.68, 0.609], [4.11, 0.656], [4.54, 0.707], [4.97, 0.711], [5.4, 0.789], [5.83, 0.797], [6.26, 0.828], [6.68, 0.84], [7.11, 0.84], [7.55, 0.848], [7.98, 0.848], [8.0, 0.863]]}, {"label": "NablaMimic recipe, Shadow", "points": [[0.61, 0.0], [1.21, 0.0], [1.81, 0.0], [2.43, 0.0], [3.05, 0.004], [3.69, 0.023], [4.33, 0.031], [4.98, 0.055], [5.64, 0.145], [6.0, 0.176]]}, {"label": "reference learner, Shadow", "points": [[0.6, 0.051], [1.16, 0.176], [1.7, 0.578], [2.25, 0.672], [2.8, 0.746], [3.35, 0.781], [3.89, 0.898], [4.0, 0.902]]}], "ext": [{"cluster": "lyra", "play_h": 133.20631029340956, "play_best_h": 96.79727341122097, "play_best": "+ TF32 + fused Adam + torch.compile", "gpu_vs_a6000": 1.2612015123754379, "ft_h": 19.029472899058508, "ft_best_h": 14.663383529295515, "ft_best": "+ TF32 + one-hot lookup", "total_h": 209.32420188964358, "total_best_h": 155.45080752840303}, {"cluster": "clariden", "play_h": 125.66748481666667, "play_best_h": 125.66748481666667, "play_best": "authors' setup", "gpu_vs_a6000": 1.3368613229196975, "ft_h": 17.95249783095238, "ft_best_h": null, "ft_best": null, "total_h": 197.4774761404762, "total_best_h": 197.4774761404762}], "nm_ext": [{"cluster": "lyra", "scene": "Sharpa", "steps_per_s": 188850.9029774791, "same_steps_h": 126.49602682459873, "bptt_4x_h": 31.624006706149682, "bptt_85x_h": 14.881885508776323}, {"cluster": "lyra", "scene": "Shadow", "steps_per_s": 175569.18114144477, "same_steps_h": 136.06538877482802, "bptt_4x_h": 34.016347193707006, "bptt_85x_h": 16.007692797038594}, {"cluster": "clariden", "scene": "Shadow", "steps_per_s": 95256.91215883102, "same_steps_h": 250.78378405817568, "bptt_4x_h": 62.69594601454392, "bptt_85x_h": 29.503974595079494}]};
 const CI = ["PhysX simulation","env code (resets, observations, rewards)","policy and critic inference","rollout bookkeeping",
   "actor update","critic update","rl_games outer loop (logging, statistics)"];
 const COLI = ["--c1","--c2","--c3","--c4","--c5","--c6","--c7"];
@@ -179,7 +286,7 @@ bars("bars-n", gn, CN, COLN, "s");
 table("tab-n", ["learner", "hand", "cluster", ...CN, "update (s)", "steps/s"], D.nabla.map(r =>
   [r.label, r.scene, CL[r.cluster], ...CN.map(c => { const x = (r.cats || []).find(z => z[0] === c); return x ? (1000 * x[1]).toFixed(0) + " ms" : "–"; }),
    f3(r.update_s), fk(r.steps_per_s)]));
-table("tab-jax", ["NablaMimic recipe on Lyra, Sharpa scene", "update (s)", "speed vs as configured"],
+table("tab-jax", ["NablaMimic recipe, change", "update (s)", "speed vs as configured"],
   D.jax_opts.map(o => [o.label, f3(o.update_s), o.rel.toFixed(2) + "×"]));
 
 // learning curves
