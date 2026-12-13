@@ -36,7 +36,9 @@ def isaac(path, skip):
     stages = {k: med([r["excl_s"].get(k, 0.0) for r in recs]) for k in keys}
     total = med([r["total_s"] for r in recs])
     batch = recs[-1]["batch"] // 16  # isaac_timed multiplied batch_size_envs (already envs x horizon) by the horizon 16
-    return {"kind": "isaac", "epochs": len(recs), "epoch_s": total, "batch": batch,
+    walls = [r["wall"] for r in recs if "wall" in r]
+    period = med([b - a for a, b in zip(walls, walls[1:])]) if len(walls) > 2 else None  # incl. rl_games' outer loop
+    return {"kind": "isaac", "epochs": len(recs), "epoch_s": total, "period_s": period, "batch": batch,
             "samples_per_s": batch / total if total else None, "rl_games_fps_total": med(fps[skip:]),
             "stages_s": stages, "mem_gb": recs[-1].get("mem_gb"), "env": env_line}
 
@@ -83,7 +85,8 @@ def main():
             out[nm] = r
     for nm, r in out.items():
         if r["kind"] == "isaac":
-            print(f"{nm}: epoch {r['epoch_s']:.3f} s ({r['epochs']} epochs), {r['samples_per_s']:,.0f} samples/s, "
+            per = f", period {r['period_s']:.3f} s" if r.get("period_s") else ""
+            print(f"{nm}: epoch {r['epoch_s']:.3f} s{per} ({r['epochs']} epochs), {r['samples_per_s']:,.0f} samples/s, "
                   f"rl_games fps {r['rl_games_fps_total']}")
         else:
             print(f"{nm}: update {r['update_s']:.3f} s ({r['updates']} logged, last {r['last_update']}), "

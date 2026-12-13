@@ -183,7 +183,7 @@ def patch_rl_games():
             torch.cuda.nvtx.range_pop()
             print(f"P2PTIMING_PROFILE stop epoch {e}", flush=True)
         if TIMERS:
-            rec = {"epoch": e, "total_s": round(total, 5),
+            rec = {"epoch": e, "total_s": round(total, 5), "wall": round(time.time(), 4),
                    "excl_s": {k_: round(v, 5) for k_, v in sorted(_acc.items())},
                    "calls": dict(_cnt), "batch": int(self.batch_size_envs * self.horizon_length)
                    if hasattr(self, "batch_size_envs") else int(self.num_actors * self.horizon_length),
