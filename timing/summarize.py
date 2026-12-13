@@ -35,7 +35,7 @@ def isaac(path, skip):
     keys = sorted({k for r in recs for k in r["excl_s"]})
     stages = {k: med([r["excl_s"].get(k, 0.0) for r in recs]) for k in keys}
     total = med([r["total_s"] for r in recs])
-    batch = recs[-1]["batch"]
+    batch = recs[-1]["batch"] // 16  # isaac_timed multiplied batch_size_envs (already envs x horizon) by the horizon 16
     return {"kind": "isaac", "epochs": len(recs), "epoch_s": total, "batch": batch,
             "samples_per_s": batch / total if total else None, "rl_games_fps_total": med(fps[skip:]),
             "stages_s": stages, "mem_gb": recs[-1].get("mem_gb"), "env": env_line}
