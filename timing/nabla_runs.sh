@@ -1,0 +1,56 @@
+#!/bin/bash
+# nabla_runs.sh: short timed runs of the Play2Perfect play task on NablaEngine (Sharpa hand on the KUKA arm, arm links
+# touching the table, 180 deg goals), one chain per GPU. Source the cluster's nabla_env.sh first; cwd = $HP_CODE.
+#   RUN   output folder; NSYS nsys binary
+#   ARMS  lines "<gpu> <name> <learner nm|ref> <changes or -> <mode nsys|timers|plain> <minutes>"
+#         learner nm  = NablaMimic's recipe (round-1 arm "nablamimic"): 2,048 windows of 64 steps, replay collector
+#                       (4,096 envs, 1,000 steps), Muon/muP, bf16 actor, action targets with step 0.03
+#         learner ref = this repo's best BPTT learner (configs/bptt.toml + layer norm, 1,024 windows of 16 steps)
+#         changes     = tokens joined by '|': "%VAR=VALUE" sets an environment variable, anything else is a --set
+#         mode nsys   = stage timers + an nsys report over updates PROF_START..+PROF_N-1 (the run ends there)
+#              timers = stage timers only; plain = neither (the true update time, no waits between stages)
+set -uo pipefail
+mkdir -p $RUN
+TASK="task.arm=iiwa14 task.hand=sharpa task.arm_x=-0.9 task.arm_table=true task.goal_angle_min=180 task.goal_angle_max=180"
+COMMON="learner.window.remat=false eval.every=1000000 run.ckpt_every=1000000 run.log_every=10 run.updates=1000000"
+NM="learner.num_envs=2048 learner.window.horizon=64 learner.window.act_noise=0.1 learner.window.cot_clip=3.0 learner.targets.step_rms=0.03 learner.targets.batch=16384 learner.collector.replay_steps=1000 learner.collector.envs=4096 learner.collector.noise=0.1 sampler.start=uniform learner.optim.muon_rms=0.1 learner.optim.mup_scale=true learner.actor.init=mup learner.actor.out_scale=0.0 learner.actor.norm=ln1p learner.critic.init=mup learner.critic.out_scale=0.0 learner.critic.norm=ln1p learner.actor.precision=bf16x learner.schedule.warmup_steps=100"
+REF="learner.actor.norm=ln1p learner.critic.norm=ln1p"
+PROF_START=${PROF_START:-60}; PROF_N=${PROF_N:-4}
+
+arm() {  # arm GPU NAME LEARNER CHANGES MODE MIN
+  local g=$1 nm=$2 lr=$3 ch=$4 mode=$5 min=$6
+  local sets=() envs=() tok
+  [ "$lr" = nm ] && sets+=($NM) || sets+=($REF)
+  if [ "$ch" != - ]; then
+    IFS='|' read -ra toks <<< "$ch"
+    for tok in "${toks[@]}"; do case $tok in %*) envs+=("${tok#%}");; *) sets+=("$tok");; esac; done
+  fi
+  local pre=()
+  case $mode in
+    nsys) envs+=(NABLAPO_STAGE_TIMERS=1 NABLAPO_PROF_START=$PROF_START NABLAPO_PROF_N=$PROF_N NSYS_NVTX_PROFILER_REGISTER_ONLY=0)
+          pre=($NSYS profile -o $RUN/$nm --force-overwrite=true --trace=cuda,nvtx --sample=none --cpuctxsw=none
+               --cuda-graph-trace=node --capture-range=nvtx --nvtx-capture=PROFILE --capture-range-end=stop-shutdown
+               --env-var=NSYS_NVTX_PROFILER_REGISTER_ONLY=0);;
+    timers) envs+=(NABLAPO_STAGE_TIMERS=1);;
+  esac
+  local out=$RUN/$nm t0=$SECONDS
+  rm -rf $out
+  echo "arm $nm gpu $g start $(date +%T) learner=$lr changes=[$ch] mode=$mode min=$min"
+  env CUDA_VISIBLE_DEVICES=$g "${envs[@]}" timeout --kill-after=30 $(python -c "print(int($min * 60 + 900))") \
+    "${pre[@]}" nablapo-train configs/bptt.toml --out $out \
+    --set run.hours=$(python -c "print($min / 60)") $TASK $COMMON "${sets[@]}" > $out.log 2>&1 < /dev/null
+  echo "arm $nm gpu $g rc=$? $((SECONDS - t0)) s $(date +%T) $(grep -m1 'compiled the update' $out.log)"
+  grep -m2 -E "Traceback|Error|error:" $out.log | cut -c1-300
+}
+
+if [ "${PREBUILD:-1}" = 1 ]; then  # build the engine's CUDA library for this scene once, before the parallel chains
+  t0=$SECONDS
+  CUDA_VISIBLE_DEVICES=0 python tools/smoke.py configs/bptt.toml --out $RUN/prebuild --checks geom \
+    --set learner.window.remat=false $TASK > $RUN/prebuild.log 2>&1 < /dev/null
+  echo "prebuild rc=$? $((SECONDS - t0)) s"; grep -m2 -E "Traceback|Error" $RUN/prebuild.log | cut -c1-300
+fi
+for g in $(awk '!/^#/ && NF {print $1}' <<< "$ARMS" | sort -u); do
+  ( awk -v g=$g '!/^#/ && NF && $1 == g' <<< "$ARMS" | while read -r gg nm lr ch mode min; do arm $gg $nm $lr "$ch" $mode $min; done ) &
+done
+wait
+echo "NABLA_RUNS_DONE $(date +%T)"
