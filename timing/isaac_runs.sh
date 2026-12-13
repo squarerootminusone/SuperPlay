@@ -1,7 +1,7 @@
 #!/bin/bash
 # isaac_runs.sh: short timed runs of the original Play2Perfect (Isaac Lab + SAPG), one process per GPU.
 #   CLUSTER=lyra|clariden, ROOT (this timing root), P2P_ROOT (the Isaac repro root with upstream/ and the image),
-#   RUN (output folder), NSYS (nsys binary), ARMS (lines "<gpu> <name> <play|ft> <P2P_OPT or -> <nsys 0|1>"; the arms
+#   RUN (output folder), NSYS (nsys binary), ARMS (lines "<gpu> <name> <play|ft> <P2P_OPT or -> <nsys 0|1> [hydra overrides joined by |]"; the arms
 #   of one GPU run one after another). Each run prints P2PTIMING lines (per epoch, stage times) into RUN/<name>.log;
 #   with nsys a report RUN/<name>.nsys-rep over epochs PROF_START..PROF_START+PROF_N-1, after which the run ends.
 set -uo pipefail
@@ -29,8 +29,8 @@ isaac_exec() {  # isaac_exec GPU LOG cmd...  (inside the Isaac Lab image, cwd = 
   fi
 }
 
-arm() {  # arm GPU NAME STAGE OPT NSYS
-  local g=$1 nm=$2 st=$3 nsys=$5; OPT=$4; [ "$OPT" = - ] && OPT=""
+arm() {  # arm GPU NAME STAGE OPT NSYS [EXTRA]
+  local g=$1 nm=$2 st=$3 nsys=$5 ex=${6:--}; OPT=$4; [ "$OPT" = - ] && OPT=""
   local a
   if [ $st = play ]; then
     a=(--task Isaacsimenvs-Play-Direct-v0 --agent rl_games_sapg_cfg_entry_point --headless env.scene.num_envs=24576
@@ -43,19 +43,20 @@ arm() {  # arm GPU NAME STAGE OPT NSYS
   fi
   a+=(agent.params.seed=42 agent.params.config.save_frequency=1000000 agent.params.config.save_best_after=100000000
       hydra.run.dir=$RUN/hydra_$nm)
+  [ "$ex" != - ] && { IFS="|" read -ra xs <<< "$ex"; a+=("${xs[@]}"); }
   local pre=()
   [ "$nsys" = 1 ] && pre=($NSYS profile -o $RUN/$nm --force-overwrite=true --trace=cuda,nvtx --sample=none
                           --cpuctxsw=none --capture-range=nvtx --nvtx-capture=PROFILE --capture-range-end=stop-shutdown
                           --env-var=NSYS_NVTX_PROFILER_REGISTER_ONLY=0)
   local t0=$SECONDS
-  echo "arm $nm gpu $g start $(date +%T) opt=[$OPT] nsys=$nsys"
+  echo "arm $nm gpu $g start $(date +%T) opt=[$OPT] nsys=$nsys extra=[$ex]"
   isaac_exec $g $RUN/$nm.log "${pre[@]}" /isaac-sim/python.sh -u $CODE/timing/isaac_timed.py "${a[@]}"
   echo "arm $nm gpu $g rc=$? $((SECONDS - t0)) s $(date +%T) epochs_timed=$(grep -c '^P2PTIMING {' $RUN/$nm.log)"
   grep -m1 -E "Traceback|Error" $RUN/$nm.log | cut -c1-300
 }
 
 for g in $(awk '!/^#/ && NF {print $1}' <<< "$ARMS" | sort -u); do
-  ( awk -v g=$g '!/^#/ && NF && $1 == g' <<< "$ARMS" | while read -r gg nm st opt ns; do arm $gg $nm $st $opt $ns; done ) &
+  ( awk -v g=$g '!/^#/ && NF && $1 == g' <<< "$ARMS" | while read -r gg nm st opt ns ex; do arm $gg $nm $st $opt $ns "${ex:--}"; done ) &
   sleep 30
 done
 wait
