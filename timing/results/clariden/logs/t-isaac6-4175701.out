@@ -1,0 +1,29 @@
+job 4175701 nid006837 20:32:19 what=isaac tag=isaac_p6 commit=ad6a04c
+0, NVIDIA GH200 120GB, 97871 MiB, 1980 MHz
+1, NVIDIA GH200 120GB, 97871 MiB, 1980 MHz
+2, NVIDIA GH200 120GB, 97871 MiB, 1980 MHz
+3, NVIDIA GH200 120GB, 97871 MiB, 1980 MHz
+arm play_alldef gpu 0 start 20:32:19 opt=[tf32+onehot+fused+compile_def] nsys=0
+MON 20:33:19 0, 903 0, 798 0, 802 0, 804 
+MON 20:34:19 0, 903 0, 798 0, 802 0, 804 
+MON 20:35:19 0, 901 0, 796 0, 801 0, 802 
+MON 20:36:20 0, 901 0, 796 0, 801 0, 802 
+MON 20:37:20 0, 899 0, 795 0, 798 0, 799 
+MON 20:38:20 0, 899 0, 795 0, 798 0, 799 
+MON 20:39:20 0, 898 0, 794 0, 797 0, 799 
+MON 20:40:20 0, 898 0, 794 0, 797 0, 799 
+MON 20:41:20 0, 946 0, 794 0, 797 0, 799 
+MON 20:42:21 0, 934 0, 785 0, 785 0, 786 
+MON 20:43:21 0, 2358 0, 785 0, 785 0, 786 
+MON 20:44:21 0, 2358 0, 785 0, 785 0, 786 
+MON 20:45:21 0, 2358 0, 785 0, 785 0, 786 
+MON 20:46:21 0, 2358 0, 785 0, 785 0, 786 
+MON 20:47:21 0, 2358 0, 785 0, 785 0, 786 
+MON 20:48:21 0, 2358 0, 785 0, 785 0, 786 
+MON 20:49:22 0, 2358 0, 785 0, 785 0, 786 
+MON 20:50:22 4, 21458 2, 780 2, 779 2, 780 
+MON 20:51:22 5, 30366 2, 778 2, 777 2, 778 
+arm play_alldef gpu 0 rc=0 1200 s 20:52:19 epochs_timed=40
+2026-12-13T19:52:01Z [1,176,903ms] [Error] [omni.physx.plugin] PhysX error: Patch buffer overflow detected, please increase its size to at least 164177 in the scene desc!
+ISAAC_RUNS_DONE 20:52:19
+JOB_DONE 20:52:19

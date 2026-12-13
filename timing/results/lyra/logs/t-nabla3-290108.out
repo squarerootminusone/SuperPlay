@@ -1,0 +1,28 @@
+job 290108 lr007 20:00:21 what=nabla tag=nabla_p3 commit=ad6a04c
+0, NVIDIA RTX PRO 6000 Blackwell Server Edition, 97887 MiB, 2430 MHz
+1, NVIDIA RTX PRO 6000 Blackwell Server Edition, 97887 MiB, 2430 MHz
+Model name:                           AMD EPYC 9535 64-Core Processor
+prebuild none rc=0 24 s
+arm ref_curve gpu 1 start 20:00:46 learner=ref changes=[-] mode=plain min=8
+arm nm_curve gpu 0 start 20:00:46 learner=nm changes=[-] mode=plain min=15
+MON 20:01:21 97, 21297 98, 2909 
+MON 20:02:21 100, 21297 98, 2911 
+MON 20:03:21 100, 21297 99, 2911 
+MON 20:04:21 100, 21297 98, 2911 
+MON 20:05:21 100, 21297 100, 2911 
+MON 20:06:21 100, 21297 98, 2911 
+MON 20:07:21 100, 21297 99, 2911 
+MON 20:08:21 100, 21297 98, 2911 
+arm ref_curve gpu 1 rc=0 504 s 20:09:10 compiled the update in 3 s
+arm shnm_curve gpu 1 start 20:09:10 learner=shnm changes=[-] mode=plain min=6
+MON 20:09:21 92, 21297 0, 4705 
+MON 20:10:21 100, 21297 100, 21291 
+MON 20:11:21 98, 21297 98, 21291 
+MON 20:12:22 100, 21297 100, 21291 
+MON 20:13:22 100, 21297 100, 21291 
+MON 20:14:22 100, 21297 100, 21291 
+MON 20:15:22 100, 21297 100, 21291 
+arm shnm_curve gpu 1 rc=0 384 s 20:15:34 compiled the update in 4 s
+arm nm_curve gpu 0 rc=0 929 s 20:16:15 compiled the update in 4 s
+NABLA_RUNS_DONE 20:16:15
+JOB_DONE 20:16:15

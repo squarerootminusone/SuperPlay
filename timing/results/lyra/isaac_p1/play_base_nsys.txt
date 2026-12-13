@@ -1,0 +1,163 @@
+window 6643.3 ms
+
+== env.physics: wall 1790.9 ms (96 ranges), GPU busy 1407.2 ms, idle 21%, 37139 kernels, mean 38.8 us
+   classes: physx 814.8, other 625.7, memcpy 53.7, memset 6.1
+      418.10 ms     768x  artiSolveInternalConstraintsTGS1T
+      182.21 ms     768x  stepArticulation1TTGS
+       89.24 ms    6144x  solveBlockUnified
+       70.64 ms    6144x  artiPropagateImpulses2TGS
+
+== update.train_actor_critic: wall 1409.0 ms (24 ranges), GPU busy 1269.2 ms, idle 10%, 22548 kernels, mean 57.6 us
+   classes: gemm 496.8, torch elementwise/reduce 415.6, other 268.6, rnn (cuDNN LSTM) 117.8, memcpy 59.4, memset 0.6
+      267.85 ms      48x  void <unnamed>::indexing_backward_kernel_small_stride<float>(const long *, const long *, c
+      119.75 ms     480x  void cutlass::Kernel2<cutlass_80_tensorop_f16_s16816gemm_relu_f16_256x128_32x3_tn_align8>(
+       82.45 ms     191x  void cutlass::Kernel2<cutlass_80_tensorop_f16_s16816gemm_relu_f16_256x64_32x4_nt_align8>(T
+       71.01 ms     191x  void cutlass::Kernel2<cutlass_80_tensorop_f16_s16816gemm_relu_f16_256x128_32x3_nn_align8>(
+
+== update.train_central_value: wall 1219.4 ms (3 ranges), GPU busy 1206.9 ms, idle 1%, 3072 kernels, mean 392.7 us
+   classes: gemm 918.0, torch elementwise/reduce 153.9, other 134.5, memset 0.4, memcpy 0.1
+      407.76 ms      84x  void sgemm_largek_lds64<(bool)1, (bool)0, (int)5, (int)5, (int)4, (int)4, (int)4, (int)34>
+      154.66 ms      96x  void cutlass::Kernel2<cutlass_80_simt_sgemm_256x128_8x4_nn_align1>(T1::Params)
+      134.19 ms      24x  void <unnamed>::indexing_backward_kernel_small_stride<float>(const long *, const long *, c
+      113.40 ms      72x  void cutlass::Kernel2<cutlass_80_simt_sgemm_128x256_8x4_nt_align1>(T1::Params)
+
+== infer.get_central_value: wall 601.6 ms (198 ranges), GPU busy 548.9 ms, idle 9%, 7524 kernels, mean 72.8 us
+   classes: gemm 520.8, torch elementwise/reduce 27.3, memset 0.9
+      481.16 ms     792x  void sgemm_largek_lds64<(bool)1, (bool)0, (int)5, (int)5, (int)4, (int)4, (int)4, (int)34>
+       26.43 ms     792x  void cublasLt::epilogue::impl::globalKernel<(int)8, (int)32, float, float, float, (bool)1,
+       15.51 ms     792x  void at::native::vectorized_elementwise_kernel<(int)4, at::native::<unnamed>::elu_kernel(a
+       11.67 ms     792x  void scal_kernel<float, float, (int)1, (bool)1, (int)6, (int)5, (int)5, (int)3>(cublasTran
+
+== infer.get_action_values: wall 566.9 ms (48 ranges), GPU busy 482.7 ms, idle 15%, 3456 kernels, mean 139.6 us
+   classes: gemm 421.0, rnn (cuDNN LSTM) 40.1, torch elementwise/reduce 21.5, memset 0.5, memcpy 0.1
+      320.55 ms     240x  void sgemm_largek_lds64<(bool)1, (bool)0, (int)5, (int)5, (int)4, (int)4, (int)4, (int)34>
+       53.62 ms      48x  void cutlass::Kernel2<cutlass_80_tensorop_s1688gemm_256x128_16x3_tn_align4>(T1::Params)
+       40.13 ms      48x  void elemWiseRNNcell<float, float, float, (cudnnRNNMode_t)2, (cudnnRNNBiasMode_t)2>(int, i
+       19.59 ms     240x  void cublasLt::epilogue::impl::globalKernel<(int)8, (int)32, float, float, float, (bool)1,
+
+== rollout.play_steps: wall 213.9 ms (3 ranges), GPU busy 34.3 ms, idle 84%, 4088 kernels, mean 3.9 us
+   classes: memcpy 18.2, torch elementwise/reduce 16.1, other 0.1
+       18.16 ms    5474x  memcpy
+        6.25 ms       6x  void at::native::vectorized_elementwise_kernel<(int)4, at::native::FillFunctor<float>, std
+        2.56 ms      27x  void at::native::elementwise_kernel<(int)128, (int)2, void at::native::gpu_kernel_impl_noc
+        1.07 ms     456x  void at::native::index_elementwise_kernel<(int)128, (int)4, void at::native::gpu_index_ker
+
+== env._reset_idx: wall 181.7 ms (96 ranges), GPU busy 16.5 ms, idle 91%, 8160 kernels, mean 1.8 us
+   classes: torch elementwise/reduce 7.5, other 4.3, physx 3.0, memcpy 1.2, memset 0.4
+        3.44 ms    1824x  void at::native::index_elementwise_kernel<(int)128, (int)4, void at::native::gpu_index_ker
+        1.48 ms     144x  setRigidDynamicGlobalPose
+        1.30 ms     768x  array_fill_2d_kernel(void *, wp::vec_t<(unsigned int)2, int>, wp::vec_t<(unsigned int)2, i
+        1.21 ms    2688x  memcpy
+
+== (none): wall 152.9 ms (0 ranges), GPU busy 0.0 ms, idle 100%, 22 kernels, mean 1.4 us
+   classes: torch elementwise/reduce 0.0, memcpy 0.0
+        0.02 ms      10x  void at::native::reduce_kernel<(int)512, (int)1, at::native::ReduceOp<float, at::native::M
+        0.01 ms      10x  void at::native::<unnamed>::CatArrayBatchedCopy_aligned16_contig<at::native::<unnamed>::Op
+        0.01 ms      18x  memcpy
+        0.00 ms       2x  void at::native::vectorized_elementwise_kernel<(int)4, void at::native::compare_scalar_ker
+
+== env._get_observations: wall 109.2 ms (48 ranges), GPU busy 31.6 ms, idle 71%, 6094 kernels, mean 5.1 us
+   classes: torch elementwise/reduce 20.3, other 7.0, physx 3.8, memcpy 0.5
+        4.35 ms     288x  void at::native::roll_cuda_kernel<float>(const T1 *, T1 *, long, long, long, long, long, l
+        3.59 ms     144x  void at::native::<unnamed>::CatArrayBatchedCopy_aligned16_contig<at::native::<unnamed>::Op
+        3.29 ms    1248x  void at::native::elementwise_kernel<(int)128, (int)2, void at::native::gpu_kernel_impl_noc
+        2.48 ms      48x  omni::physx::tensors::fetchArtiLinkTransformsKernel(omni::physx::tensors::TensorTransform 
+
+== env.write_sim: wall 98.2 ms (96 ranges), GPU busy 20.0 ms, idle 80%, 5856 kernels, mean 3.1 us
+   classes: torch elementwise/reduce 11.5, physx 3.4, other 3.0, memset 1.9, memcpy 0.2
+        7.59 ms    2112x  void at::native::index_elementwise_kernel<(int)128, (int)4, void at::native::gpu_index_ker
+        1.89 ms    1632x  memset
+        1.69 ms     288x  omni::physx::tensors::submitArtiDofAttributeKernel(float *, const float *, const unsigned 
+        1.26 ms     288x  setArtiDofStates
+
+== env._get_dones: wall 74.6 ms (48 ranges), GPU busy 16.7 ms, idle 78%, 2875 kernels, mean 5.6 us
+   classes: torch elementwise/reduce 7.9, physx 4.3, other 4.0, memcpy 0.5
+        2.65 ms      48x  void at::native::<unnamed>::CatArrayBatchedCopy_aligned16_contig<at::native::<unnamed>::Op
+        2.40 ms      48x  omni::physx::tensors::fetchArtiLinkTransformsKernel(omni::physx::tensors::TensorTransform 
+        2.02 ms     720x  void at::native::elementwise_kernel<(int)128, (int)2, void at::native::gpu_kernel_impl_noc
+        1.82 ms      48x  getArtiTransformStates
+
+== env._pre_physics_step: wall 58.3 ms (48 ranges), GPU busy 6.1 ms, idle 90%, 2687 kernels, mean 2.2 us
+   classes: torch elementwise/reduce 5.7, memcpy 0.2, other 0.2
+        1.25 ms     672x  void at::native::elementwise_kernel<(int)128, (int)2, void at::native::gpu_kernel_impl_noc
+        0.99 ms     287x  void at::native::index_elementwise_kernel<(int)128, (int)4, void at::native::gpu_index_ker
+        0.68 ms      96x  void at::native::roll_cuda_kernel<float>(const T1 *, T1 *, long, long, long, long, long, l
+        0.46 ms     192x  void at::native::vectorized_elementwise_kernel<(int)4, at::native::CUDAFunctor_add<float>,
+
+== env_step: wall 33.7 ms (48 ranges), GPU busy 3.2 ms, idle 90%, 864 kernels, mean 2.9 us
+   classes: torch elementwise/reduce 2.4, memcpy 0.7, other 0.1
+        0.91 ms      96x  void at::native::<unnamed>::CatArrayBatchedCopy_aligned16_contig<at::native::<unnamed>::Op
+        0.73 ms     288x  memcpy
+        0.71 ms     192x  void at::native::vectorized_elementwise_kernel<(int)4, at::native::<unnamed>::launch_clamp
+        0.28 ms      96x  void at::native::elementwise_kernel<(int)128, (int)2, void at::native::gpu_kernel_impl_noc
+
+== env._get_rewards: wall 30.4 ms (48 ranges), GPU busy 4.6 ms, idle 85%, 2496 kernels, mean 1.8 us
+   classes: torch elementwise/reduce 4.6, memcpy 0.0
+        2.00 ms     576x  void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::Tenso
+        0.47 ms     432x  void at::native::vectorized_elementwise_kernel<(int)4, at::native::CUDAFunctor_add<float>,
+        0.42 ms      96x  void at::native::index_elementwise_kernel<(int)128, (int)4, void at::native::gpu_index_ker
+        0.34 ms     144x  void at::native::reduce_kernel<(int)512, (int)1, at::native::ReduceOp<float, at::native::f
+
+== env.scene_update: wall 23.1 ms (96 ranges), GPU busy 2.4 ms, idle 89%, 384 kernels, mean 5.9 us
+   classes: physx 0.9, other 0.8, torch elementwise/reduce 0.6, memcpy 0.1
+        0.88 ms      96x  omni::physx::tensors::fetchArtiDofAttributeKernel(float *, const float *, unsigned int, un
+        0.81 ms      96x  getArtiDofStates
+        0.43 ms      96x  void at::native::vectorized_elementwise_kernel<(int)4, at::native::CUDAFunctor_add<float>,
+        0.16 ms      96x  void at::native::vectorized_elementwise_kernel<(int)4, at::native::BUnaryFunctor<float, fl
+
+== epoch_other: wall 19.6 ms (3 ranges), GPU busy 5.0 ms, idle 74%, 84 kernels, mean 55.6 us
+   classes: torch elementwise/reduce 4.7, memcpy 0.3
+        4.33 ms      36x  void at::native::index_elementwise_kernel<(int)128, (int)4, void at::native::gpu_index_ker
+        0.32 ms      36x  memcpy
+        0.29 ms      24x  void at::native::unrolled_elementwise_kernel<at::native::direct_copy_kernel_cuda(at::Tenso
+        0.03 ms       9x  void at::native::elementwise_kernel<(int)128, (int)2, void at::native::gpu_kernel_impl_noc
+
+== batch.augment_batch_for_mixed_expl: wall 16.3 ms (3 ranges), GPU busy 11.6 ms, idle 29%, 153 kernels, mean 75.7 us
+   classes: torch elementwise/reduce 11.6
+       10.43 ms      75x  void at::native::<unnamed>::CatArrayBatchedCopy_aligned16_contig<at::native::<unnamed>::Op
+        1.06 ms      30x  void at::native::elementwise_kernel<(int)128, (int)2, void at::native::gpu_kernel_impl_noc
+        0.03 ms      18x  void at::native::roll_cuda_kernel<float>(const T1 *, T1 *, long, long, long, long, long, l
+        0.02 ms       9x  void at::native::<unnamed>::CatArrayBatchedCopy_contig<at::native::<unnamed>::OpaqueType<(
+
+== infer.get_values: wall 13.8 ms (150 ranges), GPU busy 0.0 ms, idle 100%, 0 kernels, mean - us
+   classes: 
+
+== cub::DeviceSelect::Flagged: wall 7.8 ms (740 ranges), GPU busy 0.6 ms, idle 92%, 738 kernels, mean 0.8 us
+   classes: other 0.6, torch elementwise/reduce 0.0
+        0.59 ms     737x  void at_cuda_detail::cub::DeviceCompactInitKernel<at_cuda_detail::cub::ScanTileState<int, 
+        0.00 ms       1x  void at_cuda_detail::cub::DeviceSelectSweepKernel<at_cuda_detail::cub::detail::device_sele
+
+== cub::DeviceReduce::Sum: wall 7.8 ms (740 ranges), GPU busy 0.8 ms, idle 90%, 585 kernels, mean 1.3 us
+   classes: torch elementwise/reduce 0.8, other 0.0
+        0.74 ms     573x  void at_cuda_detail::cub::DeviceReduceKernel<at_cuda_detail::cub::DeviceReducePolicy<int, 
+        0.01 ms       1x  void at::native::elementwise_kernel<(int)128, (int)4, void at::native::gpu_kernel_impl_noc
+        0.01 ms       6x  void at_cuda_detail::cub::DeviceReduceSingleTileKernel<at_cuda_detail::cub::DeviceReducePo
+        0.00 ms       1x  void at::native::index_elementwise_kernel<(int)128, (int)4, void at::native::gpu_index_ker
+
+== batch.prepare_dataset: wall 5.2 ms (3 ranges), GPU busy 0.4 ms, idle 92%, 159 kernels, mean 2.5 us
+   classes: torch elementwise/reduce 0.4, memset 0.0
+        0.13 ms      30x  void at::native::vectorized_elementwise_kernel<(int)2, at::native::BinaryFunctor<double, d
+        0.06 ms       9x  void at::native::reduce_kernel<(int)512, (int)1, at::native::ReduceOp<float, at::native::W
+        0.04 ms       9x  void at::native::reduce_kernel<(int)512, (int)1, at::native::ReduceOp<float, at::native::M
+        0.04 ms      18x  void at::native::elementwise_kernel<(int)128, (int)2, void at::native::gpu_kernel_impl_noc
+
+== env._apply_action: wall 3.5 ms (96 ranges), GPU busy 0.3 ms, idle 93%, 0 kernels, mean - us
+   classes: memcpy 0.3
+        0.25 ms      96x  memcpy
+
+== batch.discount_values: wall 3.3 ms (3 ranges), GPU busy 0.4 ms, idle 87%, 387 kernels, mean 1.0 us
+   classes: torch elementwise/reduce 0.4, memcpy 0.0
+        0.16 ms     144x  void at::native::vectorized_elementwise_kernel<(int)4, at::native::CUDAFunctor_add<float>,
+        0.10 ms      99x  void at::native::vectorized_elementwise_kernel<(int)4, at::native::AUnaryFunctor<float, fl
+        0.10 ms      93x  void at::native::vectorized_elementwise_kernel<(int)4, at::native::BinaryFunctor<float, fl
+        0.05 ms      48x  void at::native::vectorized_elementwise_kernel<(int)4, at::native::CUDAFunctorOnOther_add<
+
+== cub::DeviceRadixSort: wall 2.1 ms (72 ranges), GPU busy 1.4 ms, idle 31%, 61 kernels, mean 22.6 us
+   classes: gemm 1.2, torch elementwise/reduce 0.1, other 0.1, memset 0.0
+        0.64 ms       1x  void cutlass::Kernel2<cutlass_80_tensorop_f16_s16816gemm_relu_f16_256x64_32x4_nt_align8>(T
+        0.57 ms       1x  void cutlass::Kernel2<cutlass_80_tensorop_f16_s16816gemm_relu_f16_256x128_32x3_nn_align8>(
+        0.04 ms       3x  void at::native::elementwise_kernel<(int)128, (int)2, void at::native::gpu_kernel_impl_noc
+        0.04 ms      18x  void at_cuda_detail::cub::DeviceRadixSortHistogramKernel<at_cuda_detail::cub::DeviceRadixS
+
+== batch.cv_update_dataset: wall 0.1 ms (3 ranges), GPU busy 0.0 ms, idle 100%, 0 kernels, mean - us
+   classes: 
