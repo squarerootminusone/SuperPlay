@@ -15,10 +15,12 @@ nvidia-smi --query-gpu=index,name,memory.total,clocks.max.sm --format=csv,nohead
 ( while sleep 60; do echo "MON $(date +%T) $(nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv,noheader,nounits | tr '\n' ' ')"; done ) &
 MON=$!; trap 'kill $MON 2>/dev/null' EXIT
 export ARMS=$(cat $ARMS_FILE)
+# run private copies of the scripts: editing the repo copy must not change a running job (bash reads as it goes)
+SNAP=$R/runs/$TAG/scripts-$SLURM_JOB_ID; mkdir -p $SNAP; cp $R/repro/timing/*.sh $R/repro/timing/*.py $SNAP/
 if [ "$WHAT" = isaac ]; then
   CLUSTER=lyra ROOT=$R P2P_ROOT=/scratch/misterka/p2p-20261209 RUN=$R/runs/$TAG \
-  NSYS=$(source $R/repro/timing/lyra/nabla_env.sh >/dev/null 2>&1; echo $NSYS) bash $R/repro/timing/isaac_runs.sh
+  NSYS=$(source $R/repro/timing/lyra/nabla_env.sh >/dev/null 2>&1; echo $NSYS) bash $SNAP/isaac_runs.sh
 else
-  source $R/repro/timing/lyra/nabla_env.sh; cd $HP_CODE; RUN=$R/runs/$TAG bash $R/repro/timing/nabla_runs.sh
+  source $R/repro/timing/lyra/nabla_env.sh; cd $HP_CODE; RUN=$R/runs/$TAG bash $SNAP/nabla_runs.sh
 fi
 echo "JOB_DONE $(date +%T)"
