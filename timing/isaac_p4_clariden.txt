@@ -1,0 +1,6 @@
+# phase 4 on Clariden: one process at a time (four Isaac processes per node slow each other's CPU-side work), compile
+# without autotuning (max-autotune did not finish in 35 min on the Grace CPU)
+0 play_tf32oh play tf32+onehot 1
+0 play_alldef play tf32+onehot+fused+compile_def 1
+0 ft_base ft - 1
+0 ft_alldef ft tf32+onehot+fused+compile_def 1

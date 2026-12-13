@@ -7,7 +7,7 @@ Run from the upstream checkout (cwd = upstream, as the EDF / apptainer wrapper s
     P2P_PROF_START=K      open an NVTX range "PROFILE" at epoch K ...
     P2P_PROF_N=N          ... and close it after N epochs (for nsys --capture-range=nvtx --nvtx-capture=PROFILE)
     P2P_OPT=a+b+...       speed-ups: tf32 (TF32 matmul/cuDNN), fused (fused Adam), compile (torch.compile of the actor and
-                          critic networks' forward), compile_ro (the same with mode=reduce-overhead, i.e. CUDA graphs),
+                          critic networks' forward), compile_ro (the same with mode=reduce-overhead, i.e. CUDA graphs), compile_def (mode=default, no autotuning),
                           infbf16 (rollout inference under bf16 autocast), onehot (SAPG lookups as one-hot matmuls)
 
 Times are exclusive: a stage's own time minus the stages nested in it (e.g. critic inference inside the SAPG relabelling).
@@ -127,11 +127,11 @@ def patch_rl_games():
     A2C, Cont, Base = a2c_continuous.A2CAgent, a2c_common.ContinuousA2CBase, a2c_common.A2CBase
     CV = central_value.CentralValueTrain
 
-    comp = [m for m in ("compile", "compile_ro") if m in OPTS]
+    comp = [m for m in ("compile", "compile_ro", "compile_def") if m in OPTS]
     if comp:
         import torch._dynamo
         torch._dynamo.config.cache_size_limit = 64
-        mode = "reduce-overhead" if comp[0] == "compile_ro" else "max-autotune-no-cudagraphs"
+        mode = {"compile_ro": "reduce-overhead", "compile_def": "default"}.get(comp[0], "max-autotune-no-cudagraphs")
         init0 = A2C.__init__
 
         def init(self, *a, **k):
