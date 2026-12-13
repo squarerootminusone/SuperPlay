@@ -24,7 +24,7 @@ isaac_exec() {  # isaac_exec GPU LOG cmd...  (inside the Isaac Lab image, cwd = 
       --pwd $P2P_UP $P2P_ROOT/img/isaac-lab-2.3.2.sif "$@" > $log 2>&1 < /dev/null
   else
     CUDA_VISIBLE_DEVICES=$g P2P_TIMERS=1 P2P_PROF_START=$PROF_START P2P_PROF_N=$PROF_N P2P_OPT="$OPT" \
-      NSYS_NVTX_PROFILER_REGISTER_ONLY=0 srun --overlap --ntasks=1 --cpus-per-task=72 --cpu-bind=none \
+      NSYS_NVTX_PROFILER_REGISTER_ONLY=0 srun --overlap --ntasks=1 --cpus-per-task=288 --cpu-bind=none \
       --environment=$CODE/timing/clariden/isaac_time.toml taskset -c $((72 * g))-$((72 * g + 71)) "$@" > $log 2>&1 < /dev/null
   fi
 }
