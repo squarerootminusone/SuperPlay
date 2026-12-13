@@ -41,7 +41,8 @@ arm() {  # arm GPU NAME STAGE OPT NSYS
        env.precise_assembly.problem=${FT_PROBLEM:-tight_insertion} agent.params.config.expl_coef_block_size=2048
        agent.params.config.max_epochs=$FT_EPOCHS)
   fi
-  a+=(agent.params.seed=42 agent.params.config.save_frequency=1000000 hydra.run.dir=$RUN/hydra_$nm)
+  a+=(agent.params.seed=42 agent.params.config.save_frequency=1000000 agent.params.config.save_best_after=100000000
+      hydra.run.dir=$RUN/hydra_$nm)
   local pre=()
   [ "$nsys" = 1 ] && pre=($NSYS profile -o $RUN/$nm --force-overwrite=true --trace=cuda,nvtx --sample=none
                           --cpuctxsw=none --capture-range=nvtx --nvtx-capture=PROFILE --capture-range-end=stop-shutdown
