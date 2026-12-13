@@ -1,0 +1,548 @@
+{
+ "isaac": [
+  {
+   "cluster": "lyra",
+   "run": "play_base",
+   "label": "authors' setup",
+   "stage": "play",
+   "epoch_s": 2.011445,
+   "period_s": 2.191333770751953,
+   "period_measured": true,
+   "samples_per_s": 179441.40014100567,
+   "cats": [
+    [
+     "PhysX simulation",
+     0.5158
+    ],
+    [
+     "env code (resets, observations, rewards)",
+     0.1652
+    ],
+    [
+     "policy and critic inference",
+     0.3882
+    ],
+    [
+     "rollout bookkeeping",
+     0.0686
+    ],
+    [
+     "actor update",
+     0.4665
+    ],
+    [
+     "critic update",
+     0.407
+    ],
+    [
+     "rl_games outer loop (logging, statistics)",
+     0.1799
+    ]
+   ],
+   "phase": "isaac_p1"
+  },
+  {
+   "cluster": "lyra",
+   "run": "play_opt",
+   "label": "+ TF32 + fused Adam + torch.compile (no one-hot)",
+   "stage": "play",
+   "epoch_s": 1.37341,
+   "period_s": 1.5923805236816406,
+   "period_measured": true,
+   "samples_per_s": 246935.95164733022,
+   "cats": [
+    [
+     "PhysX simulation",
+     0.5162
+    ],
+    [
+     "env code (resets, observations, rewards)",
+     0.1697
+    ],
+    [
+     "policy and critic inference",
+     0.1441
+    ],
+    [
+     "rollout bookkeeping",
+     0.0684
+    ],
+    [
+     "actor update",
+     0.3439
+    ],
+    [
+     "critic update",
+     0.1312
+    ],
+    [
+     "rl_games outer loop (logging, statistics)",
+     0.219
+    ]
+   ],
+   "phase": "isaac_p1"
+  },
+  {
+   "cluster": "lyra",
+   "run": "ft_base",
+   "label": "authors' setup",
+   "stage": "ft",
+   "epoch_s": 1.56888,
+   "period_s": 1.86888,
+   "period_measured": false,
+   "samples_per_s": 105200.97598561704,
+   "cats": [
+    [
+     "PhysX simulation",
+     0.613
+    ],
+    [
+     "env code (resets, observations, rewards)",
+     0.2454
+    ],
+    [
+     "policy and critic inference",
+     0.2108
+    ],
+    [
+     "rollout bookkeeping",
+     0.0477
+    ],
+    [
+     "actor update",
+     0.2385
+    ],
+    [
+     "critic update",
+     0.2135
+    ],
+    [
+     "rl_games outer loop (logging, statistics)",
+     0.3
+    ]
+   ],
+   "phase": "isaac_p1"
+  },
+  {
+   "cluster": "lyra",
+   "run": "ft_opt",
+   "label": "+ TF32 + fused Adam + torch.compile (no one-hot)",
+   "stage": "ft",
+   "epoch_s": 1.17695,
+   "period_s": 1.47695,
+   "period_measured": false,
+   "samples_per_s": 133117.57337756865,
+   "cats": [
+    [
+     "PhysX simulation",
+     0.5764
+    ],
+    [
+     "env code (resets, observations, rewards)",
+     0.2275
+    ],
+    [
+     "policy and critic inference",
+     0.0902
+    ],
+    [
+     "rollout bookkeeping",
+     0.0454
+    ],
+    [
+     "actor update",
+     0.1698
+    ],
+    [
+     "critic update",
+     0.0678
+    ],
+    [
+     "rl_games outer loop (logging, statistics)",
+     0.3
+    ]
+   ],
+   "phase": "isaac_p1"
+  },
+  {
+   "cluster": "clariden",
+   "run": "play_base",
+   "label": "authors' setup",
+   "stage": "play",
+   "epoch_s": 1.887315,
+   "period_s": 2.0673150000000002,
+   "period_measured": false,
+   "samples_per_s": 190206.13694574844,
+   "cats": [
+    [
+     "PhysX simulation",
+     0.4589
+    ],
+    [
+     "env code (resets, observations, rewards)",
+     0.2917
+    ],
+    [
+     "policy and critic inference",
+     0.2348
+    ],
+    [
+     "rollout bookkeeping",
+     0.1134
+    ],
+    [
+     "actor update",
+     0.4437
+    ],
+    [
+     "critic update",
+     0.3448
+    ],
+    [
+     "rl_games outer loop (logging, statistics)",
+     0.18
+    ]
+   ],
+   "phase": "isaac_p1"
+  }
+ ],
+ "nabla": [
+  {
+   "cluster": "lyra",
+   "label": "NablaMimic recipe",
+   "scene": "Sharpa",
+   "learner": "nm",
+   "update_s": 0.6880006790161133,
+   "steps_per_s": 188850.9029774791,
+   "cats": [
+    [
+     "simulation forward",
+     0.2866
+    ],
+    [
+     "simulation backward (adjoint)",
+     0.2476
+    ],
+    [
+     "policy forward/backward, rewards, observations (XLA)",
+     0.1364
+    ],
+    [
+     "critic update",
+     0.015
+    ],
+    [
+     "other (EMA, statistics, sampler)",
+     0.0024
+    ]
+   ],
+   "share_src": "own trace"
+  },
+  {
+   "cluster": "lyra",
+   "label": "reference BPTT learner",
+   "scene": "Sharpa",
+   "learner": "ref",
+   "update_s": 0.13292646408081055,
+   "steps_per_s": 121575.22128261442,
+   "cats": [
+    [
+     "simulation forward",
+     0.0527
+    ],
+    [
+     "simulation backward (adjoint)",
+     0.0426
+    ],
+    [
+     "policy forward/backward, rewards, observations (XLA)",
+     0.0281
+    ],
+    [
+     "critic update",
+     0.0088
+    ],
+    [
+     "other (EMA, statistics, sampler)",
+     0.0008
+    ]
+   ],
+   "share_src": "own trace"
+  },
+  {
+   "cluster": "lyra",
+   "label": "NablaMimic recipe",
+   "scene": "Shadow",
+   "learner": "nm",
+   "update_s": 0.740054726600647,
+   "steps_per_s": 175569.18114144477,
+   "cats": [
+    [
+     "simulation forward",
+     0.3083
+    ],
+    [
+     "simulation backward (adjoint)",
+     0.2664
+    ],
+    [
+     "policy forward/backward, rewards, observations (XLA)",
+     0.1467
+    ],
+    [
+     "critic update",
+     0.0161
+    ],
+    [
+     "other (EMA, statistics, sampler)",
+     0.0026
+    ]
+   ],
+   "share_src": "Sharpa trace on Lyra"
+  },
+  {
+   "cluster": "lyra",
+   "label": "reference BPTT learner",
+   "scene": "Shadow",
+   "learner": "ref",
+   "update_s": 0.1654425859451294,
+   "steps_per_s": 99574.23999112763,
+   "cats": [
+    [
+     "simulation forward",
+     0.0656
+    ],
+    [
+     "simulation backward (adjoint)",
+     0.053
+    ],
+    [
+     "policy forward/backward, rewards, observations (XLA)",
+     0.0349
+    ],
+    [
+     "critic update",
+     0.0109
+    ],
+    [
+     "other (EMA, statistics, sampler)",
+     0.001
+    ]
+   ],
+   "share_src": "Sharpa trace on Lyra"
+  },
+  {
+   "cluster": "clariden",
+   "label": "NablaMimic recipe",
+   "scene": "Shadow",
+   "learner": "nm",
+   "update_s": 1.3734805583953857,
+   "steps_per_s": 95256.91215883102,
+   "cats": [
+    [
+     "simulation forward",
+     0.6773
+    ],
+    [
+     "simulation backward (adjoint)",
+     0.5335
+    ],
+    [
+     "policy forward/backward, rewards, observations (XLA)",
+     0.1448
+    ],
+    [
+     "critic update",
+     0.0165
+    ],
+    [
+     "other (EMA, statistics, sampler)",
+     0.0014
+    ]
+   ],
+   "share_src": "own trace"
+  },
+  {
+   "cluster": "clariden",
+   "label": "reference BPTT learner",
+   "scene": "Shadow",
+   "learner": "ref",
+   "update_s": 0.2442007064819336,
+   "steps_per_s": 66837.39671284046,
+   "cats": [
+    [
+     "simulation forward",
+     0.106
+    ],
+    [
+     "simulation backward (adjoint)",
+     0.0824
+    ],
+    [
+     "policy forward/backward, rewards, observations (XLA)",
+     0.0432
+    ],
+    [
+     "critic update",
+     0.011
+    ],
+    [
+     "other (EMA, statistics, sampler)",
+     0.0017
+    ]
+   ],
+   "share_src": "own trace"
+  }
+ ],
+ "jax_opts": [
+  {
+   "label": "as configured (bf16 matmuls, XLA CUDA graphs on)",
+   "update_s": 0.6880006790161133,
+   "rel": 1.0
+  },
+  {
+   "label": "XLA CUDA graphs (command buffers) off",
+   "update_s": 0.7051318883895874,
+   "rel": 0.9757049572490628
+  },
+  {
+   "label": "TF32 matmuls in place of bf16",
+   "update_s": 0.6856580972671509,
+   "rel": 1.0034165450073431
+  },
+  {
+   "label": "XLA autotune 4, latency-hiding scheduler, while-loop double buffering, log every 50",
+   "update_s": 0.7131942510604858,
+   "rel": 0.9646750208559436
+  },
+  {
+   "label": "Clariden, Shadow scene: XLA autotune level 4",
+   "update_s": 1.3634123802185059,
+   "rel": 1.0073845436076108
+  }
+ ],
+ "curves": [
+  {
+   "label": "NablaMimic recipe, Shadow",
+   "points": [
+    [
+     0.66,
+     0.0
+    ],
+    [
+     1.27,
+     0.0
+    ],
+    [
+     1.88,
+     0.0
+    ],
+    [
+     2.51,
+     0.0
+    ],
+    [
+     3.14,
+     0.004
+    ],
+    [
+     3.78,
+     0.023
+    ],
+    [
+     4.01,
+     0.023
+    ]
+   ]
+  },
+  {
+   "label": "reference learner, Shadow",
+   "points": [
+    [
+     0.6,
+     0.051
+    ],
+    [
+     1.16,
+     0.176
+    ],
+    [
+     1.7,
+     0.578
+    ],
+    [
+     2.25,
+     0.672
+    ],
+    [
+     2.8,
+     0.746
+    ],
+    [
+     3.35,
+     0.781
+    ],
+    [
+     3.89,
+     0.898
+    ],
+    [
+     4.0,
+     0.902
+    ]
+   ]
+  }
+ ],
+ "ext": [
+  {
+   "cluster": "lyra",
+   "play_h": 133.20631029340956,
+   "play_best_h": 96.79727341122097,
+   "play_best": "+ TF32 + fused Adam + torch.compile (no one-hot)",
+   "gpu_vs_a6000": 1.2612015123754379,
+   "ft_h": 19.029472899058508,
+   "ft_best_h": 15.038729077449842,
+   "ft_best": "+ TF32 + fused Adam + torch.compile (no one-hot)",
+   "total_h": 209.32420188964358,
+   "total_best_h": 156.95218972102035
+  },
+  {
+   "cluster": "clariden",
+   "play_h": 125.66748481666667,
+   "play_best_h": 125.66748481666667,
+   "play_best": "authors' setup",
+   "gpu_vs_a6000": 1.3368613229196975,
+   "ft_h": 17.95249783095238,
+   "ft_best_h": null,
+   "ft_best": null,
+   "total_h": 197.4774761404762,
+   "total_best_h": 197.4774761404762
+  }
+ ],
+ "nm_ext": [
+  {
+   "cluster": "lyra",
+   "scene": "Sharpa",
+   "steps_per_s": 188850.9029774791,
+   "same_steps_h": 126.49602682459873,
+   "bptt_4x_h": 31.624006706149682,
+   "bptt_85x_h": 14.881885508776323
+  },
+  {
+   "cluster": "lyra",
+   "scene": "Shadow",
+   "steps_per_s": 175569.18114144477,
+   "same_steps_h": 136.06538877482802,
+   "bptt_4x_h": 34.016347193707006,
+   "bptt_85x_h": 16.007692797038594
+  },
+  {
+   "cluster": "clariden",
+   "scene": "Shadow",
+   "steps_per_s": 95256.91215883102,
+   "same_steps_h": 250.78378405817568,
+   "bptt_4x_h": 62.69594601454392,
+   "bptt_85x_h": 29.503974595079494
+  }
+ ]
+}

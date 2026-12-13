@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Play2Perfect training time</title>
+<meta name="claude:search" content="A research note timing Play2Perfect dexterous-hand training on two GPU clusters: the authors' Isaac Lab and SAPG setup, the same play task trained by backpropagation through a differentiable simulator with NablaMimic's recipe, and speed-ups such as TF32, a one-hot lookup and torch.compile. Stacked bars split each training step into simulation, inference and updates; tables extrapolate to full training runs.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=Inter:wght@600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#f8f8f8;--ink:#444;--head:#535353;--mute:#777;--rule:#e2e2e2;--link:#0181eb;--card:#fff;
+--c1:#257de0;--c2:#f47230;--c3:#00b894;--c4:#f2a600;--c5:#ee7fac;--c6:#008a17;--c7:#6a4ce2}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
+main{max-width:46rem;margin:0 auto;padding:2.5rem 1.1rem 4rem}
+.wide{max-width:60rem;margin-left:50%;transform:translateX(-50%);width:min(60rem,calc(100vw - 2.2rem))}
+h1,h2,h3{font-family:Inter,system-ui,sans-serif;font-weight:600;color:var(--head);line-height:1.15}
+h1{font-size:clamp(30px,5vw,42px);margin:.2rem 0 1rem}
+h2{font-size:26px;margin:2.6rem 0 .6rem}
+h3{font-size:19px;margin:1.8rem 0 .4rem}
+a{color:var(--link)}
+p,li{max-width:44rem}
+.sub{color:var(--mute);font-size:15px;margin:0}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:.6rem 0 1rem;background:var(--card)}
+th,td{padding:6px 8px;border-bottom:1px solid var(--rule);text-align:right;vertical-align:top}
+th:first-child,td:first-child{text-align:left}
+th{font-weight:600;color:var(--head);font-size:14px}
+.scroll{overflow-x:auto}
+figure{margin:1.2rem 0 1.6rem}
+figcaption{color:var(--mute);font-size:14px;margin-top:.4rem}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:14px;margin:.3rem 0 .6rem}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:12px;height:12px;border-radius:3px;display:inline-block}
+.bars{display:grid;grid-template-columns:minmax(0,15rem) minmax(0,1fr) 4.6rem;gap:6px 10px;align-items:center;font-size:14px}
+.bars .lab{line-height:1.25}
+.bars .lab small{color:var(--mute);display:block}
+.bar{display:flex;height:22px;gap:2px}
+.bar b{display:block;height:100%;min-width:0}
+.bar b:first-child{border-radius:4px 0 0 4px}.bar b:last-child{border-radius:0 4px 4px 0}
+.bars .val{text-align:right;font-variant-numeric:tabular-nums}
+.grp{grid-column:1/-1;font-weight:600;color:var(--head);margin-top:.6rem}
+#tip{position:fixed;pointer-events:none;background:#fff;border:1px solid var(--rule);border-radius:6px;padding:6px 9px;font-size:13px;
+box-shadow:0 2px 10px rgba(0,0,0,.08);display:none;z-index:9;max-width:18rem}
+details{margin:.4rem 0 1rem;font-size:14px}
+summary{cursor:pointer;color:var(--link)}
+svg text{font:12px "IBM Plex Sans",sans-serif;fill:#666}
+.note{font-size:15px;color:var(--mute)}
+@media(max-width:600px){.bars{grid-template-columns:minmax(0,1fr) 4rem}.bars .lab{grid-column:1/-1}table{font-size:13px}}
+</style>
+</head>
+<body>
+<main>
+<p class="sub">Research note, 13 December 2026 · Lyra (RTX PRO 6000 Blackwell) and Clariden (GH200)</p>
+<h1>How long Play2Perfect takes to train, and what makes it faster</h1>
+
+<!--SUMMARY-->
+
+<h2>What I timed</h2>
+
+<p>I compared three ways of training the play stage of Play2Perfect (Lum, Kedia et al., 2026), the stage in which a
+KUKA iiwa 14 arm with a 22-joint Sharpa hand learns to move procedurally generated objects through random 6D goal poses.
+None of these were full runs. Each run started up, trained for 40 epochs or 3 to 15 minutes, and I extrapolate from the
+time per epoch or per update.</p>
+<ol>
+<li>The original: the authors' code at the pinned commit: Isaac Lab 2.3.2 with PhysX, rl_games with their SAPG
+config (LSTM actor with 1,024 units, a separate MLP critic that sees privileged state, 6 exploration blocks). Play runs
+24,576 environments with 1,200 objects; the finetune is tight insertion with 12,288 environments from the released play
+checkpoint.</li>
+<li>The original task with NablaMimic. NablaMimic trains by backpropagation through a differentiable simulator.
+I ran its recipe from NablaPO (2,048 windows of 64 control steps, a replay collector with 4,096 environments, Muon
+with muP, bf16 matmuls, action targets with step 0.03) on our port of the play task to NablaEngine: the Sharpa hand on
+the KUKA arm, arm links touching the table, one box, 180° goal turns. I also timed this repo's own BPTT learner on the
+same scene (1,024 windows of 16 steps, layer norm), because it learned much faster in earlier rounds.</li>
+<li>Speed-ups of inference and updates. For the original these are PyTorch changes: TF32 matmuls, a one-hot
+form of SAPG's per-block parameter lookup, fused Adam and <code>torch.compile</code> of the actor and critic. For
+NablaMimic, which is JAX and already compiled by XLA, I tried XLA's CUDA graphs on and off, TF32 in place of bf16,
+and a set of XLA scheduler and autotuning flags.</li>
+</ol>
+<p>Every stage of a step runs inside a timer that waits for the GPU at both edges and opens an NVTX range of the same
+name. Nsight Systems recorded three epochs (Isaac) or four updates (NablaEngine) of each setup, and a small script
+attributes every kernel to the stage it ran in. The waits cost the Isaac epoch about 1.5% against untimed runs; the
+NablaEngine totals below come from separate runs without timers. Lyra has RTX PRO 6000 Blackwell GPUs with AMD EPYC
+9535 CPUs. Clariden has GH200 nodes (H100 GPU, Grace ARM CPU). Each Lyra job ran two processes on two GPUs of one node,
+each Clariden job one process at a time unless noted.</p>
+<p>One step is not the same physics in the two simulators. Isaac Lab steps the policy at 60 Hz with two PhysX substeps.
+NablaEngine steps it at 50 Hz with ten substeps of 2 ms, and every NablaMimic step is also differentiated backward.</p>
+
+
+<h2>Results</h2>
+<h3>The original setup, one epoch at a time</h3>
+<!--ISAAC_TEXT-->
+<figure class="wide">
+<div class="legend" id="leg-i"></div>
+<div class="bars" id="bars-i"></div>
+<figcaption>One SAPG epoch (16 control steps of every environment, then the update). Play: 24,576 environments,
+393,216 samples per epoch. Finetune (tight insertion): 12,288 environments, 196,608 samples. Times are medians over
+epochs 8 to 32, measured with the GPU synchronised at every stage edge.</figcaption>
+<details><summary>Table view</summary><div class="scroll" id="tab-i"></div></details>
+</figure>
+
+<h3>What Nsight Systems shows inside the epoch</h3>
+<!--NSYS_TEXT-->
+
+<h3>NablaMimic on NablaEngine, one update at a time</h3>
+<!--NABLA_TEXT-->
+<figure class="wide">
+<div class="legend" id="leg-n"></div>
+<div class="bars" id="bars-n"></div>
+<figcaption>One update: a forward window through the simulator, the backward pass through it (adjoint), the policy step,
+the critic fit. Totals are the untimed update time; the split comes from Nsight Systems over four updates.</figcaption>
+<details><summary>Table view</summary><div class="scroll" id="tab-n"></div></details>
+</figure>
+<!--JAX_TEXT-->
+<div class="scroll" id="tab-jax"></div>
+
+<h3>Learning speed on the arm scene</h3>
+<!--CURVE_TEXT-->
+<figure class="wide">
+<div class="legend" id="leg-c"></div>
+<svg id="curve" width="100%" height="300" role="img" aria-label="Success rate over training minutes"></svg>
+<figcaption>Success rate of the EMA policy on 256 evaluation episodes (180° goal turns, Lyra). Minutes of training,
+evaluation time not counted.</figcaption>
+<details><summary>Table view</summary><div class="scroll" id="tab-c"></div></details>
+</figure>
+
+<h2>Extrapolation to full runs</h2>
+<!--EXT_TEXT-->
+<div class="scroll" id="tab-ext"></div>
+<!--EXT_NM_TEXT-->
+<div class="scroll" id="tab-extnm"></div>
+
+<h2>Limits</h2>
+
+<ul>
+<li>All runs are short. Per-epoch and per-update times were flat after the first few epochs or updates, so the
+extrapolation of time is safe. The extrapolation of how many steps NablaMimic would need for the full play task is
+not: I have no run of it on 1,200 objects, and the ratios I use come from a cube and a box.</li>
+<li>The NablaEngine port is easier than the paper's play task: one box instead of 1,200 objects, observations without
+noise or delay, and the object's velocity in the observation. It also lacks the paper's domain randomization.</li>
+<li>The Sharpa scene crashes NablaEngine on Clariden's GH200 (illegal memory access in <code>k_diag_fwd</code>, with or
+without the wide Cholesky solve, the double-precision CCD or the cooperative CCD). Another session is looking into
+it. Clariden's NablaEngine numbers therefore use the Shadow hand on the same arm; Lyra has both hands.</li>
+<li>Four Isaac processes on one GH200 node slow each other down: the CPU-side env code took up to 3× longer than with
+one process. A finetune that runs at 1.86 s per epoch alone ran at 1.86 to 3.1 s with three neighbours. If four
+finetunes share a node, as in our earlier 5-hour runs, Clariden's numbers below are optimistic.</li>
+<li><code>torch.compile</code> with max-autotune spent more than 35 minutes benchmarking kernels on Clariden without
+reaching a timed epoch, so Clariden uses the default compile mode. On Lyra max-autotune finished in about 4 minutes.</li>
+<li>The finetune budget in the extrapolation is the paper's one A6000-day per task, converted with the play stage's
+speed ratio. Tasks other than tight insertion step their physics more slowly (beam assembly about 2 to 3 s per epoch,
+screwing about 13 s in our earlier runs), so the same number of epochs would take longer there.</li>
+</ul>
+
+
+<h2>Code and data</h2>
+
+<p>Branch <code>timing</code> of the play2perfect-repro repository, folder <code>timing/</code>:
+<code>isaac_timed.py</code> (stage timers, NVTX ranges and the speed-up options for rl_games),
+<code>nablapo-stage-timers.patch</code> (the same for NablaPO), <code>isaac_runs.sh</code> and
+<code>nabla_runs.sh</code> (the runs), <code>nsys_breakdown.py</code> (kernels per stage), <code>summarize.py</code>,
+<code>tb_period.py</code>, and <code>report/build.py</code>, which builds this page from <code>timing/results/</code>.
+Run roots: <code>/scratch/misterka/p2p-time-20261213</code> on Lyra and
+<code>/iopsstor/scratch/cscs/paulmist/p2p-time-20261213</code> on Clariden; the Nsight reports are there.</p>
+
+</main>
+<div id="tip"></div>
+<script>
+{
+const D = /*DATA*/null;
+const CI = ["PhysX simulation","env code (resets, observations, rewards)","policy and critic inference","rollout bookkeeping",
+  "actor update","critic update","rl_games outer loop (logging, statistics)"];
+const COLI = ["--c1","--c2","--c3","--c4","--c5","--c6","--c7"];
+const CN = ["simulation forward","simulation backward (adjoint)","policy forward/backward, rewards, observations (XLA)",
+  "critic update","other (EMA, statistics, sampler)"];
+const COLN = ["--c1","--c2","--c3","--c6","--c7"];
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const f2 = x => x == null ? "–" : x.toFixed(2), f3 = x => x == null ? "–" : x.toFixed(3);
+const fk = x => x == null ? "–" : Math.round(x / 1000).toLocaleString("en") + "k";
+const fh = x => x == null ? "–" : (x >= 48 ? (x / 24).toFixed(1) + " d" : x.toFixed(1) + " h");
+const tip = document.getElementById("tip");
+function legend(id, names, cols) {
+  document.getElementById(id).innerHTML = names.map((n, i) => `<span><i style="background:var(${cols[i]})"></i>${esc(n)}</span>`).join("");
+}
+function bars(id, groups, names, cols, unit) {
+  const max = Math.max(...groups.flatMap(g => g.rows.map(r => r.total)));
+  let h = "";
+  for (const g of groups) {
+    h += `<div class="grp">${esc(g.title)}</div>`;
+    for (const r of g.rows) {
+      const segs = r.cats.map(([c, v]) => {
+        const i = names.indexOf(c);
+        return `<b style="width:${(100 * Math.max(v, 0) / max).toFixed(2)}%;background:var(${cols[i]})" data-t="${esc(r.label)}: ${esc(c)}, ${(1000 * v).toFixed(0)} ms (${(100 * v / r.total).toFixed(0)}%)"></b>`;
+      }).join("");
+      h += `<div class="lab">${esc(r.label)}${r.sub ? `<small>${esc(r.sub)}</small>` : ""}</div><div class="bar">${segs}</div><div class="val">${r.total.toFixed(2)} ${unit}</div>`;
+    }
+  }
+  const el = document.getElementById(id);
+  el.innerHTML = h;
+  el.addEventListener("mousemove", e => {
+    const t = e.target.dataset && e.target.dataset.t;
+    if (!t) { tip.style.display = "none"; return; }
+    tip.textContent = t; tip.style.display = "block";
+    tip.style.left = Math.min(e.clientX + 12, innerWidth - 300) + "px"; tip.style.top = (e.clientY + 14) + "px";
+  });
+  el.addEventListener("mouseleave", () => tip.style.display = "none");
+}
+function table(id, head, rows) {
+  document.getElementById(id).innerHTML = `<table><thead><tr>${head.map(x => `<th>${esc(x)}</th>`).join("")}</tr></thead><tbody>${
+    rows.map(r => `<tr>${r.map(x => `<td>${esc(x)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+}
+const CL = {lyra: "Lyra", clariden: "Clariden"}, ST = {play: "play", ft: "finetune"};
+
+// Isaac bars
+legend("leg-i", CI, COLI);
+const gi = [];
+for (const st of ["play", "ft"]) for (const cl of ["lyra", "clariden"]) {
+  const rows = D.isaac.filter(r => r.cluster === cl && r.stage === st);
+  if (rows.length) gi.push({title: `${CL[cl]}, ${ST[st]}`, rows: rows.map(r => ({label: r.label,
+    sub: `${fk(r.samples_per_s)} samples/s`, cats: r.cats, total: r.period_s}))});
+}
+bars("bars-i", gi, CI, COLI, "s");
+table("tab-i", ["run", "cluster", "stage", ...CI, "epoch (s)", "samples/s"], D.isaac.map(r =>
+  [r.label, CL[r.cluster], ST[r.stage], ...CI.map(c => { const x = r.cats.find(z => z[0] === c); return x ? (1000 * x[1]).toFixed(0) + " ms" : "–"; }),
+   f3(r.period_s) + (r.period_measured ? "" : "*"), fk(r.samples_per_s)]));
+
+// NablaEngine bars
+legend("leg-n", CN, COLN);
+const gn = [];
+for (const cl of ["lyra", "clariden"]) {
+  const rows = D.nabla.filter(r => r.cluster === cl && r.cats);
+  if (rows.length) gn.push({title: CL[cl], rows: rows.map(r => ({label: `${r.label}, ${r.scene} hand`,
+    sub: `${fk(r.steps_per_s)} steps/s` + (r.share_src !== "own trace" ? " · split from the Sharpa trace" : ""), cats: r.cats, total: r.update_s}))});
+}
+bars("bars-n", gn, CN, COLN, "s");
+table("tab-n", ["learner", "hand", "cluster", ...CN, "update (s)", "steps/s"], D.nabla.map(r =>
+  [r.label, r.scene, CL[r.cluster], ...CN.map(c => { const x = (r.cats || []).find(z => z[0] === c); return x ? (1000 * x[1]).toFixed(0) + " ms" : "–"; }),
+   f3(r.update_s), fk(r.steps_per_s)]));
+table("tab-jax", ["NablaMimic recipe on Lyra, Sharpa scene", "update (s)", "speed vs as configured"],
+  D.jax_opts.map(o => [o.label, f3(o.update_s), o.rel.toFixed(2) + "×"]));
+
+// learning curves
+{
+  const svg = document.getElementById("curve");
+  const series = D.curves.map(c => ({...c, col: c.label.startsWith("NablaMimic") ? "var(--c1)" : "var(--c2)",
+    dash: c.label.includes("Shadow") ? "5 4" : ""}));
+  document.getElementById("leg-c").innerHTML = series.map(s =>
+    `<span><svg width="26" height="10"><line x1="0" y1="5" x2="26" y2="5" stroke="${s.col}" stroke-width="2" stroke-dasharray="${s.dash}"/></svg>${esc(s.label)}</span>`).join("");
+  const draw = () => {
+    const W = svg.clientWidth || 600, H = 300, L = 40, R = 14, T = 10, B = 34;
+    const xmax = Math.max(4, ...series.flatMap(s => s.points.map(p => p[0])));
+    const x = v => L + (W - L - R) * v / xmax, y = v => T + (H - T - B) * (1 - v);
+    let g = "";
+    for (const v of [0, .25, .5, .75, 1]) g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#e6e6e6"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v * 100}%</text>`;
+    for (let m = 0; m <= xmax; m += (xmax > 10 ? 2 : 1)) g += `<text x="${x(m)}" y="${H - 14}" text-anchor="middle">${m}</text>`;
+    g += `<text x="${(L + W - R) / 2}" y="${H - 1}" text-anchor="middle">minutes of training</text>`;
+    for (const s of series) {
+      const d = s.points.map((p, i) => `${i ? "L" : "M"}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join("");
+      g += `<path d="${d}" fill="none" stroke="${s.col}" stroke-width="2" stroke-dasharray="${s.dash}"/>`;
+      g += s.points.map(p => `<circle cx="${x(p[0])}" cy="${y(p[1])}" r="7" fill="transparent" data-t="${esc(s.label)}: ${(100 * p[1]).toFixed(0)}% at ${p[0].toFixed(1)} min"/><circle cx="${x(p[0])}" cy="${y(p[1])}" r="2.5" fill="${s.col}" pointer-events="none"/>`).join("");
+    }
+    svg.innerHTML = g;
+  };
+  const ro = new ResizeObserver(draw); ro.observe(svg);
+  svg.addEventListener("mousemove", e => {
+    const t = e.target.dataset && e.target.dataset.t;
+    if (!t) { tip.style.display = "none"; return; }
+    tip.textContent = t; tip.style.display = "block";
+    tip.style.left = Math.min(e.clientX + 12, innerWidth - 300) + "px"; tip.style.top = (e.clientY + 14) + "px";
+  });
+  svg.addEventListener("mouseleave", () => tip.style.display = "none");
+  table("tab-c", ["run", "points (minutes: success)"], D.curves.map(c => [c.label, c.points.map(p => `${p[0].toFixed(1)}: ${(100 * p[1]).toFixed(0)}%`).join(", ")]));
+}
+
+// extrapolation
+table("tab-ext", ["cluster", "GPU vs A6000", "play, authors' setup", "play, fastest", "one finetune, authors'", "one finetune, fastest",
+  "play + 4 finetunes, authors'", "play + 4 finetunes, fastest"], D.ext.map(e =>
+  [CL[e.cluster], e.gpu_vs_a6000.toFixed(2) + "×", fh(e.play_h), fh(e.play_best_h), fh(e.ft_h), fh(e.ft_best_h), fh(e.total_h), fh(e.total_best_h)]));
+table("tab-extnm", ["NablaMimic recipe", "steps/s", "86 billion steps (as many as the play stage)", "4× fewer steps", "8.5× fewer steps"],
+  D.nm_ext.map(e => [`${CL[e.cluster]}, ${e.scene} hand`, fk(e.steps_per_s), fh(e.same_steps_h), fh(e.bptt_4x_h), fh(e.bptt_85x_h)]));
+}
+</script>
+</body>
+</html>

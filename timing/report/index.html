@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Play2Perfect training time</title>
+<meta name="claude:search" content="A research note timing Play2Perfect dexterous-hand training on two GPU clusters: the authors' Isaac Lab and SAPG setup, the same play task trained by backpropagation through a differentiable simulator with NablaMimic's recipe, and speed-ups such as TF32, a one-hot lookup and torch.compile. Stacked bars split each training step into simulation, inference and updates; tables extrapolate to full training runs.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=Inter:wght@600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#f8f8f8;--ink:#444;--head:#535353;--mute:#777;--rule:#e2e2e2;--link:#0181eb;--card:#fff;
+--c1:#257de0;--c2:#f47230;--c3:#00b894;--c4:#f2a600;--c5:#ee7fac;--c6:#008a17;--c7:#6a4ce2}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.6 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
+main{max-width:46rem;margin:0 auto;padding:2.5rem 1.1rem 4rem}
+.wide{max-width:60rem;margin-left:50%;transform:translateX(-50%);width:min(60rem,calc(100vw - 2.2rem))}
+h1,h2,h3{font-family:Inter,system-ui,sans-serif;font-weight:600;color:var(--head);line-height:1.15}
+h1{font-size:clamp(30px,5vw,42px);margin:.2rem 0 1rem}
+h2{font-size:26px;margin:2.6rem 0 .6rem}
+h3{font-size:19px;margin:1.8rem 0 .4rem}
+a{color:var(--link)}
+p,li{max-width:44rem}
+.sub{color:var(--mute);font-size:15px;margin:0}
+table{border-collapse:collapse;width:100%;font-size:15px;margin:.6rem 0 1rem;background:var(--card)}
+th,td{padding:6px 8px;border-bottom:1px solid var(--rule);text-align:right;vertical-align:top}
+th:first-child,td:first-child{text-align:left}
+th{font-weight:600;color:var(--head);font-size:14px}
+.scroll{overflow-x:auto}
+figure{margin:1.2rem 0 1.6rem}
+figcaption{color:var(--mute);font-size:14px;margin-top:.4rem}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:14px;margin:.3rem 0 .6rem}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend i{width:12px;height:12px;border-radius:3px;display:inline-block}
+.bars{display:grid;grid-template-columns:minmax(0,15rem) minmax(0,1fr) 4.6rem;gap:6px 10px;align-items:center;font-size:14px}
+.bars .lab{line-height:1.25}
+.bars .lab small{color:var(--mute);display:block}
+.bar{display:flex;height:22px;gap:2px}
+.bar b{display:block;height:100%;min-width:0}
+.bar b:first-child{border-radius:4px 0 0 4px}.bar b:last-child{border-radius:0 4px 4px 0}
+.bars .val{text-align:right;font-variant-numeric:tabular-nums}
+.grp{grid-column:1/-1;font-weight:600;color:var(--head);margin-top:.6rem}
+#tip{position:fixed;pointer-events:none;background:#fff;border:1px solid var(--rule);border-radius:6px;padding:6px 9px;font-size:13px;
+box-shadow:0 2px 10px rgba(0,0,0,.08);display:none;z-index:9;max-width:18rem}
+details{margin:.4rem 0 1rem;font-size:14px}
+summary{cursor:pointer;color:var(--link)}
+svg text{font:12px "IBM Plex Sans",sans-serif;fill:#666}
+.note{font-size:15px;color:var(--mute)}
+@media(max-width:600px){.bars{grid-template-columns:minmax(0,1fr) 4rem}.bars .lab{grid-column:1/-1}table{font-size:13px}}
+</style>
+</head>
+<body>
+<main>
+<p class="sub">Research note, 13 December 2026 · Lyra (RTX PRO 6000 Blackwell) and Clariden (GH200)</p>
+<h1>How long Play2Perfect takes to train, and what makes it faster</h1>
+
+<!--SUMMARY-->
+
+<h2>What I timed</h2>
+<!--SETUP-->
+
+<h2>Results</h2>
+<h3>The original setup, one epoch at a time</h3>
+<!--ISAAC_TEXT-->
+<figure class="wide">
+<div class="legend" id="leg-i"></div>
+<div class="bars" id="bars-i"></div>
+<figcaption>One SAPG epoch (16 control steps of every environment, then the update). Play: 24,576 environments,
+393,216 samples per epoch. Finetune (tight insertion): 12,288 environments, 196,608 samples. Times are medians over
+epochs 8 to 32, measured with the GPU synchronised at every stage edge.</figcaption>
+<details><summary>Table view</summary><div class="scroll" id="tab-i"></div></details>
+</figure>
+
+<h3>What Nsight Systems shows inside the epoch</h3>
+<!--NSYS_TEXT-->
+
+<h3>NablaMimic on NablaEngine, one update at a time</h3>
+<!--NABLA_TEXT-->
+<figure class="wide">
+<div class="legend" id="leg-n"></div>
+<div class="bars" id="bars-n"></div>
+<figcaption>One update: a forward window through the simulator, the backward pass through it (adjoint), the policy step,
+the critic fit. Totals are the untimed update time; the split comes from Nsight Systems over four updates.</figcaption>
+<details><summary>Table view</summary><div class="scroll" id="tab-n"></div></details>
+</figure>
+<!--JAX_TEXT-->
+<div class="scroll" id="tab-jax"></div>
+
+<h3>Learning speed on the arm scene</h3>
+<!--CURVE_TEXT-->
+<figure class="wide">
+<div class="legend" id="leg-c"></div>
+<svg id="curve" width="100%" height="300" role="img" aria-label="Success rate over training minutes"></svg>
+<figcaption>Success rate of the EMA policy on 256 evaluation episodes (180° goal turns, Lyra). Minutes of training,
+evaluation time not counted.</figcaption>
+<details><summary>Table view</summary><div class="scroll" id="tab-c"></div></details>
+</figure>
+
+<h2>Extrapolation to full runs</h2>
+<!--EXT_TEXT-->
+<div class="scroll" id="tab-ext"></div>
+<!--EXT_NM_TEXT-->
+<div class="scroll" id="tab-extnm"></div>
+
+<h2>Limits</h2>
+<!--LIMITS-->
+
+<h2>Code and data</h2>
+<!--CODE-->
+</main>
+<div id="tip"></div>
+<script>
+{
+const D = {"isaac": [{"cluster": "lyra", "run": "play_base", "label": "authors' setup", "stage": "play", "epoch_s": 2.011445, "period_s": 2.191333770751953, "period_measured": true, "samples_per_s": 179441.40014100567, "cats": [["PhysX simulation", 0.5158], ["env code (resets, observations, rewards)", 0.1652], ["policy and critic inference", 0.3882], ["rollout bookkeeping", 0.0686], ["actor update", 0.4665], ["critic update", 0.407], ["rl_games outer loop (logging, statistics)", 0.1799]], "phase": "isaac_p1"}, {"cluster": "lyra", "run": "play_opt", "label": "+ TF32 + fused Adam + torch.compile (no one-hot)", "stage": "play", "epoch_s": 1.37341, "period_s": 1.5923805236816406, "period_measured": true, "samples_per_s": 246935.95164733022, "cats": [["PhysX simulation", 0.5162], ["env code (resets, observations, rewards)", 0.1697], ["policy and critic inference", 0.1441], ["rollout bookkeeping", 0.0684], ["actor update", 0.3439], ["critic update", 0.1312], ["rl_games outer loop (logging, statistics)", 0.219]], "phase": "isaac_p1"}, {"cluster": "lyra", "run": "ft_base", "label": "authors' setup", "stage": "ft", "epoch_s": 1.56888, "period_s": 1.86888, "period_measured": false, "samples_per_s": 105200.97598561704, "cats": [["PhysX simulation", 0.613], ["env code (resets, observations, rewards)", 0.2454], ["policy and critic inference", 0.2108], ["rollout bookkeeping", 0.0477], ["actor update", 0.2385], ["critic update", 0.2135], ["rl_games outer loop (logging, statistics)", 0.3]], "phase": "isaac_p1"}, {"cluster": "lyra", "run": "ft_opt", "label": "+ TF32 + fused Adam + torch.compile (no one-hot)", "stage": "ft", "epoch_s": 1.17695, "period_s": 1.47695, "period_measured": false, "samples_per_s": 133117.57337756865, "cats": [["PhysX simulation", 0.5764], ["env code (resets, observations, rewards)", 0.2275], ["policy and critic inference", 0.0902], ["rollout bookkeeping", 0.0454], ["actor update", 0.1698], ["critic update", 0.0678], ["rl_games outer loop (logging, statistics)", 0.3]], "phase": "isaac_p1"}, {"cluster": "clariden", "run": "play_base", "label": "authors' setup", "stage": "play", "epoch_s": 1.887315, "period_s": 2.0673150000000002, "period_measured": false, "samples_per_s": 190206.13694574844, "cats": [["PhysX simulation", 0.4589], ["env code (resets, observations, rewards)", 0.2917], ["policy and critic inference", 0.2348], ["rollout bookkeeping", 0.1134], ["actor update", 0.4437], ["critic update", 0.3448], ["rl_games outer loop (logging, statistics)", 0.18]], "phase": "isaac_p1"}], "nabla": [{"cluster": "lyra", "label": "NablaMimic recipe", "scene": "Sharpa", "learner": "nm", "update_s": 0.6880006790161133, "steps_per_s": 188850.9029774791, "cats": [["simulation forward", 0.2866], ["simulation backward (adjoint)", 0.2476], ["policy forward/backward, rewards, observations (XLA)", 0.1364], ["critic update", 0.015], ["other (EMA, statistics, sampler)", 0.0024]], "share_src": "own trace"}, {"cluster": "lyra", "label": "reference BPTT learner", "scene": "Sharpa", "learner": "ref", "update_s": 0.13292646408081055, "steps_per_s": 121575.22128261442, "cats": [["simulation forward", 0.0527], ["simulation backward (adjoint)", 0.0426], ["policy forward/backward, rewards, observations (XLA)", 0.0281], ["critic update", 0.0088], ["other (EMA, statistics, sampler)", 0.0008]], "share_src": "own trace"}, {"cluster": "lyra", "label": "NablaMimic recipe", "scene": "Shadow", "learner": "nm", "update_s": 0.740054726600647, "steps_per_s": 175569.18114144477, "cats": [["simulation forward", 0.3083], ["simulation backward (adjoint)", 0.2664], ["policy forward/backward, rewards, observations (XLA)", 0.1467], ["critic update", 0.0161], ["other (EMA, statistics, sampler)", 0.0026]], "share_src": "Sharpa trace on Lyra"}, {"cluster": "lyra", "label": "reference BPTT learner", "scene": "Shadow", "learner": "ref", "update_s": 0.1654425859451294, "steps_per_s": 99574.23999112763, "cats": [["simulation forward", 0.0656], ["simulation backward (adjoint)", 0.053], ["policy forward/backward, rewards, observations (XLA)", 0.0349], ["critic update", 0.0109], ["other (EMA, statistics, sampler)", 0.001]], "share_src": "Sharpa trace on Lyra"}, {"cluster": "clariden", "label": "NablaMimic recipe", "scene": "Shadow", "learner": "nm", "update_s": 1.3734805583953857, "steps_per_s": 95256.91215883102, "cats": [["simulation forward", 0.6773], ["simulation backward (adjoint)", 0.5335], ["policy forward/backward, rewards, observations (XLA)", 0.1448], ["critic update", 0.0165], ["other (EMA, statistics, sampler)", 0.0014]], "share_src": "own trace"}, {"cluster": "clariden", "label": "reference BPTT learner", "scene": "Shadow", "learner": "ref", "update_s": 0.2442007064819336, "steps_per_s": 66837.39671284046, "cats": [["simulation forward", 0.106], ["simulation backward (adjoint)", 0.0824], ["policy forward/backward, rewards, observations (XLA)", 0.0432], ["critic update", 0.011], ["other (EMA, statistics, sampler)", 0.0017]], "share_src": "own trace"}], "jax_opts": [{"label": "as configured (bf16 matmuls, XLA CUDA graphs on)", "update_s": 0.6880006790161133, "rel": 1.0}, {"label": "XLA CUDA graphs (command buffers) off", "update_s": 0.7051318883895874, "rel": 0.9757049572490628}, {"label": "TF32 matmuls in place of bf16", "update_s": 0.6856580972671509, "rel": 1.0034165450073431}, {"label": "XLA autotune 4, latency-hiding scheduler, while-loop double buffering, log every 50", "update_s": 0.7131942510604858, "rel": 0.9646750208559436}, {"label": "Clariden, Shadow scene: XLA autotune level 4", "update_s": 1.3634123802185059, "rel": 1.0073845436076108}], "curves": [{"label": "NablaMimic recipe, Shadow", "points": [[0.66, 0.0], [1.27, 0.0], [1.88, 0.0], [2.51, 0.0], [3.14, 0.004], [3.78, 0.023], [4.01, 0.023]]}, {"label": "reference learner, Shadow", "points": [[0.6, 0.051], [1.16, 0.176], [1.7, 0.578], [2.25, 0.672], [2.8, 0.746], [3.35, 0.781], [3.89, 0.898], [4.0, 0.902]]}], "ext": [{"cluster": "lyra", "play_h": 133.20631029340956, "play_best_h": 96.79727341122097, "play_best": "+ TF32 + fused Adam + torch.compile (no one-hot)", "gpu_vs_a6000": 1.2612015123754379, "ft_h": 19.029472899058508, "ft_best_h": 15.038729077449842, "ft_best": "+ TF32 + fused Adam + torch.compile (no one-hot)", "total_h": 209.32420188964358, "total_best_h": 156.95218972102035}, {"cluster": "clariden", "play_h": 125.66748481666667, "play_best_h": 125.66748481666667, "play_best": "authors' setup", "gpu_vs_a6000": 1.3368613229196975, "ft_h": 17.95249783095238, "ft_best_h": null, "ft_best": null, "total_h": 197.4774761404762, "total_best_h": 197.4774761404762}], "nm_ext": [{"cluster": "lyra", "scene": "Sharpa", "steps_per_s": 188850.9029774791, "same_steps_h": 126.49602682459873, "bptt_4x_h": 31.624006706149682, "bptt_85x_h": 14.881885508776323}, {"cluster": "lyra", "scene": "Shadow", "steps_per_s": 175569.18114144477, "same_steps_h": 136.06538877482802, "bptt_4x_h": 34.016347193707006, "bptt_85x_h": 16.007692797038594}, {"cluster": "clariden", "scene": "Shadow", "steps_per_s": 95256.91215883102, "same_steps_h": 250.78378405817568, "bptt_4x_h": 62.69594601454392, "bptt_85x_h": 29.503974595079494}]};
+const CI = ["PhysX simulation","env code (resets, observations, rewards)","policy and critic inference","rollout bookkeeping",
+  "actor update","critic update","rl_games outer loop (logging, statistics)"];
+const COLI = ["--c1","--c2","--c3","--c4","--c5","--c6","--c7"];
+const CN = ["simulation forward","simulation backward (adjoint)","policy forward/backward, rewards, observations (XLA)",
+  "critic update","other (EMA, statistics, sampler)"];
+const COLN = ["--c1","--c2","--c3","--c6","--c7"];
+const esc = s => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const f2 = x => x == null ? "–" : x.toFixed(2), f3 = x => x == null ? "–" : x.toFixed(3);
+const fk = x => x == null ? "–" : Math.round(x / 1000).toLocaleString("en") + "k";
+const fh = x => x == null ? "–" : (x >= 48 ? (x / 24).toFixed(1) + " d" : x.toFixed(1) + " h");
+const tip = document.getElementById("tip");
+function legend(id, names, cols) {
+  document.getElementById(id).innerHTML = names.map((n, i) => `<span><i style="background:var(${cols[i]})"></i>${esc(n)}</span>`).join("");
+}
+function bars(id, groups, names, cols, unit) {
+  const max = Math.max(...groups.flatMap(g => g.rows.map(r => r.total)));
+  let h = "";
+  for (const g of groups) {
+    h += `<div class="grp">${esc(g.title)}</div>`;
+    for (const r of g.rows) {
+      const segs = r.cats.map(([c, v]) => {
+        const i = names.indexOf(c);
+        return `<b style="width:${(100 * Math.max(v, 0) / max).toFixed(2)}%;background:var(${cols[i]})" data-t="${esc(r.label)}: ${esc(c)}, ${(1000 * v).toFixed(0)} ms (${(100 * v / r.total).toFixed(0)}%)"></b>`;
+      }).join("");
+      h += `<div class="lab">${esc(r.label)}${r.sub ? `<small>${esc(r.sub)}</small>` : ""}</div><div class="bar">${segs}</div><div class="val">${r.total.toFixed(2)} ${unit}</div>`;
+    }
+  }
+  const el = document.getElementById(id);
+  el.innerHTML = h;
+  el.addEventListener("mousemove", e => {
+    const t = e.target.dataset && e.target.dataset.t;
+    if (!t) { tip.style.display = "none"; return; }
+    tip.textContent = t; tip.style.display = "block";
+    tip.style.left = Math.min(e.clientX + 12, innerWidth - 300) + "px"; tip.style.top = (e.clientY + 14) + "px";
+  });
+  el.addEventListener("mouseleave", () => tip.style.display = "none");
+}
+function table(id, head, rows) {
+  document.getElementById(id).innerHTML = `<table><thead><tr>${head.map(x => `<th>${esc(x)}</th>`).join("")}</tr></thead><tbody>${
+    rows.map(r => `<tr>${r.map(x => `<td>${esc(x)}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+}
+const CL = {lyra: "Lyra", clariden: "Clariden"}, ST = {play: "play", ft: "finetune"};
+
+// Isaac bars
+legend("leg-i", CI, COLI);
+const gi = [];
+for (const st of ["play", "ft"]) for (const cl of ["lyra", "clariden"]) {
+  const rows = D.isaac.filter(r => r.cluster === cl && r.stage === st);
+  if (rows.length) gi.push({title: `${CL[cl]}, ${ST[st]}`, rows: rows.map(r => ({label: r.label,
+    sub: `${fk(r.samples_per_s)} samples/s`, cats: r.cats, total: r.period_s}))});
+}
+bars("bars-i", gi, CI, COLI, "s");
+table("tab-i", ["run", "cluster", "stage", ...CI, "epoch (s)", "samples/s"], D.isaac.map(r =>
+  [r.label, CL[r.cluster], ST[r.stage], ...CI.map(c => { const x = r.cats.find(z => z[0] === c); return x ? (1000 * x[1]).toFixed(0) + " ms" : "–"; }),
+   f3(r.period_s) + (r.period_measured ? "" : "*"), fk(r.samples_per_s)]));
+
+// NablaEngine bars
+legend("leg-n", CN, COLN);
+const gn = [];
+for (const cl of ["lyra", "clariden"]) {
+  const rows = D.nabla.filter(r => r.cluster === cl && r.cats);
+  if (rows.length) gn.push({title: CL[cl], rows: rows.map(r => ({label: `${r.label}, ${r.scene} hand`,
+    sub: `${fk(r.steps_per_s)} steps/s` + (r.share_src !== "own trace" ? " · split from the Sharpa trace" : ""), cats: r.cats, total: r.update_s}))});
+}
+bars("bars-n", gn, CN, COLN, "s");
+table("tab-n", ["learner", "hand", "cluster", ...CN, "update (s)", "steps/s"], D.nabla.map(r =>
+  [r.label, r.scene, CL[r.cluster], ...CN.map(c => { const x = (r.cats || []).find(z => z[0] === c); return x ? (1000 * x[1]).toFixed(0) + " ms" : "–"; }),
+   f3(r.update_s), fk(r.steps_per_s)]));
+table("tab-jax", ["NablaMimic recipe on Lyra, Sharpa scene", "update (s)", "speed vs as configured"],
+  D.jax_opts.map(o => [o.label, f3(o.update_s), o.rel.toFixed(2) + "×"]));
+
+// learning curves
+{
+  const svg = document.getElementById("curve");
+  const series = D.curves.map(c => ({...c, col: c.label.startsWith("NablaMimic") ? "var(--c1)" : "var(--c2)",
+    dash: c.label.includes("Shadow") ? "5 4" : ""}));
+  document.getElementById("leg-c").innerHTML = series.map(s =>
+    `<span><svg width="26" height="10"><line x1="0" y1="5" x2="26" y2="5" stroke="${s.col}" stroke-width="2" stroke-dasharray="${s.dash}"/></svg>${esc(s.label)}</span>`).join("");
+  const draw = () => {
+    const W = svg.clientWidth || 600, H = 300, L = 40, R = 14, T = 10, B = 34;
+    const xmax = Math.max(4, ...series.flatMap(s => s.points.map(p => p[0])));
+    const x = v => L + (W - L - R) * v / xmax, y = v => T + (H - T - B) * (1 - v);
+    let g = "";
+    for (const v of [0, .25, .5, .75, 1]) g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#e6e6e6"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${v * 100}%</text>`;
+    for (let m = 0; m <= xmax; m += (xmax > 10 ? 2 : 1)) g += `<text x="${x(m)}" y="${H - 14}" text-anchor="middle">${m}</text>`;
+    g += `<text x="${(L + W - R) / 2}" y="${H - 1}" text-anchor="middle">minutes of training</text>`;
+    for (const s of series) {
+      const d = s.points.map((p, i) => `${i ? "L" : "M"}${x(p[0]).toFixed(1)},${y(p[1]).toFixed(1)}`).join("");
+      g += `<path d="${d}" fill="none" stroke="${s.col}" stroke-width="2" stroke-dasharray="${s.dash}"/>`;
+      g += s.points.map(p => `<circle cx="${x(p[0])}" cy="${y(p[1])}" r="7" fill="transparent" data-t="${esc(s.label)}: ${(100 * p[1]).toFixed(0)}% at ${p[0].toFixed(1)} min"/><circle cx="${x(p[0])}" cy="${y(p[1])}" r="2.5" fill="${s.col}" pointer-events="none"/>`).join("");
+    }
+    svg.innerHTML = g;
+  };
+  const ro = new ResizeObserver(draw); ro.observe(svg);
+  svg.addEventListener("mousemove", e => {
+    const t = e.target.dataset && e.target.dataset.t;
+    if (!t) { tip.style.display = "none"; return; }
+    tip.textContent = t; tip.style.display = "block";
+    tip.style.left = Math.min(e.clientX + 12, innerWidth - 300) + "px"; tip.style.top = (e.clientY + 14) + "px";
+  });
+  svg.addEventListener("mouseleave", () => tip.style.display = "none");
+  table("tab-c", ["run", "points (minutes: success)"], D.curves.map(c => [c.label, c.points.map(p => `${p[0].toFixed(1)}: ${(100 * p[1]).toFixed(0)}%`).join(", ")]));
+}
+
+// extrapolation
+table("tab-ext", ["cluster", "GPU vs A6000", "play, authors' setup", "play, fastest", "one finetune, authors'", "one finetune, fastest",
+  "play + 4 finetunes, authors'", "play + 4 finetunes, fastest"], D.ext.map(e =>
+  [CL[e.cluster], e.gpu_vs_a6000.toFixed(2) + "×", fh(e.play_h), fh(e.play_best_h), fh(e.ft_h), fh(e.ft_best_h), fh(e.total_h), fh(e.total_best_h)]));
+table("tab-extnm", ["NablaMimic recipe", "steps/s", "86 billion steps (as many as the play stage)", "4× fewer steps", "8.5× fewer steps"],
+  D.nm_ext.map(e => [`${CL[e.cluster]}, ${e.scene} hand`, fk(e.steps_per_s), fh(e.same_steps_h), fh(e.bptt_4x_h), fh(e.bptt_85x_h)]));
+}
+</script>
+</body>
+</html>
