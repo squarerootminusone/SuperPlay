@@ -1,0 +1,7 @@
+# phase 2 on Lyra: the Shadow-hand scene for the cross-cluster comparison, and the speed-ups on the Sharpa scene
+0 shnm_plain shnm - plain 4
+0 nm_opt_plain nm learner.critic.precision=bf16x|run.log_every=50|%XLA=opt plain 4
+0 nm_opt_nsys nm learner.critic.precision=bf16x|run.log_every=50|%XLA=opt nsys 3
+1 shref_plain shref - plain 4
+1 nm_at4 nm %XLA=at4 plain 3
+1 nm_critbf16 nm learner.critic.precision=bf16x plain 3
