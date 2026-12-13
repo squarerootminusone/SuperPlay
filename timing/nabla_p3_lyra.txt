@@ -1,0 +1,4 @@
+# phase 3 on Lyra: learning curves on the Sharpa scene (evaluations do not count as training time)
+0 nm_curve nm - plain 15
+1 ref_curve ref - plain 8
+1 shnm_curve shnm - plain 6
