@@ -34,20 +34,26 @@ def med(x):
 
 ENGINE_F, ENGINE_B = "engine forward (k_pre/k_post/k_*_fwd)", "engine backward (k_adjoint)"
 PARTS = ["NablaEngine forward", "NablaEngine backward",
-         "XLA work around it (policy fwd/bwd, rewards, observations, action-target fit, copies)",
-         "critic fit", "EMA, statistics, sampler"]
+         "XLA fusions (elementwise: policy activations, rewards, observations, losses, optimizer)",
+         "XLA matmuls (policy and target-fit GEMMs)", "device-to-device copies",
+         "GPU idle between kernels in the step", "critic fit, EMA, statistics, sampler"]
 
 
 def split(nsys, update_s):
     """Part times of one update: kernel classes per NVTX stage from nsys, scaled to the measured update time."""
     S = nsys["stages"]
-    a, col = S.get("actor_step", {}), S.get("collector", {})
-    fwd = a.get("by_class_ms", {}).get(ENGINE_F, 0) + col.get("by_class_ms", {}).get(ENGINE_F, 0)
-    bwd = a.get("by_class_ms", {}).get(ENGINE_B, 0)
-    xla = a.get("wall_ms", 0) + col.get("wall_ms", 0) - fwd - bwd
-    crit = S.get("critic", {}).get("wall_ms", 0)
-    oth = sum(S.get(k, {}).get("wall_ms", 0) for k in ("ema", "stats", "sampler", "task_update", "wm_fit"))
-    v = [fwd, bwd, xla, crit, oth]
+    fwd = bwd = fus = gemm = cp = idle = 0.0
+    for st in ("actor_step", "collector"):
+        x = S.get(st, {})
+        c = x.get("by_class_ms", {})
+        f, b_ = c.get(ENGINE_F, 0), c.get(ENGINE_B, 0)
+        fu = c.get("triton/xla fusion", 0) + c.get("other", 0)
+        g = c.get("gemm", 0)
+        m = c.get("memcpy", 0) + c.get("memset", 0)
+        fwd, bwd, fus, gemm, cp = fwd + f, bwd + b_, fus + fu, gemm + g, cp + m
+        idle += max(0.0, x.get("wall_ms", 0) - (f + b_ + fu + g + m))
+    rest = sum(S.get(k, {}).get("wall_ms", 0) for k in ("critic", "ema", "stats", "sampler", "task_update", "wm_fit"))
+    v = [fwd, bwd, fus, gemm, cp, idle, rest]
     t = sum(v)
     return [round(update_s * x / t, 4) for x in v] if t else None
 
