@@ -606,24 +606,24 @@ class HandTask(EngineTask):
         sgr = jax.lax.stop_gradient
 
         @jax.custom_vjp
-        def f(q, v, w, ctrl, hs):
+        def f(q, v, w, ctrl, hs, com):                                   # com an argument: no closed-over tracer
             q2, v2, w2, _ = self._one(q, v, w, ctrl, hs, com)
             return q2, v2, w2
 
-        def fwd(q, v, w, ctrl, hs):
-            (q2, v2, w2), vjp = jax.vjp(lambda a, b, c, d: self._one(a, b, c, d, sgr(hs), com)[:3], q, v, w, ctrl)
-            return (q2, v2, w2), (vjp, q, v, q2, v2, hs)
+        def fwd(q, v, w, ctrl, hs, com):
+            (q2, v2, w2), vjp = jax.vjp(lambda a, b, c, d: self._one(a, b, c, d, sgr(hs), sgr(com))[:3], q, v, w, ctrl)
+            return (q2, v2, w2), (vjp, q, v, q2, v2, hs, com)
 
         def bwd(res, cot):
-            vjp, q, v, q2, v2, hs = res
+            vjp, q, v, q2, v2, hs, com = res
             dq, dv, dw, dc = vjp(cot)
             hc = jnp.maximum(hs, 1e-3)[:, None]
             dvh = (v2 - v) / hc
             dqh = (q2 - q) / hc + (self._integrate(q2, h * (v2 - v)) - q2)
             dhs = jnp.sum(cot[0] * dqh, -1) + jnp.sum(cot[1] * dvh, -1)
-            return dq, dv, dw, dc, dhs
+            return dq, dv, dw, dc, dhs, jnp.zeros_like(com)
         f.defvjp(fwd, bwd)
-        return f(q, v, w, ctrl, hs)
+        return f(q, v, w, ctrl, hs, com)
 
     def _split_sub(self, q, v, w, ctrl, com, iters):
         """One substep, redone as two steps meeting at the earliest switch of an object contact inside it (see
