@@ -1,0 +1,7 @@
+# phase 4 on Lyra (Sharpa scene): 1,024 training envs instead of 2,048, a bigger actor and critic
+# ([1024,1024,512,512] each vs [512,256,128]), and both; 20 min each, evals every 50 updates; base = nabla_p3 nm_curve
+# (15 min) is shorter, so it runs again here
+0 nm_base20 nm - plain 20
+0 nm_big nm learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512] plain 20
+1 nm_e1024 nm learner.num_envs=1024 plain 20
+1 nm_e1024big nm learner.num_envs=1024|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512] plain 20
