@@ -13,7 +13,12 @@ sw() {  # gpu tag sets...
 }
 echo "== start $(date +%T)"
 ( sw 0 plain task.calls=false; sw 0 jump1 task.jump=1 ) &
-( sw 1 onset task.jump=1 task.jump_onset=true ) &
+( sw 1 onset task.jump=1 task.jump_onset=true
+  # the soft-onset arm runs of round a14 scored in the default physics
+  for d in $HP_ROOT/runs/a14/a180_arm_soft16_w2_s[0-9]; do
+    CUDA_VISIBLE_DEVICES=1 timeout 600 python tools/evalrun.py $d --protocol configs/eval_engine.toml --set task.obj_solimp= \
+      --suffix default 2>&1 | tail -1 | cut -c1-160 | sed "s|^|$(basename $d) |"
+  done ) &
 ( sw 2 exact task.jump=1 task.jump_exact=true ) &
 ( DK_HSCALE=1 sw 3 exact_f64 task.jump=1 task.jump_exact=true task.jump_local=true task.jump_fine=64 ) &
 wait
