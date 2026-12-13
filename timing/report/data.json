@@ -806,27 +806,65 @@
  ],
  "jax_opts": [
   {
+   "cluster": "lyra",
+   "scene": "Sharpa",
    "label": "as configured (bf16 matmuls, XLA CUDA graphs on)",
    "update_s": 0.6880006790161133,
    "rel": 1.0
   },
   {
+   "cluster": "lyra",
+   "scene": "Sharpa",
    "label": "XLA CUDA graphs (command buffers) off",
    "update_s": 0.7051318883895874,
    "rel": 0.9757049572490628
   },
   {
+   "cluster": "lyra",
+   "scene": "Sharpa",
    "label": "TF32 matmuls in place of bf16",
    "update_s": 0.6856580972671509,
    "rel": 1.0034165450073431
   },
   {
+   "cluster": "lyra",
+   "scene": "Sharpa",
    "label": "XLA autotune 4, latency-hiding scheduler, while-loop double buffering, log every 50",
    "update_s": 0.7131942510604858,
    "rel": 0.9646750208559436
   },
   {
-   "label": "Clariden, Shadow scene: XLA autotune level 4",
+   "cluster": "clariden",
+   "scene": "Shadow",
+   "label": "as configured (bf16 matmuls, XLA CUDA graphs on)",
+   "update_s": 1.3704919815063477,
+   "rel": 1.0
+  },
+  {
+   "cluster": "clariden",
+   "scene": "Shadow",
+   "label": "XLA CUDA graphs (command buffers) off",
+   "update_s": 1.3576951026916504,
+   "rel": 1.0094254437460424
+  },
+  {
+   "cluster": "clariden",
+   "scene": "Shadow",
+   "label": "TF32 matmuls in place of bf16",
+   "update_s": 1.374686360359192,
+   "rel": 0.996948846679654
+  },
+  {
+   "cluster": "clariden",
+   "scene": "Shadow",
+   "label": "XLA autotune 4, latency-hiding scheduler, while-loop double buffering, log every 50",
+   "update_s": 1.3642241954803467,
+   "rel": 1.0045943958821182
+  },
+  {
+   "cluster": "clariden",
+   "scene": "Shadow",
+   "label": "XLA autotune level 4",
    "update_s": 1.3634123802185059,
    "rel": 1.0073845436076108
   }

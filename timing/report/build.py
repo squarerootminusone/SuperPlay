@@ -153,19 +153,23 @@ for cl, lab, scene, lr, ph, nm, ns in NABLA:
 
 # speed-ups on the JAX side (untimed runs, Lyra, Sharpa scene, NablaMimic recipe)
 jax_opts = []
-base = summ("lyra", "nabla_p1").get("nm_plain")
-for ph, nm, lab in [("nabla_p1", "nm_plain", "as configured (bf16 matmuls, XLA CUDA graphs on)"),
-                    ("nabla_p2", "nm_nocb", "XLA CUDA graphs (command buffers) off"),
-                    ("nabla_p2", "nm_tf32", "TF32 matmuls in place of bf16"),
-                    ("nabla_p2", "nm_opt_plain", "XLA autotune 4, latency-hiding scheduler, while-loop double "
-                                                 "buffering, log every 50")]:
-    r = summ("lyra", ph).get(nm)
-    if r and base:
-        jax_opts.append({"label": lab, "update_s": r["update_s"], "rel": base["update_s"] / r["update_s"]})
-r = summ("clariden", "nabla_p2")
-if r.get("shnm_at4") and r.get("shnm_plain"):
-    jax_opts.append({"label": "Clariden, Shadow scene: XLA autotune level 4", "update_s": r["shnm_at4"]["update_s"],
-                     "rel": r["shnm_plain"]["update_s"] / r["shnm_at4"]["update_s"]})
+OPTL = {"plain": "as configured (bf16 matmuls, XLA CUDA graphs on)", "nocb": "XLA CUDA graphs (command buffers) off",
+        "tf32": "TF32 matmuls in place of bf16", "at4": "XLA autotune level 4",
+        "opt": "XLA autotune 4, latency-hiding scheduler, while-loop double buffering, log every 50"}
+def add_opts(cl, scene, base, arms):
+    if not base:
+        return
+    for key, r in arms:
+        if r:
+            jax_opts.append({"cluster": cl, "scene": scene, "label": OPTL[key], "update_s": r["update_s"],
+                             "rel": base["update_s"] / r["update_s"]})
+l1, l2 = summ("lyra", "nabla_p1"), summ("lyra", "nabla_p2")
+add_opts("lyra", "Sharpa", l1.get("nm_plain"), [("plain", l1.get("nm_plain")), ("nocb", l2.get("nm_nocb")),
+                                               ("tf32", l2.get("nm_tf32")), ("opt", l2.get("nm_opt_plain"))])
+c4, c2 = summ("clariden", "nabla_p4"), summ("clariden", "nabla_p2")
+add_opts("clariden", "Shadow", c4.get("shnm_base"), [("plain", c4.get("shnm_base")), ("nocb", c4.get("shnm_nocb")),
+                                                    ("tf32", c4.get("shnm_tf32")), ("opt", c4.get("shnm_opt"))])
+add_opts("clariden", "Shadow", c2.get("shnm_plain"), [("at4", c2.get("shnm_at4"))])
 
 # learning curves (Lyra, evaluations every 50 / 200 updates; wall time without evaluation)
 curves = []

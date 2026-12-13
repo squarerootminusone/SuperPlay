@@ -24,6 +24,7 @@ p,li{max-width:44rem}
 table{border-collapse:collapse;width:100%;font-size:15px;margin:.6rem 0 1rem;background:var(--card)}
 th,td{padding:6px 8px;border-bottom:1px solid var(--rule);text-align:right;vertical-align:top}
 th:first-child,td:first-child{text-align:left}
+#tab-jax th:nth-child(2),#tab-jax td:nth-child(2),#tab-i td:nth-child(2),#tab-i th:nth-child(2),#tab-n td:nth-child(2),#tab-n th:nth-child(2){text-align:left}
 th{font-weight:600;color:var(--head);font-size:14px}
 .scroll{overflow-x:auto}
 figure{margin:1.2rem 0 1.6rem}
@@ -187,7 +188,8 @@ the critic fit. Totals are the untimed update time; the split comes from Nsight 
 </figure>
 
 <p>Because 78% of the update is the engine's own CUDA code, there is little left for speed-ups of inference and the
-update to win. None of the changes I tried moved the update time by more than the run-to-run spread:</p>
+update to win. I tried the same changes on both clusters, each against a baseline on the same cluster (on
+Clariden in the same job, on another GPU of the same node). None of them moved the update time by more than 4% on Lyra or 1% on Clariden, in either direction:</p>
 
 <div class="scroll" id="tab-jax"></div>
 
@@ -337,8 +339,8 @@ bars("bars-n", gn, CN, COLN, "s");
 table("tab-n", ["learner", "hand", "cluster", ...CN, "update (s)", "steps/s"], D.nabla.map(r =>
   [r.label, r.scene, CL[r.cluster], ...CN.map(c => { const x = (r.cats || []).find(z => z[0] === c); return x ? (1000 * x[1]).toFixed(0) + " ms" : "–"; }),
    f3(r.update_s), fk(r.steps_per_s)]));
-table("tab-jax", ["NablaMimic recipe, change", "update (s)", "speed vs as configured"],
-  D.jax_opts.map(o => [o.label, f3(o.update_s), o.rel.toFixed(2) + "×"]));
+table("tab-jax", ["cluster, scene", "NablaMimic recipe, change", "update (s)", "speed vs as configured"],
+  D.jax_opts.map(o => [`${CL[o.cluster]}, ${o.scene}`, o.label, f3(o.update_s), o.rel.toFixed(2) + "×"]));
 
 // learning curves
 {
