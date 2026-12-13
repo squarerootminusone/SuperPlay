@@ -25,13 +25,17 @@ def main():
     ap.add_argument("--half-z", type=float, default=0.0)
     ap.add_argument("--palm-z", type=float, default=0.13)
     ap.add_argument("--no-render", action="store_true")
+    ap.add_argument("--hand", default="shadow")
+    ap.add_argument("--arm-table", action="store_true")
+    ap.add_argument("--visual", action="store_true", help="draw with the visual meshes (Sharpa, arm)")
     a = ap.parse_args()
     import mujoco
     from handplay import scene
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    xml = scene.compose(half=a.half, shape=a.shape, half_y=a.half_y, half_z=a.half_z, arm=a.arm, arm_x=a.arm_x,
-                        arm_z=a.arm_z)
+    kw = dict(half=a.half, shape=a.shape, half_y=a.half_y, half_z=a.half_z, arm=a.arm, arm_x=a.arm_x, arm_z=a.arm_z,
+              hand=a.hand, arm_table=a.arm_table)
+    xml = scene.compose(**kw)
     (out / "scene.xml").write_text(xml)
     m = mujoco.MjModel.from_xml_string(xml)
     L = scene.layout(m)
@@ -47,6 +51,13 @@ def main():
     d = mujoco.MjData(m)
     d.qpos[:] = q
     mujoco.mj_forward(m, d)
+    lowest = {}                                        # the lowest point of each arm link's spheres (arm_table)
+    for g in range(m.ngeom):
+        b = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, int(m.geom_bodyid[g])) or ""
+        if b.startswith("link") and int(m.geom_type[g]) == int(mujoco.mjtGeom.mjGEOM_SPHERE):
+            lowest[b] = round(min(lowest.get(b, 9.0), float(d.geom_xpos[g][2] - m.geom_size[g][0])), 3)
+    rec.update(arm_lowest_z=lowest, ncon_pairs=[(mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, int(c.geom1)),
+                                                mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, int(c.geom2))) for c in d.contact[:d.ncon]])
     rec.update(palm=np.round(d.site_xpos[L["palm_site"]], 4).tolist(), ncon=int(d.ncon),
                tips_z=[round(float(d.xpos[b][2]), 3) for b in L["tip_bodies"]])
     # hold the pose for 1 s with the servos at their start targets: how far do the palm and the object move?
@@ -60,6 +71,9 @@ def main():
     if a.no_render:
         return 0
     import imageio
+    if a.visual:                                       # the drawing model: same joints, visual meshes
+        m = mujoco.MjModel.from_xml_string(scene.compose(**kw, visual=True))
+        d = mujoco.MjData(m)
     d.qpos[:] = q
     d.qvel[:] = 0
     mujoco.mj_forward(m, d)

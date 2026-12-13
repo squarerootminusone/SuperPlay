@@ -3,3 +3,9 @@ shadow_right_hand.xml is right_hand.xml of MuJoCo Menagerie's shadow_hand (googl
 
 iiwa14.xml is iiwa14.xml of MuJoCo Menagerie's kuka_iiwa_14 (google-deepmind/mujoco_menagerie, commit 526cc49),
 BSD 3-Clause (LICENSE.iiwa14), unchanged. handplay/scene.py edits it in memory.
+
+sharpa_left_hand.xml, sharpa_left_hand.json and sharpa/ are made by tools/sharpa_mjcf.py from Play2Perfect's
+assets/urdf/kuka_sharpa_description (kushal2000/play2perfect, commit f67ef45): the left Sharpa hand's links, joints,
+inertias and visual meshes, its collision meshes replaced by fitted boxes and capsules, servo gains from its
+robots.py; sharpa/iiwa_link_*.stl are that description's iiwa 14 visual meshes (drawing only). Licensed as that
+repository.

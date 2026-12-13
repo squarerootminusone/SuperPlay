@@ -73,6 +73,10 @@ def rollout(a):
     e = len(idx)
     m = tk.original
     mujoco.mj_saveModel(m, str(out / "model.mjb"), None)
+    if a.visual:                                       # the drawing model: visual meshes, the same joints
+        mv = mujoco.MjModel.from_xml_string(sp.visual_xml())
+        assert (mv.nq, mv.nv) == (m.nq, m.nv), "the visual model changed the state layout"
+        mujoco.mj_saveModel(mv, str(out / "model_vis.mjb"), None)
     np.savez(out / "rollout.npz", q=np.concatenate([q0[None], q], 0), succ=succ, goal_pos=gpos,
              goal_R=gR.reshape(e, 3, 3), kp=np.asarray(sp.consts(tk)["kp"]), half=sp.consts(tk)["rest_z"],
              dt=float(m.opt.timestep) * tk.n_sub)
@@ -100,7 +104,8 @@ def render(a):
     d = np.load(out / "rollout.npz")
     q, succ, gpos, gR, kp, half = d["q"], d["succ"], d["goal_pos"], d["goal_R"], d["kp"], float(d["half"])
     H, W = a.size
-    m = mujoco.MjModel.from_binary_path(str(out / "model.mjb"))
+    vis = out / "model_vis.mjb"
+    m = mujoco.MjModel.from_binary_path(str(vis if vis.exists() else out / "model.mjb"))
     m.vis.global_.offheight, m.vis.global_.offwidth = H, W
     r = mujoco.Renderer(m, H, W)
     data = mujoco.MjData(m)
@@ -169,6 +174,7 @@ def main():
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--fail", type=int, default=None)
     p.add_argument("--set", nargs="*", default=[])
+    p.add_argument("--visual", action="store_true", help="also save a drawing model with the visual meshes (Sharpa, arm)")
     p = sub.add_parser("render")
     p.add_argument("out")
     p.add_argument("--size", type=int, nargs=2, default=[480, 640])

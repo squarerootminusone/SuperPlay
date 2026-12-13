@@ -8,12 +8,20 @@ against the box or the plane (the engine's exact routines, no convex iteration):
 - the forearm, the wrist and the knuckle hubs (a mesh and cylinders) do not collide;
 - hand parts do not collide with each other unless self_collide is set.
 """
+import json
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import numpy as np
 
 HAND_XML = Path(__file__).parent / "assets" / "shadow_right_hand.xml"
+# Play2Perfect's left Sharpa hand, converted by tools/sharpa_mjcf.py (primitive collision shapes, its servo gains);
+# sharpa/ also holds the visual meshes of the hand and of the arm (drawing only, visual=True)
+SHARPA_XML = Path(__file__).parent / "assets" / "sharpa_left_hand.xml"
+SHARPA_META = Path(__file__).parent / "assets" / "sharpa_left_hand.json"
+MESH_DIR = Path(__file__).parent / "assets" / "sharpa"
+HANDS = ("shadow", "sharpa")
+ARM_TABLE_LINKS = ("link3", "link4", "link5", "link6", "link7")   # links whose spheres touch the table (arm_table)
 ARM_XML = Path(__file__).parent / "assets" / "iiwa14.xml"   # MuJoCo Menagerie's KUKA LBR iiwa 14
 ARM_JOINTS = tuple(f"joint{i}" for i in range(1, 8))
 ARM_ACTS = tuple(f"actuator{i}" for i in range(1, 8))
@@ -85,11 +93,12 @@ def sized_models(m, sizes, mass, inertia=True):
     return out
 
 
-def add_arm(root, hand, arm_x, arm_z):
+def add_arm(root, hand, arm_x, arm_z, mount=(FLANGE, "1 0 0 0"), arm_table=False, visual=False):
     """Put the published iiwa 14 under the hand: its bodies, joints, inertias and position servos (gain 2000, damping
-    200) as published. Its visual meshes are dropped and its collision spheres only draw the arm (no contacts with
-    the table or the object). The arm links and the hand's forearm are gravity compensated, as the real arm's
-    controller does. Returns the arm's base body."""
+    200) as published. Its visual meshes are dropped and its collision spheres only draw the arm, unless arm_table:
+    then the spheres of links 3 to 7 touch the table (not the object or the hand), so the arm cannot pass through it.
+    visual: the arm drawn with Play2Perfect's link meshes (same link frames) and its spheres hidden. The arm links and
+    the hand's root are gravity compensated, as the real arm's controller does. Returns the arm's base body."""
     aroot = ET.parse(ARM_XML).getroot()
     adef = aroot.find("default").find("default")
     assert adef.get("class") == "iiwa"
@@ -105,33 +114,54 @@ def add_arm(root, hand, arm_x, arm_z):
             if g.get("class") == "visual":
                 body.remove(g)
                 continue
-            g.set("contype", "0")
+            touch = arm_table and body.get("name") in ARM_TABLE_LINKS
+            g.set("contype", "4" if touch else "0")
             g.set("conaffinity", "0")
-            g.set("group", "0")
+            g.set("group", "3" if visual else "0")
             g.set("rgba", "0.95 0.6 0.1 1")
+        if visual:
+            i = {"base": 0}.get(body.get("name"), None)
+            i = int(body.get("name")[4:]) if i is None and body.get("name", "").startswith("link") else i
+            if i is not None:
+                ET.SubElement(body, "geom", type="mesh", mesh=f"iiwa_link_{i}", contype="0", conaffinity="0",
+                              group="2", rgba="1 0.45 0.05 1" if i in (2, 4, 6) else "0.75 0.75 0.78 1")
         for st in list(body.findall("site")):
             body.remove(st)
         if body.get("name") != "base":
             body.set("gravcomp", "1")
         if body.get("name") == "link7":
             link7 = body
-    hand.set("pos", FLANGE)
-    hand.set("quat", "1 0 0 0")
+    hand.set("pos", mount[0])
+    hand.set("quat", mount[1])
     hand.set("gravcomp", "1")                          # rigid on link7: one group for the engine's fused bodies
     link7.append(hand)
     act = root.find("actuator")
     for a in list(aroot.find("actuator")):
         act.append(a)
+    if visual:
+        asset = root.find("asset")
+        if asset is None:
+            asset = ET.SubElement(root, "asset")
+        for i in range(8):
+            ET.SubElement(asset, "mesh", name=f"iiwa_link_{i}", file=str(MESH_DIR / f"iiwa_link_{i}.stl"))
     return base
 
 
 def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_collide=False, kp_lin=20000.0,
             kv_lin=800.0, kp_rot=400.0, kv_rot=20.0, lin_range=(0.35, 0.35, 0.5), rot_range=(0.8, 0.8, 1.6),
             obj_first=False, shape="box", half_y=0.0, half_z=0.0, arm="", arm_x=-1.1, arm_z=0.0, cone="elliptic",
-            obj_solimp=""):
+            obj_solimp="", hand="shadow", arm_table=False, visual=False):
     """MJCF text of the scene. The base joints are named base_<x|y|z|rx|ry|rz>, their servos base_a<...>, the object
     body, joint and geom `obj`, the palm site `grasp_site` (from the published model). With arm="iiwa14" the hand
-    sits on the flange of a KUKA iiwa 14 (joints joint1..7, servos actuator1..7) in place of the servo base."""
+    sits on the flange of a KUKA iiwa 14 (joints joint1..7, servos actuator1..7) in place of the servo base.
+    hand: "shadow" (Menagerie's right Shadow hand) or "sharpa" (Play2Perfect's left Sharpa hand). visual: the same
+    scene with the visual meshes of the Sharpa and the arm and their collision shapes hidden (for drawing; the
+    state layout is the same)."""
+    assert hand in HANDS, hand
+    if hand == "sharpa":
+        return _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, kv_lin, kp_rot, kv_rot,
+                               lin_range, rot_range, obj_first, shape, half_y, half_z, arm, arm_x, arm_z, cone,
+                               obj_solimp, arm_table, visual)
     root = ET.parse(HAND_XML).getroot()
     comp = root.find("compiler")
     comp.attrib.pop("meshdir", None)
@@ -175,12 +205,58 @@ def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_col
             g.set("rgba", "0.85 0.6 0.35 1")
             g.set("group", "0")
     wb.remove(hand)
+    return _finish(root, wb, hand, (FLANGE, "1 0 0 0"), MOUNT_QUAT, mu, kp_lin, kv_lin, kp_rot, kv_rot, lin_range,
+                   rot_range, obj_first, shape, half, half_y, half_z, mass, arm, arm_x, arm_z, obj_solimp, arm_table,
+                   visual)
+
+
+def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, kv_lin, kp_rot, kv_rot, lin_range,
+                    rot_range, obj_first, shape, half_y, half_z, arm, arm_x, arm_z, cone, obj_solimp, arm_table, visual):
+    meta = json.loads(SHARPA_META.read_text())
+    root = ET.parse(SHARPA_XML).getroot()
+    comp = root.find("compiler")
+    comp.attrib.pop("meshdir", None)
+    opt = root.find("option")
+    opt.set("timestep", str(timestep))
+    opt.set("integrator", "implicitfast")
+    opt.set("iterations", str(iterations))
+    opt.set("cone", cone)
+    opt.set("ls_iterations", "20")
+    ET.SubElement(opt, "flag", nativeccd="disable")
+    asset = root.find("asset")
+    if visual:
+        for el in asset.findall("mesh"):
+            el.set("file", str(MESH_DIR / el.get("file")))
+    else:
+        root.remove(asset)
+    wb = root.find("worldbody")
+    hand = wb.find("body")
+    assert hand.get("name") == meta["root"]
+    for body in hand.iter("body"):
+        for g in list(body.findall("geom")):
+            if g.get("class") == "sharpa_visual":
+                if not visual:
+                    body.remove(g)
+                continue
+            g.set("contype", "1")                     # hand: collides with the object and the table
+            g.set("conaffinity", "1" if self_collide else "0")
+            g.set("rgba", "0.85 0.6 0.35 1")
+            g.set("group", "3" if visual else "0")
+    wb.remove(hand)
+    return _finish(root, wb, hand, (meta["mount_pos"], meta["mount_quat"]), meta["floating_quat"], mu, kp_lin, kv_lin,
+                   kp_rot, kv_rot, lin_range, rot_range, obj_first, shape, half, half_y, half_z, mass, arm, arm_x,
+                   arm_z, obj_solimp, arm_table, visual)
+
+
+def _finish(root, wb, hand, mount, floating_quat, mu, kp_lin, kv_lin, kp_rot, kv_rot, lin_range, rot_range, obj_first,
+            shape, half, half_y, half_z, mass, arm, arm_x, arm_z, obj_solimp, arm_table, visual):
+    """The parts both hands share: the arm or the servo base, the table, the object and the base servos."""
     if arm:
         assert arm == "iiwa14", arm
-        top = add_arm(root, hand, arm_x, arm_z)
+        top = add_arm(root, hand, arm_x, arm_z, mount, arm_table, visual)
     else:
         hand.set("pos", "0 0 0")
-        hand.set("quat", MOUNT_QUAT)
+        hand.set("quat", floating_quat)
         inert = dict(pos="0 0 0", mass="0.05", diaginertia="1e-4 1e-4 1e-4")
         top = cur = None
         for n, typ, ax in BASE:
@@ -196,7 +272,7 @@ def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_col
         cur.append(hand)
     wb.append(ET.fromstring('<light pos="0.3 -0.4 1.5" dir="-0.2 0.3 -1" diffuse="0.6 0.6 0.6"/>'))
     wb.append(ET.fromstring(f'<geom name="table" type="plane" size="1 1 0.05" friction="{mu} 0.005 0.0001" '
-                            f'contype="0" conaffinity="3" rgba="0.75 0.77 0.8 1"/>'))
+                            f'contype="0" conaffinity="{7 if arm_table else 3}" rgba="0.75 0.77 0.8 1"/>'))
     wb.append(top)
     # obj_first: the cube's free joint leads the state (qpos 0:7), as NablaPO's world model requires
     geom, rest_z = obj_geom(shape, half, half_y, half_z)
@@ -233,12 +309,16 @@ def layout(m):
     oj = jid("obj")
     hand_q = np.array([m.jnt_qposadr[j] for j in range(m.njnt) if j != oj], np.int32)
     hand_v = np.array([m.jnt_dofadr[j] for j in range(m.njnt) if j != oj], np.int32)
+    sharpa = bid("left_index_DP") >= 0                 # which hand: the tips and their pad offsets
+    tips = json.loads(SHARPA_META.read_text())["tips"] if sharpa else TIPS
+    tip_offset = json.loads(SHARPA_META.read_text())["tip_offset"] if sharpa else TIP_OFFSET
     arm = jid(ARM_JOINTS[0]) >= 0                      # base_q, base_act: the arm's joints and servos, or the base's
     base_j = ARM_JOINTS if arm else [f"base_{n}" for n, _, _ in BASE]
     base_act = [names.index(n) for n in (ARM_ACTS if arm else [f"base_a{n}" for n, _, _ in BASE])]
     return dict(names=names, read=read, obj_q=int(m.jnt_qposadr[oj]), obj_v=int(m.jnt_dofadr[oj]), hand_q=hand_q,
                 hand_v=hand_v, base_q=np.array([m.jnt_qposadr[jid(n)] for n in base_j], np.int32), arm=arm,
-                base_act=np.array(base_act, np.int32), obj_body=bid("obj"), tip_bodies=[bid(t) for t in TIPS],
+                base_act=np.array(base_act, np.int32), obj_body=bid("obj"), tip_bodies=[bid(t) for t in tips],
+                tip_offset=np.array(tip_offset, np.float32), hand="sharpa" if sharpa else "shadow",
                 palm_site=mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, "grasp_site"),
                 joint_names=[mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_JOINT, j) for j in range(m.njnt)])
 
@@ -256,10 +336,16 @@ def pose0(m, L):
     q = np.array(m.qpos0, np.float32)
     for j in range(m.njnt):
         a, name = int(m.jnt_qposadr[j]), L["joint_names"][j]
-        if name.endswith("J3") and name[3:5] in ("FF", "MF", "RF", "LF"):
-            q[a] = 0.3
-        if name == "rh_THJ4":
-            q[a] = 1.0
+        if L["hand"] == "shadow":
+            if name.endswith("J3") and name[3:5] in ("FF", "MF", "RF", "LF"):
+                q[a] = 0.3
+            if name == "rh_THJ4":
+                q[a] = 1.0
+        else:
+            if name.endswith("_MCP_FE") and "thumb" not in name:
+                q[a] = 0.3
+            if name == "left_1_thumb_CMC_FE":
+                q[a] = 0.6
     return q
 
 

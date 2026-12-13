@@ -66,9 +66,10 @@ class HandPlay(Spec):
             # the scene's box: a cube (its inertial frame is then the body frame) of the largest half extent, or
             # with inertia=fixed of half cfg.half, whose inertia every world then has
             box = dict(half=float(cfg.half if cfg.inertia == "fixed" else self.sizes.max()), shape="box")
-        self.xml = scene.compose(mass=cfg.mass, mu=cfg.mu, self_collide=cfg.self_collide, obj_first=cfg.obj_first,
-                                 arm=cfg.arm, arm_x=cfg.arm_x, arm_z=cfg.arm_z, cone=cfg.cone,
-                                 obj_solimp=cfg.obj_solimp, **box)
+        self.compose_kw = dict(mass=cfg.mass, mu=cfg.mu, self_collide=cfg.self_collide, obj_first=cfg.obj_first,
+                               arm=cfg.arm, arm_x=cfg.arm_x, arm_z=cfg.arm_z, cone=cfg.cone,
+                               obj_solimp=cfg.obj_solimp, hand=cfg.hand, arm_table=cfg.arm_table, **box)
+        self.xml = scene.compose(**self.compose_kw)
         self._c = None
 
     def params(self):
@@ -86,9 +87,17 @@ class HandPlay(Spec):
     def source(self):
         return self.xml, {}
 
+    def visual_xml(self):
+        """The same scene with visual meshes (the Sharpa's and the arm's), for drawing only."""
+        return scene.compose(**self.compose_kw, visual=True)
+
     def notes(self, task):
-        return ["Shadow hand with capsule fingertips; forearm, wrist and knuckle hubs do not collide"] + (
-            ["KUKA iiwa 14 without contacts, gravity compensated"] if self.cfg.arm else [])
+        hand = (["Shadow hand with capsule fingertips; forearm, wrist and knuckle hubs do not collide"]
+                if self.cfg.hand == "shadow" else
+                ["Play2Perfect's left Sharpa hand, one box or capsule per link (tools/sharpa_mjcf.py)"])
+        arm = ["KUKA iiwa 14, gravity compensated, " + ("links 3-7 touch the table" if self.cfg.arm_table
+               else "without contacts")] if self.cfg.arm else []
+        return hand + arm
 
     # ------------------------------------------------------------------ constants
     def consts(self, env):
@@ -156,7 +165,7 @@ class HandPlay(Spec):
 
     def tips(self, env, F):
         c = self.consts(env)
-        off = jnp.asarray(np.array(scene.TIP_OFFSET, np.float32))
+        off = jnp.asarray(c["L"]["tip_offset"])
         return jnp.stack([F.xpos[:, b] + jnp.einsum("bij,j->bi", F.xmat[:, b], off) for b in c["L"]["tip_bodies"]], 1)
 
     def errors(self, env, s, F):
@@ -499,6 +508,7 @@ class HandTask(EngineTask):
             x, n = jnp.where(ok[..., None], x, 0.0), jnp.where(ok[..., None], n, 0.0)
             d, f = jnp.where(ok, d, 1.0), jnp.where(ok[..., None], f, 0.0)
             ev = ev & ok
+            f_det, f_fine = f, jnp.zeros_like(f)
 
             def at(k, b):
                 Xb = jnp.take_along_axis(X[k], b[..., None], 1)
@@ -582,17 +592,34 @@ class HandTask(EngineTask):
                 first = jnp.argmax(hit, 0)
                 bracket = jnp.any(hit, 0)
                 t0 = jnp.where(bracket, -h + (first + 0.5) * (h / Rf), t0)
+                if started and getattr(self, "_probe", None) is not None:
+                    # the force of this contact at the first fine start that has it: within h / Rf of the touch
+                    def mforce(tb):
+                        same = (con["pair"][:, :, None] == tb["pair"][:, None, :]) & (tb["pair"][:, None, :] >= 0)
+                        dd = jnp.sqrt(jnp.sum((con["pos"][:, :, None, :] - tb["pos"][:, None, :, :]) ** 2, -1))
+                        same = same & (dd < cfg.jump_match)
+                        oh = jax.nn.one_hot(jnp.argmax(same, -1), same.shape[-1]) * jnp.any(same, -1, keepdims=True)
+                        ff = jnp.where(jnp.isfinite(tb["force"]), tb["force"], 0.0)
+                        return jnp.einsum("bmk,bkc->bmc", oh, ff)
+                    Ff = jnp.stack([mforce(fine[j]) for j in range(1, Rf + 1)])              # (R, B, M, 3)
+                    f_fine = jnp.take_along_axis(Ff, first[None, ..., None], 0)[0]
             if mot is None:
                 eps = 1e-3 * h
                 slope = (fn(t0 + eps, cs) - fn(t0 - eps, cs)) / (2 * eps)
             else:
                 slope = cs[1] + cs[2] * (t0 - tr)                            # exact
+            slope_raw = slope
             vmin = 1e-4 if cfg.jump_exact else cfg.jump_vmin
             if cfg.jump_exact:                                               # the force jump at gap zero
                 kb = jnp.asarray(jc["kb"])[pr]
                 rate = sg(jnp.abs(slope))
                 f = f * (rate / (rate + kb * sg(jnp.maximum(-d, 0.0)) + 1e-12))[..., None]
             slope = jnp.where(slope >= 0, jnp.maximum(slope, vmin), jnp.minimum(slope, -vmin))
+            if started and getattr(self, "_probe", None) is not None:
+                # tools/onsetprobe.py: the onset events of the object as numbers (no effect on the step)
+                jax.debug.callback(self._probe, dict(
+                    ev=ev & bracket, slope=sg(slope_raw), c2=sg(cs[2]) if mot is not None else jnp.zeros_like(d),
+                    d=sg(d), f_det=sg(f_det), f_fine=sg(f_fine), f_used=sg(f), n=sg(n), b1=b1, b2=b2))
             pg = fn(t0, cg)
             tst = t0 - (pg - sg(pg)) / slope                                 # value t0, implicit derivative
             dur = -tst if started else tst + h                               # how long the contact acts in [-h, 0]

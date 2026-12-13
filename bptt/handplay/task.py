@@ -39,6 +39,10 @@ class HandplayConfig(BenchConfig):
                         bitwise=True)
     arm: str = opt("", "arm under the hand in place of the six-joint servo base", choices=("", "iiwa14"),
                    bitwise=True)
+    hand: str = opt("shadow", "the hand: Menagerie's right Shadow hand, or Play2Perfect's left Sharpa hand",
+                    choices=("shadow", "sharpa"), bitwise=True)
+    arm_table: bool = opt(False, "the arm's links 3-7 touch the table (their collision spheres against the table "
+                          "plane), so the arm cannot pass through it", bitwise=True)
     arm_x: float = opt(-1.1, "arm base position along x, m (the table centre is the origin)", bitwise=True)
     arm_z: float = opt(0.0, "arm base height above the table, m", bitwise=True)
     d_arm: float = opt(0.02, "arm joint target change per step at action 1, rad", bitwise=True)
