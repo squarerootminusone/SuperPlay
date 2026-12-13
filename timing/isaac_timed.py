@@ -6,7 +6,7 @@ Run from the upstream checkout (cwd = upstream, as the EDF / apptainer wrapper s
     P2P_TIMERS=1          time every stage (CUDA-synchronised at its edges), print one line "P2PTIMING {json}" per epoch
     P2P_PROF_START=K      open an NVTX range "PROFILE" at epoch K ...
     P2P_PROF_N=N          ... and close it after N epochs (for nsys --capture-range=nvtx --nvtx-capture=PROFILE)
-    P2P_OPT=a,b,...       speed-ups: tf32 (TF32 matmul/cuDNN), fused (fused Adam), compile (torch.compile of the actor and
+    P2P_OPT=a+b+...       speed-ups: tf32 (TF32 matmul/cuDNN), fused (fused Adam), compile (torch.compile of the actor and
                           critic networks' forward), compile_ro (the same with mode=reduce-overhead, i.e. CUDA graphs),
                           infbf16 (rollout inference under bf16 autocast)
 
@@ -17,6 +17,7 @@ import importlib.abc
 import importlib.util
 import json
 import os
+import re
 import runpy
 import sys
 import time
@@ -25,7 +26,7 @@ from collections import defaultdict
 TIMERS = os.environ.get("P2P_TIMERS", "1") == "1"
 PROF_START = int(os.environ.get("P2P_PROF_START", "-1"))
 PROF_N = int(os.environ.get("P2P_PROF_N", "0"))
-OPTS = {o for o in os.environ.get("P2P_OPT", "").split(",") if o}
+OPTS = {o for o in re.split(r"[,+]", os.environ.get("P2P_OPT", "")) if o}  # "+" survives apptainer --env
 
 _acc = defaultdict(float)
 _cnt = defaultdict(int)
