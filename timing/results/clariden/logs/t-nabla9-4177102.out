@@ -1,0 +1,35 @@
+job 4177102 nid006084 23:36:57 what=nabla tag=nabla_p9 commit=ad6a04c
+0, NVIDIA GH200 120GB, 97871 MiB, 1980 MHz
+1, NVIDIA GH200 120GB, 97871 MiB, 1980 MHz
+2, NVIDIA GH200 120GB, 97871 MiB, 1980 MHz
+3, NVIDIA GH200 120GB, 97871 MiB, 1980 MHz
+prebuild shadow rc=0 18 s
+arm shnm_dt667 gpu 0 start 23:37:16 learner=shnm changes=[learner.num_envs=1024|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.timestep=0.006666666666666667] mode=plain min=20
+arm shnm_sub667 gpu 1 start 23:37:16 learner=shnm changes=[learner.num_envs=1024|learner.targets.batch=16384|run.log_every=2|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.timestep=0.006666666666666667] mode=nsys min=10
+MON 23:37:57 0, 4769 0, 4793 0, 6 0, 6 
+arm shnm_sub667 gpu 1 rc=143 67 s 23:38:23 compiled the update in 18 s
+arm shnm_cfg_dt667 gpu 1 start 23:38:23 learner=shnm changes=[run.log_every=2|task.timestep=0.006666666666666667] mode=nsys min=10
+MON 23:38:58 100, 21371 0, 4747 0, 7 0, 7 
+arm shnm_cfg_dt667 gpu 1 rc=143 53 s 23:39:16 compiled the update in 23 s
+MON 23:39:58 90, 21370 0, 9 0, 8 0, 8 
+MON 23:40:58 99, 21370 0, 9 0, 8 0, 8 
+MON 23:41:58 98, 21370 0, 9 0, 8 0, 8 
+MON 23:42:58 98, 21368 0, 8 0, 6 0, 6 
+MON 23:43:58 97, 21368 0, 8 0, 6 0, 6 
+MON 23:44:59 98, 21368 0, 7 0, 5 0, 5 
+MON 23:45:59 99, 21368 0, 7 0, 5 0, 5 
+MON 23:46:59 100, 21368 0, 7 0, 5 0, 5 
+MON 23:47:59 98, 21368 0, 7 0, 5 0, 5 
+MON 23:48:59 90, 21367 0, 6 0, 5 0, 5 
+MON 23:49:59 98, 21367 0, 6 0, 5 0, 5 
+MON 23:51:00 99, 21367 0, 6 0, 4 0, 4 
+MON 23:52:00 99, 21367 0, 6 0, 4 0, 4 
+MON 23:53:00 98, 21367 0, 6 0, 4 0, 4 
+MON 23:54:00 98, 21367 0, 6 0, 4 0, 4 
+MON 23:55:00 98, 21367 0, 6 0, 4 0, 4 
+MON 23:56:01 98, 21367 0, 6 0, 4 0, 4 
+MON 23:57:01 98, 21367 0, 5 0, 4 0, 4 
+MON 23:58:01 100, 21367 0, 5 0, 4 0, 4 
+arm shnm_dt667 gpu 0 rc=0 1278 s 23:58:34 compiled the update in 21 s
+NABLA_RUNS_DONE 23:58:34
+JOB_DONE 23:58:34

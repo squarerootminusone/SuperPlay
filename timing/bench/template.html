@@ -54,6 +54,8 @@ svg text{font:12px "IBM Plex Sans",sans-serif;fill:#666}
 td small{color:var(--mute)}
 td:not(:first-child){white-space:nowrap}
 .lead li{margin:.2rem 0}
+#tab-m td:nth-child(2),#tab-m td:nth-child(3),#tab-m th:nth-child(2),#tab-m th:nth-child(3){text-align:left}
+.multi .legend{margin:0 0 4px 40px;font-size:13px}
 </style>
 </head>
 <body>
@@ -65,8 +67,12 @@ td:not(:first-child){white-space:nowrap}
 SAPG lookup bring it to 1.53 s and 3.9 days. PhysX is only 23% of the epoch; the networks are about half.</li>
 <li>NablaEngine on the cube: the simulator is 89% of an update at 2,048 envs. Throughput tops out near 105k steps/s at
 8,192 envs; 16,384 and up only fit with remat and drop to 76k.</li>
-<li>1,024 envs, bigger networks and larger physics substeps each learn faster on the clock. With all three at Isaac's
-2 × 8.33 ms, the cube reaches 50% success in 4.0 min against 17.5 for the recipe as configured, at 194k steps/s.</li>
+<li>1,024 envs, bigger networks and larger physics substeps each learn faster on the clock. With all three at
+3 × 6.67 ms or Isaac's 2 × 8.33 ms, the cube reaches 50% success in about 4 min against 17.5 for the recipe as
+configured.</li>
+<li>At the same physics step, NablaEngine runs more steps per second than Isaac Lab while also differentiating them:
+312k vs 198k at 2 × 8.33 ms, 186k vs 156k at 4 × 5 ms (recipe as configured, 2,048 envs, against Isaac's 24,576).
+PhysX takes 29 ms per control step for all envs at 2 × 8.33 ms and 60 ms at 4 × 5 ms.</li>
 </ul>
 
 <h2>Isaac Lab + SAPG (the authors' setup)</h2>
@@ -96,14 +102,20 @@ less accurate contacts. The 10 × 2 ms configuration rerun in the same job as th
 7.7 min (7.6 in its first run). With coarser steps the simulator shrinks but XLA's part does not: at Isaac's step
 the largest piece is GPU idle between kernels (91 of 338 ms), so the update is bound by kernel launches.</p>
 <figure class="wide">
-<div class="legend" id="leg-c"></div>
 <div class="multi">
-<div><div class="ptitle">env count and network size</div><svg id="curve-a" width="100%" height="250" role="img" aria-label="Success over minutes"></svg></div>
-<div><div class="ptitle">physics substeps (1,024 envs, bigger nets)</div><svg id="curve-b" width="100%" height="250" role="img" aria-label="Success over minutes"></svg></div>
+<div><div class="ptitle">env count and network size</div><div class="legend" id="leg-ca"></div><svg id="curve-a" width="100%" height="250" role="img" aria-label="Success over minutes"></svg></div>
+<div><div class="ptitle">physics substeps (1,024 envs, bigger nets)</div><div class="legend" id="leg-cb"></div><svg id="curve-b" width="100%" height="250" role="img" aria-label="Success over minutes"></svg></div>
 </div>
 <figcaption>Success of the EMA policy on 256 evaluation episodes, every 50 updates; minutes of training, evaluation
 not counted. 20 minutes each.</figcaption>
 </figure>
+
+<h3>Same physics step in both simulators</h3>
+<p class="note">Isaac steps per epoch: 24,576 envs × 16; NablaEngine steps per update: training envs × 64 (forward and
+backward). Simulator time per control step is PhysX's <code>sim.step</code> calls of one control step for all envs, or
+NablaEngine's forward and backward kernels per window step for all training envs (its forward also includes the
+collector's step).</p>
+<div class="wide scroll" id="tab-m"></div>
 
 <h3>Training-env count</h3>
 <p class="note">Below about 1,000 envs an update is bound by latency: 20 envs still take 0.46 s, since the 640
@@ -212,10 +224,12 @@ const cell = (v, tot) => v == null ? "–" : `${ms(v)} <small>${pc(v / tot)}</sm
   table("tab-nl", ["configuration (20-minute training run)", "success at 10 min", "at 20 min", "minutes to 50%"],
     D.configs.map(c => [esc(c.label), pc(c.s10), pc(c.s20), c.t50 == null ? "–" : c.t50.toFixed(1)]));
   // curves
-  const A = D.configs.slice(0, 4), B = [{...D.configs[3], label: "10 × 2 ms (as configured)"}, ...D.configs.slice(4)];
-  const ca = ["--c1", "--c2", "--c3", "--c4"];
-  document.getElementById("leg-c").innerHTML = [...A.map((c, i) => [c.label, ca[i]]), ...B.slice(1).map((c, i) => [c.label.replace("1,024 envs + bigger nets, ", ""), ["--c5", "--c6", "--c7"][i]])]
-    .map(([l, c]) => `<span><svg width="22" height="10"><line x1="0" y1="5" x2="22" y2="5" stroke="var(${c})" stroke-width="2"/></svg>${esc(l)}</span>`).join("");
+  const A = D.configs.slice(0, 4), B = D.configs.slice(4);
+  const ca = ["--c1", "--c2", "--c3", "--c4"], cb = ["--c4", "--c5", "--c6", "--c7", "--c1"];
+  const lg = (id, items) => document.getElementById(id).innerHTML = items.map(([l, c]) =>
+    `<span><svg width="22" height="10"><line x1="0" y1="5" x2="22" y2="5" stroke="var(${c})" stroke-width="2"/></svg>${esc(l)}</span>`).join("");
+  lg("leg-ca", A.map((c, i) => [c.label.replace(", 10 × 2 ms (as configured)", " (as configured)"), ca[i]]));
+  lg("leg-cb", [["10 × 2 ms", cb[0]], ...B.map((c, i) => [c.label.replace("1,024 envs + bigger nets, ", "").replace(" substeps", ""), cb[i + 1]])]);
   const draw = (id, series) => {
     const svg = document.getElementById(id);
     const go = () => {
@@ -235,10 +249,23 @@ const cell = (v, tot) => v == null ? "–" : `${ms(v)} <small>${pc(v / tot)}</sm
     new ResizeObserver(go).observe(svg); hover(svg);
   };
   draw("curve-a", A.map((c, i) => ({...c, col: ca[i]})));
-  const b0 = D.dt2.points.length ? {label: "10 × 2 ms, same job", points: D.dt2.points, col: "--c4"} : {...B[0], col: "--c4"};
-  draw("curve-b", [b0, ...B.slice(1).map((c, i) => ({...c, col: ["--c5", "--c6", "--c7"][i]}))]);
+  const b0 = D.dt2.points.length ? {label: "10 × 2 ms, same job", points: D.dt2.points} : {...D.configs[3]};
+  draw("curve-b", [{...b0, col: cb[0]}, ...B.map((c, i) => ({...c, col: cb[i + 1]}))]);
 }
 
+
+// matched physics steps
+{
+  const rows = [];
+  for (const g of D.matched) {
+    if (!g.rows.length) { rows.push([esc(g.step), "–", "pending", "", "", "", "", "", ""]); continue; }
+    g.rows.forEach((r, i) => rows.push([i ? "" : esc(g.step), esc(r.sim), esc(r.label), r.envs.toLocaleString("en"),
+      ms(r.step_s), fk(r.steps_per_s), r.sim_fwd_ms.toFixed(2) + " ms", r.sim_bwd_ms ? r.sim_bwd_ms.toFixed(2) + " ms" : "none",
+      pc(r.sim_share)]));
+  }
+  table("tab-m", ["physics step", "simulator", "configuration", "envs", "epoch or update", "steps/s",
+    "sim per control step, forward", "backward", "sim share"], rows);
+}
 // env scaling
 {
   const S = D.scaling, names = D.parts, plain = S.filter(s => !s.remat), rem = S.filter(s => s.remat);

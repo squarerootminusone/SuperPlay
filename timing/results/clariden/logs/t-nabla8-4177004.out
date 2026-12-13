@@ -1,0 +1,13 @@
+job 4177004 nid007304 23:35:17 what=nabla tag=nabla_p8 commit=ad6a04c
+0, NVIDIA GH200 120GB, 97871 MiB, 1980 MHz
+1, NVIDIA GH200 120GB, 97871 MiB, 1980 MHz
+2, NVIDIA GH200 120GB, 97871 MiB, 1980 MHz
+3, NVIDIA GH200 120GB, 97871 MiB, 1980 MHz
+prebuild shadow rc=0 27 s
+arm shnm_cfg_isaacdt gpu 1 start 23:35:45 learner=shnm changes=[run.log_every=2|task.control_dt=0.016666666666666666|task.timestep=0.008333333333333333] mode=nsys min=10
+arm shnm_cfg_dt5 gpu 0 start 23:35:45 learner=shnm changes=[run.log_every=2|task.timestep=0.005] mode=nsys min=10
+MON 23:36:17 0, 4758 0, 4744 0, 21 0, 9 
+arm shnm_cfg_isaacdt gpu 1 rc=143 57 s 23:36:42 compiled the update in 25 s
+arm shnm_cfg_dt5 gpu 0 rc=143 60 s 23:36:45 compiled the update in 24 s
+NABLA_RUNS_DONE 23:36:45
+JOB_DONE 23:36:45

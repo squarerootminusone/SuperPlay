@@ -108,17 +108,84 @@ CONF = [  # label, nsys run (phase 6), envs, 20-min run (phase, name)
     ("1,024 envs + bigger nets", "shnm_e1024big", 1024, ("nabla_p5", "shnm_e1024big")),
     ("1,024 envs + bigger nets, 5 × 4 ms substeps", "shnm_sub4", 1024, ("nabla_p7", "shnm_dt4")),
     ("1,024 envs + bigger nets, 4 × 5 ms substeps", "shnm_sub5", 1024, ("nabla_p7", "shnm_dt5")),
+    ("1,024 envs + bigger nets, 3 × 6.67 ms substeps", ("nabla_p9", "shnm_sub667"), 1024, ("nabla_p9", "shnm_dt667")),
     ("1,024 envs + bigger nets, Isaac's 2 × 8.33 ms at 60 Hz", "shnm_isaacdt", 1024, ("nabla_p7", "shnm_dtisaac")),
 ]
 configs = []
 for lab, nsr, n, (ph, nm) in CONF:
-    t = nabla_run("nabla_p6", nsr, n)
+    nph, nsr = nsr if isinstance(nsr, tuple) else ("nabla_p6", nsr)
+    t = nabla_run(nph, nsr, n)
     pts = curve(ph, nm)
     configs.append({"label": lab, "timing": t, "points": pts, **learn(pts)})
 same_dt2 = curve("nabla_p7", "shnm_dt2")  # phase 5's best again, same job as the substep runs
 
+# ---- matched physics steps: Isaac (PhysX) and NablaEngine at the same control rate and substeps
+ENV_PY = ("env._get_dones", "env._get_observations", "env._get_rewards", "env._pre_physics_step", "env._reset_idx",
+          "env._apply_action", "env.write_sim", "env.scene_update", "env_step")
+
+
+def isaac_m(phase, name, label):
+    r = (load(os.path.join(RES, phase, "summary.json")) or {}).get(name)
+    if not r:
+        return None
+    st = r["stages_s"]
+    period = r.get("period_s")
+    if period is None:
+        return None
+    sim = st.get("env.physics", 0)
+    return {"sim": "Isaac Lab (PhysX)", "label": label, "envs": 24576, "step_s": period, "steps": 24576 * 16,
+            "steps_per_s": 24576 * 16 / period, "sim_fwd_ms": 1000 * sim / 16, "sim_bwd_ms": 0.0,
+            "sim_share": sim / period}
+
+
+def nabla_m(phase, name, label, envs):
+    r = nabla_run(phase, name, envs)
+    if not r or not r["parts"]:
+        return None
+    f, b = r["parts"][0], r["parts"][1]
+    return {"sim": "NablaEngine (NablaMimic)", "label": label, "envs": envs, "step_s": r["update_s"], "steps": r["steps"],
+            "steps_per_s": r["steps_per_s"], "sim_fwd_ms": 1000 * f / 64, "sim_bwd_ms": 1000 * b / 64,
+            "sim_share": (f + b) / r["update_s"]}
+
+
+base_play = next((r for r in isaac if r["stage"] == "play" and r["label"] == "authors' setup"), None)
+MATCH = [
+    ("2 × 8.33 ms, 60 Hz (Isaac's default)", [
+        ("isaac", "isaac_p1", "play_base", "authors' setup"),
+        ("isaac", "isaac_p6", "play_tf32oh", "+ TF32 + one-hot lookup"),
+        ("nabla", "nabla_p8", "shnm_cfg_isaacdt", "as configured (2,048 envs)", 2048),
+        ("nabla", "nabla_p6", "shnm_isaacdt", "1,024 envs + bigger nets", 1024)]),
+    ("3 × 6.67 ms, 50 Hz", [
+        ("nabla", "nabla_p9", "shnm_cfg_dt667", "as configured (2,048 envs)", 2048),
+        ("nabla", "nabla_p9", "shnm_sub667", "1,024 envs + bigger nets", 1024)]),
+    ("4 × 5 ms, 50 Hz", [
+        ("isaac", "isaac_p7", "play_base_dt5", "authors' setup"),
+        ("isaac", "isaac_p7", "play_tf32oh_dt5", "+ TF32 + one-hot lookup"),
+        ("nabla", "nabla_p8", "shnm_cfg_dt5", "as configured (2,048 envs)", 2048),
+        ("nabla", "nabla_p6", "shnm_sub5", "1,024 envs + bigger nets", 1024)]),
+    ("10 × 2 ms, 50 Hz (NablaEngine's default)", [
+        ("nabla", "nabla_p6", "shnm_n2048", "as configured (2,048 envs)", 2048),
+        ("nabla", "nabla_p6", "shnm_e1024big", "1,024 envs + bigger nets", 1024)]),
+]
+matched = []
+for step, rows in MATCH:
+    out = []
+    for row in rows:
+        if row[0] == "isaac":
+            m = isaac_m(row[1], row[2], row[3])
+            if m is None and row[2] == "play_base" and base_play:  # no wall stamps there: the full report's row
+                m = {"sim": "Isaac Lab (PhysX)", "label": row[3], "envs": 24576, "step_s": base_play["period_s"],
+                     "steps": 24576 * 16, "steps_per_s": base_play["samples_per_s"],
+                     "sim_fwd_ms": 1000 * base_play["cats"][0][1] / 16, "sim_bwd_ms": 0.0,
+                     "sim_share": base_play["cats"][0][1] / base_play["period_s"]}
+        else:
+            m = nabla_m(row[1], row[2], row[3], row[4])
+        if m:
+            out.append(m)
+    matched.append({"step": step, "rows": out})
+
 data = {"isaac": isaac, "ext": ext, "scaling": scaling, "configs": configs, "dt2": {"points": same_dt2, **learn(same_dt2)},
-        "parts": PARTS}
+        "parts": PARTS, "matched": matched}
 json.dump(data, open(os.path.join(HERE, "data.json"), "w"), indent=1)
 tpl = open(os.path.join(HERE, "template.html")).read()
 open(os.path.join(HERE, "index.html"), "w").write(tpl.replace("/*DATA*/null", json.dumps(data)))
