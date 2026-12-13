@@ -29,9 +29,11 @@ th{font-weight:600;color:var(--head);font-size:14px}
 figure{margin:1.2rem 0 1.6rem}
 figcaption{color:var(--mute);font-size:14px;margin-top:.4rem}
 .legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:14px;margin:.3rem 0 .6rem}
-.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend span{display:inline-flex;align-items:center;gap:6px;cursor:default}
+.bar b{transition:opacity .12s}
+.bars .val small{color:var(--mute)}
 .legend i{width:12px;height:12px;border-radius:3px;display:inline-block}
-.bars{display:grid;grid-template-columns:minmax(0,15rem) minmax(0,1fr) 4.6rem;gap:6px 10px;align-items:center;font-size:14px}
+.bars{display:grid;grid-template-columns:minmax(0,15rem) minmax(0,1fr) 7rem;gap:6px 10px;align-items:center;font-size:14px}
 .bars .lab{line-height:1.25}
 .bars .lab small{color:var(--mute);display:block}
 .bar{display:flex;height:22px;gap:2px}
@@ -84,6 +86,7 @@ by function) over updates 12 to 14, scaled to the measured update time.</p>
 <h3>Training configurations</h3>
 <figure class="wide">
 <div class="legend" id="leg-n"></div>
+<p class="note" style="margin:0 0 .4rem">Hover a part in the legend to see it alone, with its time and share per row.</p>
 <div class="bars" id="bars-n"></div>
 </figure>
 <div class="wide scroll" id="tab-n"></div>
@@ -137,8 +140,24 @@ function hover(el) {
   });
   el.addEventListener("mouseleave", () => tip.style.display = "none");
 }
-function legend(id, names, cols) {
-  document.getElementById(id).innerHTML = names.map((n, i) => `<span><i style="background:var(${cols[i]})"></i>${esc(n)}</span>`).join("");
+function legend(id, names, cols, barsId) {
+  const el = document.getElementById(id);
+  el.innerHTML = names.map((n, i) => `<span data-i="${i}"><i style="background:var(${cols[i]})"></i>${esc(n)}</span>`).join("");
+  if (!barsId) return;
+  const set = k => {
+    const b = document.getElementById(barsId);
+    b.querySelectorAll(".bar b").forEach(x => x.style.opacity = k == null || +x.dataset.i === k ? "" : ".15");
+    b.querySelectorAll(".val").forEach(x => {
+      const tot = +x.dataset.tot, v = x.dataset.v.split(",").map(Number);
+      x.innerHTML = k == null ? ms(tot) : `${ms(v[k])} <small>${pc(v[k] / tot)}</small>`;
+    });
+    el.querySelectorAll("span").forEach(x => x.style.opacity = k == null || +x.dataset.i === k ? "" : ".45");
+  };
+  el.querySelectorAll("span").forEach(x => {
+    x.addEventListener("mouseenter", () => set(+x.dataset.i));
+    x.addEventListener("mouseleave", () => set(null));
+    x.addEventListener("click", () => set(+x.dataset.i));
+  });
 }
 function bars(id, groups, names, cols, sub) {
   const max = Math.max(...groups.flatMap(g => g.rows.map(r => r.vals.reduce((a, b) => a + b, 0))));
@@ -148,8 +167,8 @@ function bars(id, groups, names, cols, sub) {
     for (const r of g.rows) {
       const tot = r.vals.reduce((a, b) => a + b, 0);
       h += `<div class="lab">${esc(r.label)}<small>${esc(r.sub || "")}</small></div><div class="bar" style="width:${(100 * tot / max).toFixed(1)}%">` +
-        r.vals.map((v, i) => v > 0 ? `<b style="flex:${v};background:var(${cols[i]})" data-t="${esc(r.label)}: ${esc(names[i])} ${ms(v)} (${pc(v / tot)})"></b>` : "").join("") +
-        `</div><div class="val">${ms(tot)}</div>`;
+        r.vals.map((v, i) => v > 0 ? `<b data-i="${i}" style="flex:${v};background:var(${cols[i]})" data-t="${esc(r.label)}: ${esc(names[i])} ${ms(v)} (${pc(v / tot)})"></b>` : "").join("") +
+        `</div><div class="val" data-tot="${tot}" data-v="${r.vals.join(",")}">${ms(tot)}</div>`;
     }
   }
   const el = document.getElementById(id); el.innerHTML = h; hover(el);
@@ -165,7 +184,7 @@ const cell = (v, tot) => v == null ? "–" : `${ms(v)} <small>${pc(v / tot)}</sm
 // Isaac
 {
   const names = D.isaac[0].cats.map(c => c[0]);
-  legend("leg-i", names, COL);
+  legend("leg-i", names, COL, "bars-i");
   const groups = ["play", "ft"].map(st => ({title: st === "play" ? "play" : "finetune (tight insertion)",
     rows: D.isaac.filter(r => r.stage === st).map(r => ({label: r.label, sub: fk(r.samples_per_s) + " steps/s", vals: r.cats.map(c => c[1])}))}));
   bars("bars-i", groups, names, COL);
@@ -183,7 +202,7 @@ const cell = (v, tot) => v == null ? "–" : `${ms(v)} <small>${pc(v / tot)}</sm
 // NablaEngine configurations
 {
   const names = D.parts, cols = COL;
-  legend("leg-n", names, cols);
+  legend("leg-n", names, cols, "bars-n");
   const rows = D.configs.filter(c => c.timing && c.timing.parts);
   bars("bars-n", [{rows: rows.map(c => ({label: c.label, sub: fk(c.timing.steps_per_s) + " steps/s", vals: c.timing.parts}))}], names, cols);
   table("tab-n", ["configuration", "update", "steps/s", ...SHORT_N], D.configs.map(c => {
