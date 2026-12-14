@@ -66,6 +66,8 @@ def main():
                     "their range (the random walk leaves some at the range's ends, where the clamp is a kink)")
     ap.add_argument("--ccd_tol", type=float, default=0.0, help="task.ccd_tol (GJK/EPA tolerance, both simulators)")
     ap.add_argument("--ccd_iters", type=int, default=0, help="task.ccd_iters (GJK/EPA iterations, both simulators)")
+    ap.add_argument("--tolfloor", action="store_true", help="also step MuJoCo C with a tight GJK/EPA (1e-12, 200 "
+                    "iterations) from the same state: the floor of its own tolerance (tpos, thand)")
     ap.add_argument("--dists", default="", help="only these pool distributions, comma separated (default all)")
     ap.add_argument("--iters", type=int, default=50, help="solver iterations of both simulators (engine and MuJoCo)")
     ap.add_argument("--mjinvw", default="own", choices=("own", "build"),
@@ -164,6 +166,13 @@ def main():
         com = jnp.zeros((B, int(tk._com_words)), RD)
     datas = [mujoco.MjData(mi) for mi in ms]
     datas_f = [mujoco.MjData(mi) for mi in ms]
+    ms_t = []
+    if a.tolfloor:      # MuJoCo C with a tight GJK/EPA (tolerance 1e-12, 200 iterations): its own tolerance's effect
+        for mi in ms:
+            mt = _copy.deepcopy(mi)
+            mt.opt.ccd_tolerance, mt.opt.ccd_iterations = 1e-12, 200
+            ms_t.append(mt)
+    datas_t = [mujoco.MjData(mi) for mi in ms_t]
     rng_f = np.random.default_rng(a.seed + 100)
     lo, hi, dscale = (np.asarray(c[k], np.float64) for k in ("lo", "hi", "dscale"))
     read = np.asarray(c["read"], np.float64)
@@ -235,6 +244,7 @@ def main():
         ncm = np.zeros(B)
         q1m, v1m = np.zeros_like(q), np.zeros_like(v)
         q1f, v1f = np.zeros_like(q), np.zeros_like(v)
+        q1t = np.array(q, copy=True)
         cls = np.zeros(B, np.int32)                 # 0 free, 1 object on the table only, 2 hand on the object
         for i, (mi, d) in enumerate(zip(ms, datas)):
             d.qpos[:], d.qvel[:], d.ctrl[:] = q[i], v[i], tgt[i]
@@ -260,10 +270,19 @@ def main():
                 for _ in range(n_sub):
                     mujoco.mj_step(mi, df)
                 q1f[i], v1f[i] = df.qpos, df.qvel
+            if ms_t:
+                dt_ = datas_t[i]
+                dt_.qpos[:], dt_.qvel[:], dt_.ctrl[:] = q[i], v[i], tgt[i]
+                dt_.qacc_warmstart[:] = 0.0
+                for _ in range(n_sub):
+                    mujoco.mj_step(ms_t[i], dt_)
+                q1t[i] = dt_.qpos
         qe, qm = q1e[:, oq + 3:oq + 7], q1m[:, oq + 3:oq + 7]
         ang = 2 * np.arccos(np.clip(np.abs(np.sum(qe * qm, -1)), 0, 1))
         rec = dict(fpos=np.abs(q1f[:, oq:oq + 3] - q1m[:, oq:oq + 3]).max(-1),
                    fhand=np.abs(q1f[:, hand_q] - q1m[:, hand_q]).max(-1),
+                   tpos=np.abs(q1t[:, oq:oq + 3] - q1m[:, oq:oq + 3]).max(-1) if ms_t else np.zeros(B),
+                   thand=np.abs(q1t[:, hand_q] - q1m[:, hand_q]).max(-1) if ms_t else np.zeros(B),
                    pos=np.abs(q1e[:, oq:oq + 3] - q1m[:, oq:oq + 3]).max(-1), ang=ang,
                    vel=np.abs(v1e[:, ov:ov + 6] - v1m[:, ov:ov + 6]).max(-1),
                    hand=np.abs(q1e[:, hand_q] - q1m[:, hand_q]).max(-1), cls=cls, nce=nce, ncm=ncm)
@@ -275,7 +294,7 @@ def main():
 
     def stats(mask):
         out = {"n": int(mask.sum())}
-        for k in ("pos", "ang", "vel", "hand") + (("fpos", "fhand") if a.floor else ()):
+        for k in ("pos", "ang", "vel", "hand") + (("fpos", "fhand") if a.floor else ()) + (("tpos", "thand") if ms_t else ()):
             x = R[k][mask]
             out[k] = [float(np.median(x)), float(np.percentile(x, 99)), float(x.max())] if x.size else None
         if mask.any():   # contacts of the last substep: engine (valid rows) and MuJoCo (ncon)
@@ -316,7 +335,7 @@ def main():
             u0 = jnp.asarray(uu, RD)
             g = np.asarray(jax.jit(jax.grad(f))(u0), np.float64)
             fj = jax.jit(f)
-            errs, side, kink = [], [], []
+            errs, side, kink, status = [], [], [], []
             free_u = (np.asarray(uu) > np.asarray(lo) + 1e-9) & (np.asarray(uu) < np.asarray(hi) - 1e-9)
             for _ in range(4):
                 dvec = rng.normal(size=tk.nu)
@@ -332,6 +351,7 @@ def main():
                 errs.append(abs(an - fd) / max(abs(fd), abs(an), 1e-9))
                 k = abs(fwd - bwd) / sc > 1e-3                 # (smooth: |fwd - bwd| ~ h |f''| << 1e-3 |f'|)
                 kink.append(bool(k))
+                status.append("pass" if errs[-1] <= 1e-3 else "fail")
                 if k and fp64:      # at a kink: one-sided slopes at shrinking steps (several kinks within h blur them)
                     best = min(abs(an - fwd), abs(an - bwd)) / sc
                     for hh in (1e-7, 1e-8, 1e-9):
@@ -359,16 +379,20 @@ def main():
                         fsm = np.asarray([fmj(u0n + t * dvec) for t in ts])
                         slm = np.diff(fsm) / np.diff(ts)
                         jm = np.abs(np.diff(slm)) / sc > 1e-3
+                        # MuJoCo's own step as rough as the engine's on this grid: finite differences cannot check it
+                        status[-1] = "mujoco_rough" if int(jm.sum()) >= 100 else "fail"
                         scans.append({"world": int(i), "best": float(best), "kinks_in_2e-6": int(jumps.sum()),
                                       "slope_left": float(sl[99]), "slope_right": float(sl[100]), "analytic": an,
                                       "mj_kinks_in_2e-6": int(jm.sum()), "mj_slope_spread": float(slm.std()),
                                       "eng_slope_spread": float(sl.std()),
                                       "mj_slope_median": float(np.median(slm)), "eng_slope_median": float(np.median(sl))})
+                    if best <= 0.05:
+                        status[-1] = "pass"
                     side.append(best)
                 else:
                     side.append(min(abs(an - fwd), abs(an - bwd)) / sc)
             gres.append({"world": int(i), "dist": None if dists is None else int(dists[i]), "clamped": int((~free_u).sum()),
-                         "rel_err": [float(x) for x in errs], "kink": kink, "rel_err_one_sided": [float(x) for x in side],
+                         "rel_err": [float(x) for x in errs], "kink": kink, "status": status, "rel_err_one_sided": [float(x) for x in side],
                          "gnorm": float(np.linalg.norm(g))})
         summ["grad"] = {"states": len(gres), "rel_err_median": float(np.median([e for r in gres for e in r["rel_err"]])),
                         "rel_err_max": float(np.max([e for r in gres for e in r["rel_err"]])),
@@ -382,6 +406,29 @@ def main():
                         "kink_one_sided_max": max([e for r in gres for e, k in zip(r["rel_err_one_sided"], r["kink"])
                                                    if k], default=None),
                         "outlier_scans": scans, "rows": gres}
+    def verdict(st, ratio=3.0, absol=1e-9):
+        """One step: the engine's p99 (object position, hand joints) within ratio x the larger floor (a nudged state;
+        MuJoCo's own GJK/EPA tolerance) or below absol."""
+        if not st["n"]:
+            return None
+        out = {}
+        for e, fl in (("pos", ("fpos", "tpos")), ("hand", ("fhand", "thand"))):
+            fl99 = max([st[f][1] for f in fl if st.get(f)] + [0.0])
+            out[e] = {"engine_p99": st[e][1], "floor_p99": fl99,
+                      "pass": bool(st[e][1] <= max(ratio * fl99, absol))}
+        out["pass"] = all(v["pass"] for v in out.values() if isinstance(v, dict))
+        return out
+    V = {"one_step": {c: verdict(summ[c]) for c in ("table", "hand")}}
+    if dists is not None:
+        V["one_step_per_dist"] = {d: {c: verdict(v[c]) for c in ("all", "hand")} for d, v in summ["per_dist"].items()}
+    if "grad" in summ:
+        sts = [x for r in summ["grad"]["rows"] for x in r["status"]]
+        V["grad"] = {k: sts.count(k) for k in ("pass", "mujoco_rough", "fail")}
+    flat = [x["pass"] for x in V["one_step"].values() if x] + [x["pass"] for d in V.get("one_step_per_dist", {}).values()
+                                                              for x in d.values() if x]
+    V["pass"] = all(flat) and V.get("grad", {}).get("fail", 0) == 0
+    summ["verdict"] = V
+    summ["nbody"] = int(tk.model.nbody)
     arm_ = np.asarray(tk.model.dof_armature)
     summ["armature"] = {"dofs_nonzero": int((arm_ > 0).sum()), "nv": int(len(arm_)), "max": float(arm_.max()),
                         "min_nonzero": float(arm_[arm_ > 0].min()) if (arm_ > 0).any() else 0.0}
@@ -395,6 +442,7 @@ def main():
             mujoco.mj_saveModel(mi, str(dd / f"w{i}.mjb"), None)
         (dd / "pairs.json").write_text(json.dumps({"pnames": pnames, "n_sub": n_sub}))
     Path(a.out).write_text(json.dumps(summ, indent=1))
+    print(json.dumps({"verdict_pass": summ["verdict"]["pass"], "grad_status": summ["verdict"].get("grad")}), flush=True)
     print(json.dumps({k: summ[k] for k in ("fp64", "worlds", "all", "table", "hand")} |
                      ({"grad": {k: v for k, v in summ["grad"].items() if k != "rows"}} if "grad" in summ else {})),
           flush=True)
