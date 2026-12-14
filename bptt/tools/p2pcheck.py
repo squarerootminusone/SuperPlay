@@ -246,7 +246,8 @@ def main():
             tg = mujoco.mj_name2id(m0, mujoco.mjtObj.mjOBJ_GEOM, "table")
             d0 = mujoco.MjData(m0)
             mujoco.mj_forward(m0, d0)
-            top = float(d0.geom_xpos[tg][2] + m0.geom_size[tg][2])
+            top = float(d0.geom_xpos[tg][2]) + (0.0 if m0.geom_type[tg] == mujoco.mjtGeom.mjGEOM_PLANE
+                                                 else float(m0.geom_size[tg][2]))   # a plane's surface is its origin
             q = q.copy(); v = v.copy()
             q[:, oq + 2] = top + P["head"][oids][:, 2] - 0.003
             q[:, oq + 3:oq + 7] = [1.0, 0.0, 0.0, 0.0]
