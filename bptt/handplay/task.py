@@ -45,10 +45,10 @@ class HandplayConfig(BenchConfig):
                              "(the box corners of its scale x 0.04 x 0.75, the keypoints P2P observes) or fixed "
                              "(Play2Perfect's default config, fixed_size_keypoint_reward: one 0.141 x 0.030 x 0.027 box "
                              "x 0.75 for every object)", choices=("scaled", "fixed"), bitwise=True)
-    obs_set: str = opt("all", "objects: the policy's observations: all (the port's fields, Play2Perfect's in its forms "
-                       "beside them) or p2p (exactly Play2Perfect's actor list: joint_pos, joint_vel, "
+    obs_set: str = opt("p2p", "objects: the policy's observations: p2p (exactly Play2Perfect's actor list: joint_pos, joint_vel, "
                        "prev_action_targets, palm_pos, palm_rot, object_rot, fingertip_pos_rel_palm, keypoints_rel_palm, "
-                       "keypoints_rel_goal, object_scales)", choices=("all", "p2p"), bitwise=True)
+                       "keypoints_rel_goal, object_scales; the default) or all (the port's own fields, Play2Perfect's in its forms beside "
+                       "them)", choices=("p2p", "all"), bitwise=True)
     obj_cyl: bool = opt(True, "objects: keep the cylinder-handle objects (else only cuboid handles)", bitwise=True)
     kp_len: float = opt(0.0, "keypoint distance from the object centre along each axis, m (0: half * kp_scale)",
                         bitwise=True)

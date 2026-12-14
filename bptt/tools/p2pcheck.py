@@ -318,6 +318,18 @@ def main():
 
     # gradient of a random linear function of the next state against central differences of the engine
     gres, scans = [], []
+
+    def trend(fun, an):
+        """Where the step is rough below 1e-6: the least-squares slope of fun(t) over wider windows (the trend; the
+        roughness is ~1e-5 in f), and the analytic gradient's error against it (the better window)."""
+        res = {}
+        for w in (1e-5, 1e-4):
+            ts_ = np.linspace(-w, w, 101)
+            sl_ = float(np.polyfit(ts_, np.asarray([fun(t) for t in ts_]), 1)[0])
+            res[f"slope_{w:g}"] = sl_
+            res[f"err_{w:g}"] = abs(an - sl_) / max(abs(an), abs(sl_), 1e-9)
+        res["err"] = min(res["err_1e-05"], res["err_0.0001"])
+        return res
     tk2 = None
     if a.grad and grad_states and a.grad_ref_tight:   # the same scene with a tight GJK/EPA: the reference forward
         tk2 = HandplayTask(dataclasses.replace(cfg, ccd_tol=1e-12, ccd_iters=200)).make_env().task
@@ -399,7 +411,12 @@ def main():
                         jm = np.abs(np.diff(slm)) / sc > 1e-3
                         # MuJoCo's own step as rough as the engine's on this grid: finite differences cannot check it
                         status[-1] = "mujoco_rough" if int(jm.sum()) >= 100 else "fail"
+                        tr_e = trend(lambda t: float(fj(u0 + t * dvec)), an)
+                        tr_m = trend(lambda t: fmj(u0n + t * dvec), an)
+                        if status[-1] == "mujoco_rough" and tr_e["err"] <= 0.05:
+                            status[-1] = "pass_trend"
                         scans.append({"world": int(i), "best": float(best), "kinks_in_2e-6": int(jumps.sum()),
+                                      "trend_engine": tr_e, "trend_mujoco": tr_m,
                                       "slope_left": float(sl[99]), "slope_right": float(sl[100]), "analytic": an,
                                       "mj_kinks_in_2e-6": int(jm.sum()), "mj_slope_spread": float(slm.std()),
                                       "eng_slope_spread": float(sl.std()),
@@ -426,7 +443,12 @@ def main():
                         slm = np.diff(np.asarray([fmj(u0n + t * dvec) for t in ts])) / np.diff(ts)
                         je, jm = np.abs(np.diff(sl)) / sc > 1e-3, np.abs(np.diff(slm)) / sc > 1e-3
                         status[-1] = "mujoco_rough" if int(jm.sum()) >= 100 else "fail"
+                        tr_e = trend(lambda t: float(fj(u0 + t * dvec)), an)
+                        tr_m = trend(lambda t: fmj(u0n + t * dvec), an)
+                        if status[-1] == "mujoco_rough" and tr_e["err"] <= 0.05:
+                            status[-1] = "pass_trend"
                         scans.append({"world": int(i), "smooth_at_h": True, "best": errs[-1],
+                                      "trend_engine": tr_e, "trend_mujoco": tr_m,
                                       "kinks_in_2e-6": int(je.sum()), "mj_kinks_in_2e-6": int(jm.sum()),
                                       "eng_slope_spread": float(sl.std()), "mj_slope_spread": float(slm.std()),
                                       "eng_slope_median": float(np.median(sl)), "mj_slope_median": float(np.median(slm)),
@@ -464,10 +486,10 @@ def main():
         V["one_step_per_dist"] = {d: {c: verdict(v[c]) for c in ("all", "hand")} for d, v in summ["per_dist"].items()}
     if "grad" in summ:
         sts = [x for r in summ["grad"]["rows"] for x in r["status"]]
-        V["grad"] = {k: sts.count(k) for k in ("pass", "pass_vs_tight", "mujoco_rough", "fail")}
+        V["grad"] = {k: sts.count(k) for k in ("pass", "pass_vs_tight", "pass_trend", "mujoco_rough", "fail")}
     flat = [x["pass"] for x in V["one_step"].values() if x] + [x["pass"] for d in V.get("one_step_per_dist", {}).values()
                                                               for x in d.values() if x]
-    V["pass"] = all(flat) and V.get("grad", {}).get("fail", 0) == 0
+    V["pass"] = all(flat) and V.get("grad", {}).get("fail", 0) == 0 and V.get("grad", {}).get("mujoco_rough", 0) == 0
     summ["verdict"] = V
     summ["nbody"] = int(tk.model.nbody)
     arm_ = np.asarray(tk.model.dof_armature)
