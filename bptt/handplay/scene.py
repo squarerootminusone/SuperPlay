@@ -192,6 +192,10 @@ def p2p_model(m, P, k):
     # the body's BVH (bvh_aabb) was compiled with the build's geoms (the head at head_x_max): MuJoCo's midphase would
     # prune this object's real head contacts with multi-geom bodies (the palm); all geom pairs are tested instead
     mk.opt.disableflags |= int(mujoco.mjtDisableBit.mjDSBL_MIDPHASE)
+    # MuJoCo C with its native CCD (its default): the scene disables it for the engine's build (box-box by separating
+    # axes, which C's native box-box matches), but C would then collide the cylinder pairs with libccd, while the
+    # engine uses native CCD for them (objcheck23/25: with native CCD on, C matches the engine to its own floor)
+    mk.opt.disableflags &= ~int(mujoco.mjtDisableBit.mjDSBL_NATIVECCD)
     mujoco.mj_setConst(mk, mujoco.MjData(mk))
     return mk
 
