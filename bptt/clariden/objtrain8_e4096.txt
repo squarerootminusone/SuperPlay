@@ -1,2 +1,0 @@
-# objtrain6 (Sharpa + P2P's tools, 1 h) at 4096 training envs: does a larger batch learn faster on the clock?
-0 p2p_tools_sharpa_e4096 nm learner.num_envs=4096|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.cone=pyramidal|task.goal_angle_min=0|task.goal_angle_max=180|eval.every=25|task.objects=p2p|task.invweight=per_world bench 60
