@@ -67,6 +67,9 @@ class HandPlay(Spec):
             assert not cfg.sizes and not cfg.obj_first, "task.objects: not with task.sizes or obj_first"
             assert cfg.cone == "pyramidal", "task.objects: the engine's per-world parameters need task.cone=pyramidal"
             assert cfg.inertia == "body", "task.objects: each world's inertia through body_inertial (task.inertia=body)"
+            assert cfg.invweight in ("per_world", "per_world_mass"), (
+                "task.objects=p2p: task.invweight=per_world (or per_world_mass); with 'model' every world's contact "
+                "weights come from the build body's placeholder inertial")
             self.pool = p2p_objects.pool(per_type=cfg.obj_per_type, cylinders=cfg.obj_cyl)
             self.p2p_b = scene.p2p_bounds(self.pool)
             self.p2p_g = scene.p2p_geoms(self.p2p_b)

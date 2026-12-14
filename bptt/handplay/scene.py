@@ -189,6 +189,9 @@ def p2p_model(m, P, k):
     mk.body_inertia[b] = P["inertia"][k]
     mk.body_ipos[b] = [P["com_x"][k], 0, 0]
     mk.body_iquat[b] = [1, 0, 0, 0]
+    # the body's BVH (bvh_aabb) was compiled with the build's geoms (the head at head_x_max): MuJoCo's midphase would
+    # prune this object's real head contacts with multi-geom bodies (the palm); all geom pairs are tested instead
+    mk.opt.disableflags |= int(mujoco.mjtDisableBit.mjDSBL_MIDPHASE)
     mujoco.mj_setConst(mk, mujoco.MjData(mk))
     return mk
 

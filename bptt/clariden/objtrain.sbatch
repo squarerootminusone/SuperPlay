@@ -14,7 +14,7 @@ echo "job $SLURM_JOB_ID $(hostname) $(date +%T) tag=$TAG code=$(cat $R2/code/COM
 MON=$!; trap 'kill $MON 2>/dev/null' EXIT
 export ARMS=$(cat $ARMS_FILE)
 SNAP=$RUN/scripts-$SLURM_JOB_ID; mkdir -p $SNAP; cp $R2/code/timing/nabla_runs.sh $SNAP/
-TO=${TASK_OVERRIDE:-task.objects=p2p task.cone=pyramidal task.goal_angle_min=0 task.goal_angle_max=180}
+TO=${TASK_OVERRIDE:-task.objects=p2p task.invweight=per_world task.cone=pyramidal task.goal_angle_min=0 task.goal_angle_max=180}
 srun --nodes=1 --ntasks=1 --cpu-bind=none uenv --repo /iopsstor/scratch/cscs/wkim/.uenv-images run pytorch/v2.9.1:v2 \
   --view=default -- bash -c "source $R2/env.sh && export DK_FP64=0 && cd \$HP_CODE && \
   TASK_OVERRIDE='$TO' PREBUILD_SCENES=none RUN=$RUN bash $SNAP/nabla_runs.sh"

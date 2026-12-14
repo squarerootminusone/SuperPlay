@@ -41,7 +41,8 @@ def main():
     ap.add_argument("--control_dt", type=float, default=0.02, help="control step (= --timestep: one substep per step, "
                     "so the engine's contact table is the start state's)")
     ap.add_argument("--seed", type=int, default=3)
-    ap.add_argument("--invweight", default="model", help="task.invweight (model, per_world, per_world_mass)")
+    ap.add_argument("--invweight", default="", help="task.invweight (model, per_world, per_world_mass); default: "
+                    "per_world with the pool objects (which require it), else model")
     ap.add_argument("--arm", action="store_true", help="the hand on the KUKA arm (links touching the table)")
     ap.add_argument("--sizes", default="", help="boxes through the per-world object path (task.sizes, mm), not p2p")
     ap.add_argument("--cdump", type=int, default=0, help="contact comparison per pair at the last substep "
@@ -54,6 +55,8 @@ def main():
                     "linearly and spinning at this many rad/s (std per axis): free flight, no contacts (dynamics alone)")
     ap.add_argument("--boxdims", default="", help="with --cube: the box's half extents 'x,y,z' (m), compiled into the "
                     "build (no per-world fields)")
+    ap.add_argument("--shape", default="", help="with --cube: task.shape (box, cylinder, capsule, ...), compiled into "
+                    "the build (with --boxdims: half, half_y, half_z)")
     ap.add_argument("--dists", default="", help="only these pool distributions, comma separated (default all)")
     ap.add_argument("--iters", type=int, default=50, help="solver iterations of both simulators (engine and MuJoCo)")
     ap.add_argument("--mjinvw", default="own", choices=("own", "build"),
@@ -70,9 +73,13 @@ def main():
     from handplay.task import HandplayConfig, HandplayTask
     from nablaengine.envs.env import TaskState
 
+    if not a.invweight:
+        a.invweight = "model" if (a.cube or a.sizes) else "per_world"
     kw = dict(cone="pyramidal", timestep=a.timestep, control_dt=a.control_dt, goal_angle_min=0.0, goal_angle_max=180.0, invweight=a.invweight)
     if a.arm:
         kw.update(arm="iiwa14", arm_table=True, arm_x=-1.1)
+    if a.cube and a.shape:
+        kw.update(shape=a.shape)
     if a.cube and a.boxdims:
         hx, hy, hz = (float(x) for x in a.boxdims.split(","))
         kw.update(half=hx, half_y=hy, half_z=hz)
