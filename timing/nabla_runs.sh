@@ -18,6 +18,9 @@ NM="learner.num_envs=2048 learner.window.horizon=64 learner.window.act_noise=0.1
 REF="learner.actor.norm=ln1p learner.critic.norm=ln1p"
 # scenes: the default is Play2Perfect's Sharpa hand; "shadow" = Menagerie's Shadow hand on the same arm (runs on sm_90)
 SHADOW="task.hand=shadow task.arm_x=-1.1"
+# physics step: 3 x 6.67 ms per 20 ms control step is the default since 14 Dec 2026 (learned fastest per minute on the
+# cube, phases 7/9); an arm overrides it with task.timestep=..., e.g. 0.002 for the engine's original 10 x 2 ms
+PHYS=${PHYS:-task.timestep=0.006666666666666667}
 xla_preset() {  # named XLA flag sets (a token "%XLA=<name>")
   case $1 in
     at4) echo "--xla_gpu_autotune_level=4";;
@@ -33,6 +36,7 @@ arm() {  # arm GPU NAME LEARNER CHANGES MODE MIN
   local g=$1 nm=$2 lr=$3 ch=$4 mode=$5 min=$6
   local sets=() envs=() unsets=() tok
   case $lr in nm) sets+=($NM);; ref) sets+=($REF);; shnm) sets+=($SHADOW $NM);; shref) sets+=($SHADOW $REF);; esac
+  sets+=($PHYS)
   if [ "$ch" != - ]; then
     IFS='|' read -ra toks <<< "$ch"
     for tok in "${toks[@]}"; do
