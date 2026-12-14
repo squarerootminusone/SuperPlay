@@ -8,6 +8,11 @@ at its start pose above it) and the object's position is compared; the mass cons
 p2p: Play2Perfect's objects (handplay.p2p_objects): for --per objects of every distribution, the copy scene.p2p_model
 makes of the scene built at the pool's bounds against MuJoCo's own compile of a scene with exactly that object (its
 geoms only, its inertial); same drop, same comparison.
+
+The engine against these copies (one step in fp64 per distribution, floating hand and arm; gradients against finite
+differences; a pass/fail verdict against MuJoCo's own floors) is tools/p2pcheck.py, which needs the engine (a GPU):
+
+  DK_FP64=1 python tools/p2pcheck.py out.json --cyl 1 --per 8 --grad 32 --grad_free --mjnative --tolfloor [--arm]
 """
 import argparse
 import json
