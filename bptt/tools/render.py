@@ -49,7 +49,14 @@ def rollout(a):
     cks = dict(light_checkpoints(run))
     u = max(cks)
     arrays, meta = checkpoint.read(cks[u])
-    actor = checkpoint.restore(arrays, "actor", actor_net.init(jax.random.PRNGKey(0), spec))
+    init = actor_net.init(jax.random.PRNGKey(0), spec)
+    try:                                               # the weights the run's evals score (cfg.eval.actor, ema by default)
+        if getattr(cfg.eval, "actor", "ema") != "ema":
+            raise KeyError("live")
+        actor, which = checkpoint.restore(arrays, "actor_ema", init), "ema"
+    except Exception:
+        actor, which = checkpoint.restore(arrays, "actor", init), "live"
+    print(f"actor: {which}", flush=True)
     tk, sp, n = env.task, env.task.spec, a.envs
 
     @jax.jit
@@ -93,7 +100,7 @@ def rollout(a):
         kp_e = np.broadcast_to(np.asarray(sp.consts(tk)["kp"]), (e, 4, 3))
     np.savez(out / "rollout.npz", q=np.concatenate([q0[None], q], 0), succ=succ, goal_pos=gpos,
              goal_R=gR.reshape(e, 3, 3), kp=np.asarray(kp_e, np.float64), oid=oid, dt=float(m.opt.timestep) * tk.n_sub)
-    rec = dict(run=str(run), update=u, envs=n, seed=a.seed, success_all=float(succ_all[-1].mean()),
+    rec = dict(run=str(run), update=u, envs=n, seed=a.seed, actor=which, success_all=float(succ_all[-1].mean()),
                episodes=[dict(env=int(idx[i]), success=bool(succ[-1, i] > 0), first_success_step=int(np.argmax(succ[:, i] > 0)) if succ[-1, i] > 0 else None,
                               goal_angle_deg=float(np.degrees(gang[i])), kp_err_cm=float(100 * kp[i]),
                               pos_err_cm=float(100 * pos[i]), rot_err_deg=float(np.degrees(rot[i]))) for i in range(e)])
