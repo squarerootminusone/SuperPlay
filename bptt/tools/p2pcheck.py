@@ -41,6 +41,7 @@ def main():
     ap.add_argument("--seed", type=int, default=3)
     ap.add_argument("--invweight", default="model", help="task.invweight (model, per_world, per_world_mass)")
     ap.add_argument("--arm", action="store_true", help="the hand on the KUKA arm (links touching the table)")
+    ap.add_argument("--sizes", default="", help="boxes through the per-world object path (task.sizes, mm), not p2p")
     ap.add_argument("--dists", default="", help="only these pool distributions, comma separated (default all)")
     ap.add_argument("--iters", type=int, default=50, help="solver iterations of both simulators (engine and MuJoCo)")
     ap.add_argument("--mjinvw", default="own", choices=("own", "build"),
@@ -60,7 +61,9 @@ def main():
     kw = dict(cone="pyramidal", timestep=a.timestep, goal_angle_min=0.0, goal_angle_max=180.0, invweight=a.invweight)
     if a.arm:
         kw.update(arm="iiwa14", arm_table=True, arm_x=-1.1)
-    if not a.cube:
+    if a.sizes:
+        kw.update(sizes=a.sizes, inertia="body")
+    elif not a.cube:
         kw.update(objects="p2p", obj_cyl=bool(a.cyl))
     cfg = dataclasses.replace(HandplayConfig(), **kw)
     task = HandplayTask(cfg)
@@ -72,7 +75,7 @@ def main():
     RD = np.float64 if fp64 else np.float32
 
     # worlds: --per objects of every distribution (or B cube worlds)
-    if a.cube:
+    if a.cube or a.sizes:
         oids, dists = None, None
         B = 12 * a.per
     else:
@@ -92,6 +95,8 @@ def main():
         q[:, L["obj_q"] + 2] = rz + 1e-3
         aux["rest_z"] = jnp.asarray(rz, jnp.float32)
         ms = [scene.p2p_model(m0, P, int(k)) for k in oids]
+    elif a.sizes:
+        ms = [c["models"][int(k)] for k in np.asarray(aux["oid"]).astype(int)]
     else:
         ms = [m0] * B
     import copy as _copy
@@ -107,6 +112,13 @@ def main():
         com = np.zeros((B, W))
         com[:, o_size:o_size + blk.shape[1]] = blk[oids]
         com[:, o_inert[0]:o_inert[0] + 7] = inert[oids]
+        com = jnp.asarray(com, RD)
+    elif a.sizes:          # float64 rows: each world's box and its uniform-box inertia
+        W, o_size, o_inert = tk._com
+        sz = np.asarray(c["sizes"], np.float64)[np.asarray(aux["oid"]).astype(int)]   # the values sized_models used
+        com = np.zeros((B, W))
+        com[:, o_size:o_size + 3] = sz
+        com[:, o_inert[0]:o_inert[0] + 4] = np.concatenate([np.full((B, 1), cfg.mass), scene.box_inertia(cfg.mass, sz)], 1)
         com = jnp.asarray(com, RD)
     else:
         com = jnp.zeros((B, int(tk._com_words)), RD)
