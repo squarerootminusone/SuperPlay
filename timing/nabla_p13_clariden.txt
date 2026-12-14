@@ -1,0 +1,18 @@
+# phase 13 on Clariden (Shadow cube on the arm), defaults 3 x 6.67 ms and 32-step windows: nsys over updates 12-14 for
+# training-env counts 20..49,152 (regression batch = min(16384, envs x 32)) and the bigger nets
+0 shnm_n20 shnm learner.num_envs=20|learner.targets.batch=640|run.log_every=2 nsys 12
+0 shnm_n40 shnm learner.num_envs=40|learner.targets.batch=1280|run.log_every=2 nsys 12
+0 shnm_n80 shnm learner.num_envs=80|learner.targets.batch=2560|run.log_every=2 nsys 12
+0 shnm_n160 shnm learner.num_envs=160|learner.targets.batch=5120|run.log_every=2 nsys 12
+0 shnm_n320 shnm learner.num_envs=320|learner.targets.batch=10240|run.log_every=2 nsys 12
+0 shnm_n640 shnm learner.num_envs=640|learner.targets.batch=16384|run.log_every=2 nsys 12
+0 shnm_n49152 shnm learner.num_envs=49152|learner.targets.batch=16384|run.log_every=2 nsys 15
+1 shnm_n1024 shnm learner.num_envs=1024|learner.targets.batch=16384|run.log_every=2 nsys 10
+1 shnm_n2048 shnm learner.num_envs=2048|learner.targets.batch=16384|run.log_every=2 nsys 10
+1 shnm_n24576 shnm learner.num_envs=24576|learner.targets.batch=16384|run.log_every=2 nsys 15
+2 shnm_n4096 shnm learner.num_envs=4096|learner.targets.batch=16384|run.log_every=2 nsys 12
+2 shnm_n8192 shnm learner.num_envs=8192|learner.targets.batch=16384|run.log_every=2 nsys 15
+2 shnm_n32768 shnm learner.num_envs=32768|learner.targets.batch=16384|run.log_every=2 nsys 15
+3 shnm_n16384 shnm learner.num_envs=16384|learner.targets.batch=16384|run.log_every=2 nsys 15
+3 shnm_big shnm learner.num_envs=2048|learner.targets.batch=16384|run.log_every=2|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512] nsys 10
+3 shnm_e1024big shnm learner.num_envs=1024|learner.targets.batch=16384|run.log_every=2|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512] nsys 10

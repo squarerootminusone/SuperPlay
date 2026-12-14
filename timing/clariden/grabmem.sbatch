@@ -16,6 +16,6 @@ MON=$!; trap 'kill $MON 2>/dev/null' EXIT
 export ARMS=$(cat $ARMS_FILE)
 SNAP=$RUN/scripts-$SLURM_JOB_ID; mkdir -p $SNAP; cp $R/repro/timing/*.sh $SNAP/
 srun --nodes=1 --ntasks=1 --cpu-bind=none uenv --repo /iopsstor/scratch/cscs/wkim/.uenv-images run pytorch/v2.9.1:v2 \
-  --view=default -- bash -c "source $R/repro/timing/clariden/nabla_env.sh && export HP_CODE=$R/grab-code/bptt && cd \$HP_CODE && \
+  --view=default -- bash -c "source $R/repro/timing/clariden/nabla_env.sh && export HP_CODE=$R/grab-code/bptt PYTHONPATH=$R/grab-code/bptt:\$PYTHONPATH && cd \$HP_CODE && python -c \"import handplay; print(\x27handplay from\x27, handplay.__file__)\"  && && \
   TASK_OVERRIDE='task.goal_angle_min=180 task.goal_angle_max=180' PREBUILD_SCENES=none RUN=$RUN bash $SNAP/nabla_runs.sh"
 echo "JOB_DONE $(date +%T)"
