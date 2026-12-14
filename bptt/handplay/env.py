@@ -60,6 +60,17 @@ class HandPlay(Spec):
         # inertia). The scene then has a cube of the largest half extent, which bounds every world's box.
         self.sizes = scene.parse_sizes(cfg.sizes) if cfg.sizes else None
         box = dict(half=cfg.half, shape=cfg.shape, half_y=cfg.half_y, half_z=cfg.half_z)
+        # cfg.objects: Play2Perfect's object pool, each world with one (the engine's per-world object geoms and inertia)
+        self.pool = None
+        if cfg.objects == "p2p":
+            from handplay import p2p_objects
+            assert not cfg.sizes and not cfg.obj_first, "task.objects: not with task.sizes or obj_first"
+            assert cfg.cone == "pyramidal", "task.objects: the engine's per-world parameters need task.cone=pyramidal"
+            assert cfg.inertia == "body", "task.objects: each world's inertia through body_inertial (task.inertia=body)"
+            self.pool = p2p_objects.pool(per_type=cfg.obj_per_type, cylinders=cfg.obj_cyl)
+            self.p2p_b = scene.p2p_bounds(self.pool)
+            self.p2p_g = scene.p2p_geoms(self.p2p_b)
+            box = dict(half=cfg.half, shape="p2p", p2p=self.p2p_b)
         if self.sizes is not None:
             assert cfg.shape == "box" and not cfg.obj_first, "task.sizes: boxes only, not with the world model"
             assert cfg.cone == "pyramidal", "task.sizes: the engine's per-world parameters need task.cone=pyramidal"
@@ -74,9 +85,17 @@ class HandPlay(Spec):
 
     def params(self):
         """The engine's per-world parameters of a build with several box sizes, else None."""
+        from nablaengine.params import PhysicsParams
+        if self.pool is not None:
+            b = self.p2p_b
+            mx = {"obj_handle": b["box"], "obj_hcyl": (b["cyl"] or (0, 0)) + (0.0,), "obj_head": b["head"]}
+            pm = {"obj_handle": 0.0, "obj_hcyl": 0.0, "obj_head": b["head_x"]}
+            return PhysicsParams(("object_size", "body_inertial"), size_geom=self.p2p_g,
+                                 object_size_max=tuple(tuple(mx[g][:3]) for g in self.p2p_g),
+                                 object_pos_max=tuple(pm[g] for g in self.p2p_g), inertial_bodies=("obj",),
+                                 invweight0=self.cfg.invweight)
         if self.sizes is None:
             return None
-        from nablaengine.params import PhysicsParams
         mode = self.cfg.inertia                        # how each world gets its box's inertia (HandplayConfig.inertia)
         extra = {"body": ("body_inertial",), "torso": ("torso_inertia",), "fixed": ()}[mode]
         return PhysicsParams(("object_size",) + extra, size_geom="obj",
@@ -132,12 +151,23 @@ class HandPlay(Spec):
         fingers = np.array([a for a in L["hand_q"] if a not in set(L["base_q"].tolist())], np.int32)
         tips = np.zeros((1, 5), np.float32)            # filled at the first step (needs the engine's pair list)
         # rest_z: the object's centre height at rest (one size); with several sizes it is each world's aux["rest_z"]
-        rest_z = None if self.sizes is not None else float(scene.obj_geom(cfg.shape, cfg.half, cfg.half_y, cfg.half_z)[1])
+        rest_z = (None if self.sizes is not None or self.pool is not None
+                  else float(scene.obj_geom(cfg.shape, cfg.half, cfg.half_y, cfg.half_z)[1]))
         kp = (cfg.kp_len or cfg.half * cfg.kp_scale) * KP
+        pool = None
+        if self.pool is not None:                      # Play2Perfect: reward keypoints of a fixed size (its fixed_size
+            from handplay import p2p_objects           # x keypoint_scale / 2), observed keypoints of the object's scale
+            kp = (0.75 * np.array([0.141, 0.03025, 0.0271]) * KP).astype(np.float32)
+            blk, inert = scene.p2p_block(self.pool, self.p2p_g)
+            P = self.pool
+            pool = dict(P=P, blk=blk, inert=inert, rest_z=P["rest_z"].astype(np.float32),
+                        scale=P["scale"].astype(np.float32),
+                        kp_obs=(0.75 * p2p_objects.OBJECT_BASE_SIZE * P["scale"][:, None, :] * KP[None]).astype(np.float32),
+                        cache={})
         models = None if self.sizes is None else scene.sized_models(m, self.sizes, cfg.mass, cfg.inertia != "fixed")
         self._c = dict(L=L, site0=site0.astype(np.float32), palm_normal=site_mat, lo=lo, hi=hi, dscale=dscale,
                        pose0=pose0, qlo=qlo, qhi=qhi, fingers=fingers, kp=kp, tips=tips, rest_z=rest_z,
-                       home=home, read=L["read"], pair_tip=None, sizes=self.sizes, models=models)
+                       home=home, read=L["read"], pair_tip=None, sizes=self.sizes, models=models, pool=pool)
         return self._c
 
     def pair_tip(self, env):
@@ -191,7 +221,12 @@ class HandPlay(Spec):
         yaw = rnd.uniform((B,), -math.pi, math.pi)
         zero = jnp.zeros((B,), F32)
         extra = {}
-        if c["sizes"] is None:
+        if c["pool"] is not None:                       # pool objects in turn along the batch, from a random first one
+            N = len(c["pool"]["rest_z"])
+            oid = (jnp.arange(B) + jnp.floor(rnd.uniform((), 0.0, N)).astype(jnp.int32)) % N
+            rest = jnp.asarray(c["pool"]["rest_z"])[oid]
+            extra = {"oid": oid.astype(F32)}
+        elif c["sizes"] is None:
             rest = jnp.full((B,), c["rest_z"], F32)
         else:                                          # the sizes in turn along the batch, from a random first one
             K = len(c["sizes"])
@@ -264,6 +299,14 @@ class HandPlay(Spec):
         held = s.qpos @ jnp.asarray(c["read"]).T
         # several sizes: the policy also sees the box's half extents (in the box's frame, in units of 10 cm)
         size = {"obj_size": 10.0 * s.aux["osize"]} if c["sizes"] is not None and self.cfg.size_obs else {}
+        if c["pool"] is not None:                       # Play2Perfect's object scale and keypoints of that scale
+            oid = s.aux["oid"].astype(jnp.int32)
+            ko = jnp.asarray(c["pool"]["kp_obs"])[oid]
+            Rg = s.aux["goal_R"].reshape(-1, 3, 3)
+            k_obj = op[:, None, :] + jnp.einsum("bij,bkj->bki", oR, ko)
+            k_goal = s.aux["goal_pos"][:, None, :] + jnp.einsum("bij,bkj->bki", Rg, ko)
+            size = {"obj_scale": jnp.asarray(c["pool"]["scale"])[oid], "kp_obs_rel": (k_obj - palm[:, None]).reshape(-1, 12),
+                    "kp_obs_err": (k_goal - k_obj).reshape(-1, 12)}
         return {"hand_q": s.qpos[:, hq], "hand_v": 0.1 * s.qvel[:, hv], "tgt_err": s.aux["tgt"] - held,
                 "obj_rel": op - palm, "obj_z": op[:, 2:3], "obj_R": oR[:, :, :2].reshape(-1, 6),
                 "obj_v": jnp.concatenate([s.qvel[:, ov:ov + 3], 0.1 * s.qvel[:, ov + 3:ov + 6]], -1),
@@ -310,7 +353,8 @@ class HandTask(EngineTask):
             lay = self.info["com_layout"]
             # columns of the com row: the size; the mass and three moments (body) or the three moments (torso)
             inert = {"body": ("params.body_inertial", 7, 0), "torso": ("params.torso_inertia", 3, 1), "fixed": None}[mode]
-            assert lay["params.object_size"][1] == 3 and (inert is None or lay[inert[0]][1] == inert[1]), lay
+            w_size = self.P.osize_width()
+            assert lay["params.object_size"][1] == w_size and (inert is None or lay[inert[0]][1] == inert[1]), lay
             self._com = (int(self.info["com_words"]), lay["params.object_size"][0],
                          None if inert is None else (lay[inert[0]][0], inert[2]))
         self.ctrl_lo, self.ctrl_hi = self.action_low, self.action_high
@@ -337,6 +381,12 @@ class HandTask(EngineTask):
         if self.P is None:
             return None
         W, o_size, o_inert = self._com
+        pool = self.spec.consts(self)["pool"]
+        if pool is not None:                            # the world's pool object: geom blocks and inertial row
+            oid = jax.lax.stop_gradient(state.aux["oid"]).astype(jnp.int32)
+            blk, inert = jnp.asarray(pool["blk"])[oid], jnp.asarray(pool["inert"])[oid]
+            com = jnp.zeros((oid.shape[0], W), F32).at[:, o_size:o_size + blk.shape[1]].set(blk)
+            return com.at[:, o_inert[0]:o_inert[0] + 7].set(inert)
         size = jax.lax.stop_gradient(state.aux["osize"])
         B, mass = size.shape[0], float(self.spec.cfg.mass)
         com = jnp.zeros((B, W), F32).at[:, o_size:o_size + 3].set(size)

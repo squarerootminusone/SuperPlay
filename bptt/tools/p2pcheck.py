@@ -1,0 +1,197 @@
+"""The engine against MuJoCo C on Play2Perfect's objects (task.objects=p2p), one control step at a time.
+
+  DK_FP64=1 python tools/p2pcheck.py OUT.json [--per 4] [--steps 60] [--cyl 0|1] [--cube] [--grad 8]
+
+Worlds: --per objects of every pool distribution (the cube with --cube, as the floor of the comparison). Each world
+starts from the task's reset; MuJoCo C (each world on its own model copy, scene.p2p_model) drives the trajectory:
+the hand moves down onto the object for the first third of the steps, then takes random actions. At every control
+step the engine takes the same state (qpos, qvel, zero warm start, as MuJoCo's warm start is also zeroed) and the
+same servo targets, and both simulate one control step (n_sub substeps); the object's position (m), orientation
+(rad) and velocity differences and the hand's joint difference are recorded with the contacts MuJoCo had (object on
+the table, a hand part on the object).
+
+--grad G: at G states (with a hand-object contact where there is one), the engine's gradient of a fixed random
+linear function of the next state with respect to the servo targets against central differences of the engine
+itself (step 1e-6 in float64), as the relative error of the projected gradient along random directions.
+
+One JSON object to OUT.json and a summary line to stdout: per distribution and overall, median / p99 / max of each
+difference, split by contact class.
+"""
+import argparse
+import dataclasses
+import json
+import os
+import sys
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("out")
+    ap.add_argument("--per", type=int, default=4)
+    ap.add_argument("--steps", type=int, default=60)
+    ap.add_argument("--cyl", type=int, default=1)
+    ap.add_argument("--cube", action="store_true")
+    ap.add_argument("--grad", type=int, default=8)
+    ap.add_argument("--timestep", type=float, default=0.02 / 3)
+    ap.add_argument("--seed", type=int, default=3)
+    a = ap.parse_args()
+    fp64 = os.environ.get("DK_FP64", "1").strip() not in ("", "0")
+    import jax
+    if fp64:
+        jax.config.update("jax_enable_x64", True)
+    import jax.numpy as jnp
+    import mujoco
+    from handplay import scene
+    from handplay.task import HandplayConfig, HandplayTask
+    from nablaengine.envs.env import TaskState
+
+    kw = dict(cone="pyramidal", timestep=a.timestep, goal_angle_min=0.0, goal_angle_max=180.0)
+    if not a.cube:
+        kw.update(objects="p2p", obj_cyl=bool(a.cyl))
+    cfg = dataclasses.replace(HandplayConfig(), **kw)
+    task = HandplayTask(cfg)
+    env = task.make_env()
+    tk = env.task
+    c = tk.spec.consts(tk)
+    L = c["L"]
+    m0 = tk.original
+    RD = np.float64 if fp64 else np.float32
+
+    # worlds: --per objects of every distribution (or B cube worlds)
+    if a.cube:
+        oids, dists = None, None
+        B = 12 * a.per
+    else:
+        P = c["pool"]["P"]
+        oids = np.concatenate([np.nonzero(P["dist"] == d)[0][:a.per] for d in np.unique(P["dist"])])
+        dists = P["dist"][oids]
+        B = len(oids)
+    s = env.batch_reset(jax.random.PRNGKey(a.seed), B)
+    ts = s.ts
+    q = np.array(ts.qpos, np.float64)
+    v = np.zeros((B, tk.nv))
+    aux = dict(ts.aux)
+    if oids is not None:                            # put the chosen objects in, resting on the table
+        aux["oid"] = jnp.asarray(oids, jnp.float32)
+        rz = c["pool"]["rest_z"][oids]
+        q[:, L["obj_q"] + 2] = rz + 1e-3
+        aux["rest_z"] = jnp.asarray(rz, jnp.float32)
+        ms = [scene.p2p_model(m0, P, int(k)) for k in oids]
+    else:
+        ms = [m0] * B
+    com = tk.com(TaskState(jnp.asarray(q, jnp.float32), jnp.asarray(v, jnp.float32), ts.warm, ts.t, aux))
+    com = jnp.asarray(np.asarray(com), RD) if com is not None else None
+    datas = [mujoco.MjData(mi) for mi in ms]
+    lo, hi, dscale = (np.asarray(c[k], np.float64) for k in ("lo", "hi", "dscale"))
+    read = np.asarray(c["read"], np.float64)
+    tgt = np.clip(q @ read.T, lo, hi)
+    bz = int(L["base_act"][2]) if not L["arm"] else None
+    n_sub = int(tk.n_sub)
+    warm0 = jnp.zeros(ts.warm.shape, RD)
+    fr = jnp.ones((B,), RD)
+
+    @jax.jit
+    def eng(qq, vv, uu):
+        out = tk._ffi.step(qq, vv, warm0, uu, fr, com, iterations=tk.iterations, substeps=n_sub) if com is not None \
+            else tk._ffi.step(qq, vv, warm0, uu, fr, iterations=tk.iterations, substeps=n_sub)
+        return out[0], out[1]
+
+    rng = np.random.default_rng(a.seed)
+    ob = L["obj_body"]
+    oq, ov = L["obj_q"], L["obj_v"]
+    hand_q = np.asarray(L["hand_q"])
+    recs = []
+    grad_states = []
+    for t in range(a.steps):
+        act = rng.uniform(-1, 1, (B, tk.nu))
+        if t < a.steps // 3 and bz is not None:
+            act[:, bz] = -1.0
+        tgt = np.clip(tgt + dscale * act, lo, hi)
+        q1e, v1e = (np.asarray(x, np.float64) for x in eng(jnp.asarray(q, RD), jnp.asarray(v, RD), jnp.asarray(tgt, RD)))
+        q1m, v1m = np.zeros_like(q), np.zeros_like(v)
+        cls = np.zeros(B, np.int32)                 # 0 free, 1 object on the table only, 2 hand on the object
+        for i, (mi, d) in enumerate(zip(ms, datas)):
+            d.qpos[:], d.qvel[:], d.ctrl[:] = q[i], v[i], tgt[i]
+            d.qacc_warmstart[:] = 0.0
+            mujoco.mj_forward(mi, d)
+            for j in range(d.ncon):
+                b1, b2 = int(mi.geom_bodyid[d.contact[j].geom[0]]), int(mi.geom_bodyid[d.contact[j].geom[1]])
+                if ob in (b1, b2):
+                    cls[i] = max(cls[i], 1 if 0 in (b1, b2) else 2)
+            for _ in range(n_sub):
+                mujoco.mj_step(mi, d)
+            q1m[i], v1m[i] = d.qpos, d.qvel
+        qe, qm = q1e[:, oq + 3:oq + 7], q1m[:, oq + 3:oq + 7]
+        ang = 2 * np.arccos(np.clip(np.abs(np.sum(qe * qm, -1)), 0, 1))
+        rec = dict(pos=np.abs(q1e[:, oq:oq + 3] - q1m[:, oq:oq + 3]).max(-1), ang=ang,
+                   vel=np.abs(v1e[:, ov:ov + 6] - v1m[:, ov:ov + 6]).max(-1),
+                   hand=np.abs(q1e[:, hand_q] - q1m[:, hand_q]).max(-1), cls=cls)
+        recs.append(rec)
+        for i in np.nonzero(cls == 2)[0][:2]:
+            grad_states.append((q[i].copy(), v[i].copy(), tgt[i].copy(), i))
+        q, v = q1m, v1m
+    R = {k: np.stack([r[k] for r in recs], 1) for k in recs[0]}   # (B, steps)
+
+    def stats(mask):
+        out = {"n": int(mask.sum())}
+        for k in ("pos", "ang", "vel", "hand"):
+            x = R[k][mask]
+            out[k] = [float(np.median(x)), float(np.percentile(x, 99)), float(x.max())] if x.size else None
+        return out
+    summ = {"fp64": fp64, "timestep": a.timestep, "n_sub": n_sub, "worlds": B, "steps": a.steps,
+            "all": stats(np.ones_like(R["cls"], bool)), "table": stats(R["cls"] == 1), "hand": stats(R["cls"] == 2)}
+    if dists is not None:
+        summ["per_dist"] = {int(d): {"all": stats(np.broadcast_to((dists == d)[:, None], R["cls"].shape)),
+                                     "hand": stats((dists == d)[:, None] & (R["cls"] == 2))}
+                            for d in np.unique(dists)}
+
+    # gradient of a random linear function of the next state against central differences of the engine
+    gres = []
+    if a.grad and grad_states:
+        key = jax.random.PRNGKey(11)
+        wq = jax.random.normal(key, (tk.nq,), RD)
+        wv = 0.1 * jax.random.normal(jax.random.fold_in(key, 1), (tk.nv,), RD)
+        sel = grad_states[:: max(1, len(grad_states) // a.grad)][:a.grad]
+        for (qq, vv, uu, i) in sel:
+            Q = jnp.broadcast_to(jnp.asarray(qq, RD), (B, tk.nq))
+            V = jnp.broadcast_to(jnp.asarray(vv, RD), (B, tk.nv))
+
+            def f(u):
+                U = jnp.broadcast_to(u, (B, tk.nu))
+                q1, v1 = _step(U)
+                return jnp.sum(q1[i] * wq) + jnp.sum(v1[i] * wv)
+
+            def _step(U):
+                out = tk._ffi.step(Q, V, warm0, U, fr, com, iterations=tk.iterations, substeps=n_sub) \
+                    if com is not None else tk._ffi.step(Q, V, warm0, U, fr, iterations=tk.iterations, substeps=n_sub)
+                return out[0], out[1]
+            u0 = jnp.asarray(uu, RD)
+            g = np.asarray(jax.jit(jax.grad(f))(u0), np.float64)
+            fj = jax.jit(f)
+            errs = []
+            for _ in range(4):
+                dvec = rng.normal(size=tk.nu)
+                dvec /= np.linalg.norm(dvec)
+                h = 1e-6 if fp64 else 1e-3
+                fd = (float(fj(u0 + h * dvec)) - float(fj(u0 - h * dvec))) / (2 * h)
+                an = float(g @ dvec)
+                errs.append(abs(an - fd) / max(abs(fd), abs(an), 1e-9))
+            gres.append({"world": int(i), "dist": None if dists is None else int(dists[i]),
+                         "rel_err": [float(x) for x in errs], "gnorm": float(np.linalg.norm(g))})
+        summ["grad"] = {"states": len(gres), "rel_err_median": float(np.median([e for r in gres for e in r["rel_err"]])),
+                        "rel_err_max": float(np.max([e for r in gres for e in r["rel_err"]])),
+                        "pass_1e-3": int(sum(max(r["rel_err"]) < 1e-3 for r in gres)), "rows": gres}
+    Path(a.out).write_text(json.dumps(summ, indent=1))
+    print(json.dumps({k: summ[k] for k in ("fp64", "worlds", "all", "table", "hand")} |
+                     ({"grad": {k: v for k, v in summ["grad"].items() if k != "rows"}} if "grad" in summ else {})),
+          flush=True)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -35,6 +35,13 @@ class HandplayConfig(BenchConfig):
                     "per-world parameters, so task.sizes, need pyramidal)", choices=("elliptic", "pyramidal"),
                     bitwise=True)
     size_obs: bool = opt(True, "with sizes: the policy and the critic see the box's half extents", bitwise=True)
+    objects: str = opt("", "p2p: Play2Perfect's procedural handle-and-head objects in place of the cube, one per world "
+                       "(world i gets pool object (i + offset) % N; needs cone=pyramidal; reward and success on "
+                       "Play2Perfect's fixed-size keypoints; the policy sees its object scale and scaled keypoints)",
+                       choices=("", "p2p"), bitwise=True)
+    obj_per_type: int = opt(100, "objects: pool objects per distribution (Play2Perfect: 100 x 12 = 1,200)", min=1,
+                            bitwise=True)
+    obj_cyl: bool = opt(True, "objects: keep the cylinder-handle objects (else only cuboid handles)", bitwise=True)
     kp_len: float = opt(0.0, "keypoint distance from the object centre along each axis, m (0: half * kp_scale)",
                         bitwise=True)
     arm: str = opt("", "arm under the hand in place of the six-joint servo base", choices=("", "iiwa14"),
@@ -211,8 +218,9 @@ def _actor(actor_spec, protocol):
     return actor_net.make(dataclasses.replace(actor_spec, precision=protocol.get("precision", actor_spec.precision)))[0]
 
 
-def summary(m):
-    """Episode records (dict of (n,) arrays) to the result row."""
+def summary(m, pool=None):
+    """Episode records (dict of (n,) arrays) to the result row (pool: the spec's pool consts, for success per object
+    type and per distribution in place of per object)."""
     n = len(m["succ"])
     lifted = m["lifted"] > 0
     f = lambda x: float(np.mean(x))
@@ -224,7 +232,26 @@ def summary(m):
             "return_std": float(np.std(m["ret"])), "alive_frac": f(m["alive"]), "episodes": n,
             # several sizes: success per size, in the order of task.sizes
             **({f"success_obj{k}": f(m["succ"][m["oid"] == k]) for k in np.unique(m["oid"]).astype(int)}
-               if "oid" in m else {})}
+               if "oid" in m and pool is None else {}),
+            **(_pool_rows(m, pool) if pool is not None else {})}
+
+
+def _pool_rows(m, pool):
+    """Success and lift per Play2Perfect object type and distribution (pool objects of the episodes' oid)."""
+    from handplay import p2p_objects
+    oid = m["oid"].astype(int)
+    typ, dist, cyl = pool["P"]["type"][oid], pool["P"]["dist"][oid], pool["P"]["cyl"][oid]
+    out = {}
+    for k, t in enumerate(p2p_objects.TYPES):
+        if (typ == k).any():
+            out[f"success_{t}"] = float(np.mean(m["succ"][typ == k]))
+            out[f"lifted_{t}"] = float(np.mean(m["lifted"][typ == k] > 0))
+    for d in np.unique(dist):
+        out[f"success_dist{int(d)}"] = float(np.mean(m["succ"][dist == d]))
+    out["success_cyl_handle"] = float(np.mean(m["succ"][cyl])) if cyl.any() else None
+    out["success_box_handle"] = float(np.mean(m["succ"][~cyl])) if (~cyl).any() else None
+    out["objects_seen"] = int(len(np.unique(oid)))
+    return out
 
 
 class EngineEvaluator:
@@ -265,7 +292,8 @@ class EngineEvaluator:
 
     def evaluate(self, actor):
         import jax
-        return summary({k: np.asarray(v) for k, v in jax.device_get(self.fn(actor, self.key)).items()})
+        return summary({k: np.asarray(v) for k, v in jax.device_get(self.fn(actor, self.key)).items()},
+                       self.env.task.spec.consts(self.env.task)["pool"])
 
 
 class MujocoEvaluator:
@@ -310,8 +338,18 @@ class MujocoEvaluator:
         c = tk.spec.consts(tk)
         ob, tips = c["L"]["obj_body"], c["L"]["tip_bodies"]
         s = jax.jit(lambda k: env.batch_reset(k, n))(self.key)
-        # several sizes: each world on the copy of the model with its box
-        ms = [m] * n if c["models"] is None else [c["models"][int(k)] for k in np.asarray(s.ts.aux["oid"])]
+        # several sizes: each world on the copy of the model with its box; pool objects: with its object
+        if c["pool"] is not None:
+            from handplay import scene as _scene
+            cache = c["pool"]["cache"]
+            for k in np.unique(np.asarray(s.ts.aux["oid"]).astype(int)):
+                if int(k) not in cache:
+                    cache[int(k)] = _scene.p2p_model(m, c["pool"]["P"], int(k))
+            ms = [cache[int(k)] for k in np.asarray(s.ts.aux["oid"]).astype(int)]
+        elif c["models"] is None:
+            ms = [m] * n
+        else:
+            ms = [c["models"][int(k)] for k in np.asarray(s.ts.aux["oid"])]
         datas = [mujoco.MjData(mi) for mi in ms]
         q, v = np.array(s.ts.qpos, np.float64), np.array(s.ts.qvel, np.float64)
         for i, d in enumerate(datas):
@@ -344,4 +382,4 @@ class MujocoEvaluator:
         return summary(dict(succ=a["succ"], lifted=a["lifted"], regrasp=a["regrasp"], kp_end=kp, pos_end=pos,
                             rot_end=rot, z_end=z, z_lift=a["rest_z"] + 0.03, ret=ret,
                             alive=alive.astype(np.float32), tips_mean=tsum / env.time_limit,
-                            **({"oid": a["oid"]} if "oid" in a else {})))
+                            **({"oid": a["oid"]} if "oid" in a else {})), c["pool"])

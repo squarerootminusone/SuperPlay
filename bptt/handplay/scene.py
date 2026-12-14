@@ -27,7 +27,7 @@ ARM_JOINTS = tuple(f"joint{i}" for i in range(1, 8))
 ARM_ACTS = tuple(f"actuator{i}" for i in range(1, 8))
 FLANGE = "0 0 0.045"                    # the arm's attachment site in link7; the hand's forearm starts there
 LYING = "0.70710678 0 0.70710678 0"     # geom frame with its z axis along the body's x axis
-SHAPES = ("box", "sphere", "capsule", "cylinder", "roll")
+SHAPES = ("box", "sphere", "capsule", "cylinder", "roll", "p2p")
 BASE = (("x", "slide", "1 0 0"), ("y", "slide", "0 1 0"), ("z", "slide", "0 0 1"), ("rx", "hinge", "1 0 0"),
         ("ry", "hinge", "0 1 0"), ("rz", "hinge", "0 0 1"))
 TIPS = ("rh_ffdistal", "rh_mfdistal", "rh_rfdistal", "rh_lfdistal", "rh_thdistal")
@@ -93,6 +93,102 @@ def sized_models(m, sizes, mass, inertia=True):
     return out
 
 
+P2P_GEOMS = ("obj_handle", "obj_hcyl", "obj_head")   # handle cuboid, handle cylinder (lying along x), head cuboid
+
+
+def p2p_bounds(P):
+    """The largest sizes of a Play2Perfect pool (handplay.p2p_objects.pool): handle box half extents, handle cylinder
+    radius and half length (None without cylinder handles), head half extents, the largest head centre, the largest
+    mass (for the build model's inertial)."""
+    cyl = P["cyl_size"][P["cyl"]].max(0) if P["cyl"].any() else None
+    box = P["box"][~P["cyl"]].max(0) if (~P["cyl"]).any() else np.full(3, 0.01)
+    head = P["head"][P["head_on"]].max(0) if P["head_on"].any() else np.full(3, 0.01)
+    return dict(box=tuple(float(x) for x in box), cyl=None if cyl is None else tuple(float(x) for x in cyl),
+                head=tuple(float(x) for x in head), head_x=float(P["head_x"].max()), mass=float(P["mass"].max()))
+
+
+def p2p_geoms(bounds):
+    """The object geom names of a scene built with these bounds, in the engine's per-world block order."""
+    return tuple(g for g in P2P_GEOMS if g != "obj_hcyl" or bounds["cyl"] is not None)
+
+
+def p2p_body(b, mu, obj_solimp=""):
+    """The handle-and-head object body at the bounds' sizes: explicit inertial at the body origin (identity frame, as
+    the engine's per-world inertia needs), every geom colliding with the hand and the table (as the cube)."""
+    att = (f'condim="3" friction="{mu} 0.005 0.0001" contype="2" conaffinity="1"'
+           + (f' priority="1" solimp="{obj_solimp.replace(",", " ")}"' if obj_solimp else ''))
+    hz = max(b["box"][2], b["head"][2], b["cyl"][0] if b["cyl"] else 0.0)
+    g = [f'<geom name="obj_handle" type="box" size="{b["box"][0]} {b["box"][1]} {b["box"][2]}" {att} '
+         'rgba="0.55 0.27 0.07 1"/>']
+    if b["cyl"] is not None:
+        g.append(f'<geom name="obj_hcyl" type="cylinder" size="{b["cyl"][0]} {b["cyl"][1]}" quat="{LYING}" {att} '
+                 'rgba="0.55 0.27 0.07 1"/>')
+    g.append(f'<geom name="obj_head" type="box" size="{b["head"][0]} {b["head"][1]} {b["head"][2]}" '
+             f'pos="{b["head_x"]} 0 0" {att} rgba="0.5 0.5 0.5 1"/>')
+    m = b["mass"]
+    return (f'<body name="obj" pos="0 0 {hz}"><freejoint name="obj"/>'
+            f'<inertial pos="0 0 0" mass="{m}" diaginertia="{m * 1e-3} {m * 1e-3} {m * 1e-3}"/>' + "".join(g) + '</body>')
+
+
+def p2p_block(P, geoms):
+    """Per pool object, the engine's object_size block (N, 7 K) for the scene's object geoms (size, centre, on)
+    and the body_inertial row (N, 7): mass, principal moments, centre of mass (com_x, 0, 0)."""
+    N = len(P["mass"])
+    blk = []
+    for gname in geoms:
+        if gname == "obj_handle":
+            size, pos, on = P["box"], np.zeros((N, 3)), ~P["cyl"]
+        elif gname == "obj_hcyl":
+            size = np.concatenate([P["cyl_size"], np.zeros((N, 1))], 1)
+            pos, on = np.zeros((N, 3)), P["cyl"]
+        else:
+            size, on = P["head"], P["head_on"]
+            pos = np.stack([P["head_x"], np.zeros(N), np.zeros(N)], 1)
+        blk.append((size, pos, on))
+    mx = {g: (s[o].max(0) if o.any() else None) for g, (s, _, o) in zip(geoms, blk)}
+    rows = []
+    for gname, (size, pos, on) in zip(geoms, blk):
+        # a geom that is off keeps the largest size (inside the build's bounds) and centre 0
+        fill = mx[gname] if mx[gname] is not None else np.full(3, 0.01)
+        size = np.where(on[:, None], size, fill[None])
+        pos = np.where(on[:, None], pos, 0.0)
+        rows.append(np.concatenate([size, pos, on[:, None].astype(np.float64)], 1))
+    inert = np.concatenate([P["mass"][:, None], P["inertia"], P["com_x"][:, None], np.zeros((N, 2))], 1)
+    return np.concatenate(rows, 1).astype(np.float32), inert.astype(np.float32)
+
+
+def p2p_model(m, P, k):
+    """A copy of the compiled p2p scene (built at the pool's bounds) with pool object k: its geom sizes and head centre,
+    the geoms it lacks switched off (contype and conaffinity 0), its mass, moments and centre of mass, and MuJoCo's
+    derived constants (the model MuJoCo C steps for a world with object k)."""
+    import copy
+    import mujoco
+    gid = lambda n: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, n)
+    b = int(m.geom_bodyid[gid("obj_handle")])
+    mk = copy.deepcopy(m)
+
+    def put(g, size, half, pos, on):
+        mk.geom_size[g] = size
+        mk.geom_rbound[g] = float(np.linalg.norm(half))
+        mk.geom_aabb[g] = np.concatenate([np.zeros(3), half])
+        mk.geom_pos[g] = pos
+        if not on:
+            mk.geom_contype[g] = mk.geom_conaffinity[g] = 0
+    put(gid("obj_handle"), P["box"][k], P["box"][k], [0, 0, 0], not P["cyl"][k])
+    if gid("obj_hcyl") >= 0:
+        r, hl = P["cyl_size"][k]
+        put(gid("obj_hcyl"), [r, hl, 0.0], [r, r, hl], [0, 0, 0], bool(P["cyl"][k]))
+    else:
+        assert not P["cyl"][k], "a cylinder-handle object in a scene without the cylinder geom"
+    put(gid("obj_head"), P["head"][k], P["head"][k], [P["head_x"][k], 0, 0], bool(P["head_on"][k]))
+    mk.body_mass[b] = P["mass"][k]
+    mk.body_inertia[b] = P["inertia"][k]
+    mk.body_ipos[b] = [P["com_x"][k], 0, 0]
+    mk.body_iquat[b] = [1, 0, 0, 0]
+    mujoco.mj_setConst(mk, mujoco.MjData(mk))
+    return mk
+
+
 def add_arm(root, hand, arm_x, arm_z, mount=(FLANGE, "1 0 0 0"), arm_table=False, visual=False):
     """Put the published iiwa 14 under the hand: its bodies, joints, inertias and position servos (gain 2000, damping
     200) as published. Its visual meshes are dropped and its collision spheres only draw the arm, unless arm_table:
@@ -150,8 +246,9 @@ def add_arm(root, hand, arm_x, arm_z, mount=(FLANGE, "1 0 0 0"), arm_table=False
 def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_collide=False, kp_lin=20000.0,
             kv_lin=800.0, kp_rot=400.0, kv_rot=20.0, lin_range=(0.35, 0.35, 0.5), rot_range=(0.8, 0.8, 1.6),
             obj_first=False, shape="box", half_y=0.0, half_z=0.0, arm="", arm_x=-1.1, arm_z=0.0, cone="elliptic",
-            obj_solimp="", hand="shadow", arm_table=False, visual=False):
-    """MJCF text of the scene. The base joints are named base_<x|y|z|rx|ry|rz>, their servos base_a<...>, the object
+            obj_solimp="", hand="shadow", arm_table=False, visual=False, p2p=None):
+    """MJCF text of the scene. shape="p2p" with p2p=p2p_bounds(pool): Play2Perfect's handle-and-head object body
+    (p2p_body) at the pool's largest sizes, whose per-world sizes the engine sets. The base joints are named base_<x|y|z|rx|ry|rz>, their servos base_a<...>, the object
     body, joint and geom `obj`, the palm site `grasp_site` (from the published model). With arm="iiwa14" the hand
     sits on the flange of a KUKA iiwa 14 (joints joint1..7, servos actuator1..7) in place of the servo base.
     hand: "shadow" (Menagerie's right Shadow hand) or "sharpa" (Play2Perfect's left Sharpa hand). visual: the same
@@ -161,7 +258,7 @@ def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_col
     if hand == "sharpa":
         return _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, kv_lin, kp_rot, kv_rot,
                                lin_range, rot_range, obj_first, shape, half_y, half_z, arm, arm_x, arm_z, cone,
-                               obj_solimp, arm_table, visual)
+                               obj_solimp, arm_table, visual, p2p)
     root = ET.parse(HAND_XML).getroot()
     comp = root.find("compiler")
     comp.attrib.pop("meshdir", None)
@@ -207,11 +304,12 @@ def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_col
     wb.remove(hand)
     return _finish(root, wb, hand, (FLANGE, "1 0 0 0"), MOUNT_QUAT, mu, kp_lin, kv_lin, kp_rot, kv_rot, lin_range,
                    rot_range, obj_first, shape, half, half_y, half_z, mass, arm, arm_x, arm_z, obj_solimp, arm_table,
-                   visual)
+                   visual, p2p)
 
 
 def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, kv_lin, kp_rot, kv_rot, lin_range,
-                    rot_range, obj_first, shape, half_y, half_z, arm, arm_x, arm_z, cone, obj_solimp, arm_table, visual):
+                    rot_range, obj_first, shape, half_y, half_z, arm, arm_x, arm_z, cone, obj_solimp, arm_table, visual,
+                    p2p=None):
     meta = json.loads(SHARPA_META.read_text())
     root = ET.parse(SHARPA_XML).getroot()
     comp = root.find("compiler")
@@ -245,11 +343,11 @@ def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, 
     wb.remove(hand)
     return _finish(root, wb, hand, (meta["mount_pos"], meta["mount_quat"]), meta["floating_quat"], mu, kp_lin, kv_lin,
                    kp_rot, kv_rot, lin_range, rot_range, obj_first, shape, half, half_y, half_z, mass, arm, arm_x,
-                   arm_z, obj_solimp, arm_table, visual)
+                   arm_z, obj_solimp, arm_table, visual, p2p)
 
 
 def _finish(root, wb, hand, mount, floating_quat, mu, kp_lin, kv_lin, kp_rot, kv_rot, lin_range, rot_range, obj_first,
-            shape, half, half_y, half_z, mass, arm, arm_x, arm_z, obj_solimp, arm_table, visual):
+            shape, half, half_y, half_z, mass, arm, arm_x, arm_z, obj_solimp, arm_table, visual, p2p=None):
     """The parts both hands share: the arm or the servo base, the table, the object and the base servos."""
     if arm:
         assert arm == "iiwa14", arm
@@ -275,12 +373,20 @@ def _finish(root, wb, hand, mount, floating_quat, mu, kp_lin, kv_lin, kp_rot, kv
                             f'contype="0" conaffinity="{7 if arm_table else 3}" rgba="0.75 0.77 0.8 1"/>'))
     wb.append(top)
     # obj_first: the cube's free joint leads the state (qpos 0:7), as NablaPO's world model requires
+    if shape == "p2p":
+        assert p2p is not None and not obj_first, "shape p2p: needs p2p bounds, not with obj_first"
+        wb.append(ET.fromstring(p2p_body(p2p, mu, obj_solimp)))
+        return _actuators(root, arm, kp_lin, kv_lin, kp_rot, kv_rot, lin_range, rot_range)
     geom, rest_z = obj_geom(shape, half, half_y, half_z)
     (wb.append if not obj_first else (lambda el: wb.insert(0, el)))(ET.fromstring(
         f'<body name="obj" pos="0 0 {rest_z}"><freejoint name="obj"/><geom name="obj" {geom} '
         f'mass="{mass}" condim="3" friction="{mu} 0.005 0.0001" contype="2" '
         f'conaffinity="1" rgba="0.2 0.5 0.85 1"'
         + (f' priority="1" solimp="{obj_solimp.replace(",", " ")}"' if obj_solimp else '') + '/></body>'))
+    return _actuators(root, arm, kp_lin, kv_lin, kp_rot, kv_rot, lin_range, rot_range)
+
+
+def _actuators(root, arm, kp_lin, kv_lin, kp_rot, kv_rot, lin_range, rot_range):
     act = root.find("actuator")
     for (n, typ, _), r in zip(() if arm else BASE, tuple(lin_range) + tuple(rot_range)):
         lin = typ == "slide"
