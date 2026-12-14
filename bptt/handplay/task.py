@@ -41,6 +41,10 @@ class HandplayConfig(BenchConfig):
                        choices=("", "p2p"), bitwise=True)
     obj_per_type: int = opt(100, "objects: pool objects per distribution (Play2Perfect: 100 x 12 = 1,200)", min=1,
                             bitwise=True)
+    obj_kp_reward: str = opt("scaled", "objects: the reward and success keypoints, scaled per world to the object "
+                             "(the box corners of its scale x 0.04 x 0.75, the keypoints P2P observes) or fixed "
+                             "(Play2Perfect's default config, fixed_size_keypoint_reward: one 0.141 x 0.030 x 0.027 box "
+                             "x 0.75 for every object)", choices=("scaled", "fixed"), bitwise=True)
     obj_cyl: bool = opt(True, "objects: keep the cylinder-handle objects (else only cuboid handles)", bitwise=True)
     kp_len: float = opt(0.0, "keypoint distance from the object centre along each axis, m (0: half * kp_scale)",
                         bitwise=True)

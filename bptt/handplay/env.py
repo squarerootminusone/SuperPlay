@@ -17,6 +17,23 @@ from . import scene
 
 F32 = jnp.float32
 KP = np.array([[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]], np.float32)   # keypoint directions (a tetrahedron)
+def mat2quat(R):
+    """(B, 3, 3) rotation matrices -> (B, 4) unit quaternions w x y z with w >= 0 (Shepperd's method)."""
+    t = R[:, 0, 0] + R[:, 1, 1] + R[:, 2, 2]
+    cands = jnp.stack([
+        jnp.stack([1 + t, R[:, 2, 1] - R[:, 1, 2], R[:, 0, 2] - R[:, 2, 0], R[:, 1, 0] - R[:, 0, 1]], -1),
+        jnp.stack([R[:, 2, 1] - R[:, 1, 2], 1 + R[:, 0, 0] - R[:, 1, 1] - R[:, 2, 2], R[:, 0, 1] + R[:, 1, 0],
+                   R[:, 0, 2] + R[:, 2, 0]], -1),
+        jnp.stack([R[:, 0, 2] - R[:, 2, 0], R[:, 0, 1] + R[:, 1, 0], 1 - R[:, 0, 0] + R[:, 1, 1] - R[:, 2, 2],
+                   R[:, 1, 2] + R[:, 2, 1]], -1),
+        jnp.stack([R[:, 1, 0] - R[:, 0, 1], R[:, 0, 2] + R[:, 2, 0], R[:, 1, 2] + R[:, 2, 1],
+                   1 - R[:, 0, 0] - R[:, 1, 1] + R[:, 2, 2]], -1)], 1)          # (B, 4 candidates, 4)
+    k = jnp.argmax(jnp.stack([t, R[:, 0, 0], R[:, 1, 1], R[:, 2, 2]], -1), -1)
+    q = jnp.take_along_axis(cands, k[:, None, None], 1)[:, 0]
+    q = q / jnp.linalg.norm(q, axis=-1, keepdims=True)
+    return q * jnp.where(q[:, :1] < 0, -1.0, 1.0)
+
+
 KP_P2P = np.array([[1, 1, 1], [1, 1, -1], [-1, -1, 1], [-1, -1, -1]], np.float32)   # Play2Perfect's KEYPOINT_CORNERS
 
 
@@ -168,6 +185,7 @@ class HandPlay(Spec):
             pool = dict(P=P, blk=blk, inert=inert, rest_z=P["rest_z"].astype(np.float32),
                         scale=P["scale"].astype(np.float32),
                         kp_obs=(0.75 * p2p_objects.OBJECT_BASE_SIZE * P["scale"][:, None, :] * KP_P2P[None]).astype(np.float32),
+                        kp_scaled=cfg.obj_kp_reward == "scaled",
                         cache={})
         models = None if self.sizes is None else scene.sized_models(m, self.sizes, cfg.mass, cfg.inertia != "fixed")
         self._c = dict(L=L, site0=site0.astype(np.float32), palm_normal=site_mat, lo=lo, hi=hi, dscale=dscale,
@@ -194,8 +212,19 @@ class HandPlay(Spec):
         b = self.consts(env)["L"]["obj_body"]
         return F.xpos[:, b], F.xmat[:, b]
 
-    def obj_kp(self, env, F):
+    def kp_world(self, env, oid):
+        """(B, 4, 3) reward keypoint offsets per world (task.obj_kp_reward=scaled: the object's), or None: c["kp"]."""
+        pool = self.consts(env)["pool"]
+        if pool is None or not pool["kp_scaled"]:
+            return None
+        return jnp.asarray(pool["kp_obs"])[jax.lax.stop_gradient(oid).astype(jnp.int32)]
+
+    def obj_kp(self, env, F, s=None):
         p, R = self.obj_pose(env, F)
+        ko = self.kp_world(env, s.aux["oid"]) if s is not None and "oid" in s.aux else None
+        if ko is not None:
+            return p[:, None, :] + jnp.einsum("bij,bkj->bki", R, ko)
+        assert self.consts(env)["pool"] is None or not self.consts(env)["pool"]["kp_scaled"], "obj_kp: the state's oid"
         return p[:, None, :] + jnp.einsum("bij,kj->bki", R, jnp.asarray(self.consts(env)["kp"]))
 
     def tips(self, env, F):
@@ -205,7 +234,7 @@ class HandPlay(Spec):
 
     def errors(self, env, s, F):
         """Per world: mean and max keypoint distance to the goal, position error (m), rotation error (rad)."""
-        kp = self.obj_kp(env, F)
+        kp = self.obj_kp(env, F, s)
         d = norm(kp - s.aux["goal_kp"].reshape(-1, 4, 3))
         p, R = self.obj_pose(env, F)
         Rg = s.aux["goal_R"].reshape(-1, 3, 3)
@@ -261,7 +290,9 @@ class HandPlay(Spec):
         ang = rnd.uniform((B,), math.radians(cfg.goal_angle_min), math.radians(cfg.goal_angle_max))
         R0 = rodrigues(jnp.broadcast_to(jnp.asarray([0.0, 0.0, 1.0], F32), (B, 3)), yaw)
         Rg = rodrigues(ax, ang) @ R0
-        gkp = gpos[:, None, :] + jnp.einsum("bij,kj->bki", Rg, jnp.asarray(c["kp"]))
+        ko = self.kp_world(env, extra["oid"]) if "oid" in extra else None
+        gkp = (gpos[:, None, :] + jnp.einsum("bij,bkj->bki", Rg, ko) if ko is not None
+               else gpos[:, None, :] + jnp.einsum("bij,kj->bki", Rg, jnp.asarray(c["kp"])))
         aux = {"tgt": tgt, "goal_pos": gpos, "goal_R": Rg.reshape(B, 9), "goal_kp": gkp.reshape(B, 12),
                "goal_angle": ang, "tipc": jnp.zeros((B, 5), F32), "hold": zero, "succ": zero, "lifted": zero,
                "regrasp": zero, "rest_z": rest, **extra}
@@ -300,7 +331,7 @@ class HandPlay(Spec):
         op, oR = self.obj_pose(env, F)
         palm = F.site_xpos(L["palm_site"])
         ov = L["obj_v"]
-        kp = self.obj_kp(env, F)
+        kp = self.obj_kp(env, F, s)
         held = s.qpos @ jnp.asarray(c["read"]).T
         # several sizes: the policy also sees the box's half extents (in the box's frame, in units of 10 cm)
         size = {"obj_size": 10.0 * s.aux["osize"]} if c["sizes"] is not None and self.cfg.size_obs else {}
@@ -311,7 +342,12 @@ class HandPlay(Spec):
             k_obj = op[:, None, :] + jnp.einsum("bij,bkj->bki", oR, ko)
             k_goal = s.aux["goal_pos"][:, None, :] + jnp.einsum("bij,bkj->bki", Rg, ko)
             size = {"obj_scale": jnp.asarray(c["pool"]["scale"])[oid], "kp_obs_rel": (k_obj - palm[:, None]).reshape(-1, 12),
-                    "kp_obs_err": (k_goal - k_obj).reshape(-1, 12)}
+                    "kp_obs_err": (k_goal - k_obj).reshape(-1, 12),
+                    # Play2Perfect's actor fields in its own forms (ObsCfg.obs_list): prev_action_targets, palm_pos,
+                    # palm_rot, object_rot (quaternions; P2P orders them x y z w), fingertip_pos_rel_palm
+                    "p2p_targets": s.aux["tgt"], "p2p_palm_pos": palm,
+                    "p2p_palm_rot": mat2quat(F.site_xmat(L["palm_site"])), "p2p_obj_rot": mat2quat(oR),
+                    "p2p_tips_palm": (self.tips(env, F) - palm[:, None, :]).reshape(-1, 15)}
         return {"hand_q": s.qpos[:, hq], "hand_v": 0.1 * s.qvel[:, hv], "tgt_err": s.aux["tgt"] - held,
                 "obj_rel": op - palm, "obj_z": op[:, 2:3], "obj_R": oR[:, :, :2].reshape(-1, 6),
                 "obj_v": jnp.concatenate([s.qvel[:, ov:ov + 3], 0.1 * s.qvel[:, ov + 3:ov + 6]], -1),

@@ -310,19 +310,35 @@ def main():
             u0 = jnp.asarray(uu, RD)
             g = np.asarray(jax.jit(jax.grad(f))(u0), np.float64)
             fj = jax.jit(f)
-            errs = []
+            errs, side, kink = [], [], []
             for _ in range(4):
                 dvec = rng.normal(size=tk.nu)
                 dvec /= np.linalg.norm(dvec)
                 h = 1e-6 if fp64 else 1e-3
-                fd = (float(fj(u0 + h * dvec)) - float(fj(u0 - h * dvec))) / (2 * h)
+                f0, fp_, fm = float(fj(u0)), float(fj(u0 + h * dvec)), float(fj(u0 - h * dvec))
+                fd = (fp_ - fm) / (2 * h)
+                fwd, bwd = (fp_ - f0) / h, (f0 - fm) / h      # one-sided slopes: unequal at a kink
                 an = float(g @ dvec)
+                sc = max(abs(fwd), abs(bwd), abs(an), 1e-9)
                 errs.append(abs(an - fd) / max(abs(fd), abs(an), 1e-9))
+                k = abs(fwd - bwd) / sc > 1e-3                 # (smooth: |fwd - bwd| ~ h |f''| << 1e-3 |f'|)
+                kink.append(bool(k))
+                side.append(min(abs(an - fwd), abs(an - bwd)) / sc)
             gres.append({"world": int(i), "dist": None if dists is None else int(dists[i]),
-                         "rel_err": [float(x) for x in errs], "gnorm": float(np.linalg.norm(g))})
+                         "rel_err": [float(x) for x in errs], "kink": kink, "rel_err_one_sided": [float(x) for x in side],
+                         "gnorm": float(np.linalg.norm(g))})
         summ["grad"] = {"states": len(gres), "rel_err_median": float(np.median([e for r in gres for e in r["rel_err"]])),
                         "rel_err_max": float(np.max([e for r in gres for e in r["rel_err"]])),
-                        "pass_1e-3": int(sum(max(r["rel_err"]) < 1e-3 for r in gres)), "rows": gres}
+                        "pass_1e-3": int(sum(max(r["rel_err"]) < 1e-3 for r in gres)),
+                        "smooth_dirs": int(sum(not k for r in gres for k in r["kink"])),
+                        "kink_dirs": int(sum(k for r in gres for k in r["kink"])),
+                        "smooth_rel_err_max": max([e for r in gres for e, k in zip(r["rel_err"], r["kink"]) if not k],
+                                                  default=None),
+                        "smooth_rel_err_median": (float(np.median(_sm)) if (_sm := [e for r in gres for e, k in
+                                                  zip(r["rel_err"], r["kink"]) if not k]) else None),
+                        "kink_one_sided_max": max([e for r in gres for e, k in zip(r["rel_err_one_sided"], r["kink"])
+                                                   if k], default=None),
+                        "rows": gres}
     if a.cdump:
         summ["contacts"] = cstat
     if a.dump:
