@@ -134,7 +134,8 @@ def render(a):
                 continue
             gq = np.zeros(9)
             mujoco.mju_quat2Mat(gq, mm.geom_quat[g])
-            out_.append((int(mm.geom_type[g]), np.array(mm.geom_size[g]), np.array(mm.geom_pos[g]), gq.reshape(3, 3)))
+            out_.append((int(mm.geom_type[g]), np.array(mm.geom_size[g]), np.array(mm.geom_pos[g]), gq.reshape(3, 3),
+                         tuple(float(x) for x in mm.geom_rgba[g])))
         return out_
     cam = mujoco.MjvCamera()
     cam.type = mujoco.mjtCamera.mjCAMERA_FREE
@@ -155,17 +156,17 @@ def render(a):
         x = q0 + (f / S) * (q1 - q0)
         x[oq:oq + 4] /= np.linalg.norm(x[oq:oq + 4])
         return x
-    m_base = m
+    # Play2Perfect's objects: one renderer on the base model (a second renderer in one process draws garbage), its
+    # build-size object hidden, and each episode's own object geoms added to the scene at the body's pose
+    own = (out / "model_e0.mjb").exists()
+    if own:
+        for g in range(m.ngeom):
+            if int(m.geom_bodyid[g]) == ob:
+                m.geom_rgba[g, 3] = 0.0
     for e in range(q.shape[1]):
         me = out / f"model_e{e}.mjb"
-        if me.exists():                                # Play2Perfect's objects: this episode's object
-            m = mujoco.MjModel.from_binary_path(str(me))
-            m.vis.global_.offheight, m.vis.global_.offwidth = H, W
-            r = mujoco.Renderer(m, H, W)
-            data = mujoco.MjData(m)
-        elif m is not m_base:
-            m = m_base
-        geoms, kp = ghost(m), kp_all[e]
+        geoms = ghost(mujoco.MjModel.from_binary_path(str(me)) if me.exists() else m)
+        kp = kp_all[e]
         steps = q.shape[0] - 1
         if a.after is not None and succ[-1, e] > 0:    # stop the clip a.after seconds after the first success
             steps = min(steps, int(np.argmax(succ[:, e] > 0)) + 1 + int(round(a.after * fps)))
@@ -180,10 +181,12 @@ def render(a):
             mujoco.mj_forward(m, data)
             r.update_scene(data, cam)
             done = t >= S and succ[t // S - 1, e] > 0
-            for gtype, gsize, gp, gmat in geoms:
+            p, R = np.array(data.xpos[ob]), np.array(data.xmat[ob]).reshape(3, 3)
+            for gtype, gsize, gp, gmat, rgba in geoms:
+                if own:
+                    add_geom(r.scene, gtype, gsize, p + R @ gp, R @ gmat, rgba[:3] + (1.0,))
                 add_geom(r.scene, gtype, gsize, gpos[e] + gR[e] @ gp, gR[e] @ gmat,
                          (0.2, 0.9, 0.3, 0.45) if done else (1.0, 1.0, 1.0, 0.3))
-            p, R = np.array(data.xpos[ob]), np.array(data.xmat[ob]).reshape(3, 3)
             for k, c in enumerate(COLORS):
                 add_geom(r.scene, mujoco.mjtGeom.mjGEOM_SPHERE, [0.007] * 3, p + R @ kp[k], eye, c + (1.0,))
                 add_geom(r.scene, mujoco.mjtGeom.mjGEOM_SPHERE, [0.009] * 3, gpos[e] + gR[e] @ kp[k], eye, c + (0.5,))
