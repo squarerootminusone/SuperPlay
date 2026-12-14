@@ -52,6 +52,8 @@ def main():
                     "much (random, qpos and qvel): the comparison's floor (0: off)")
     ap.add_argument("--free", type=float, default=0.0, help="each step from the object put at z = 0.5 m, at rest "
                     "linearly and spinning at this many rad/s (std per axis): free flight, no contacts (dynamics alone)")
+    ap.add_argument("--boxdims", default="", help="with --cube: the box's half extents 'x,y,z' (m), compiled into the "
+                    "build (no per-world fields)")
     ap.add_argument("--dists", default="", help="only these pool distributions, comma separated (default all)")
     ap.add_argument("--iters", type=int, default=50, help="solver iterations of both simulators (engine and MuJoCo)")
     ap.add_argument("--mjinvw", default="own", choices=("own", "build"),
@@ -71,6 +73,9 @@ def main():
     kw = dict(cone="pyramidal", timestep=a.timestep, control_dt=a.control_dt, goal_angle_min=0.0, goal_angle_max=180.0, invweight=a.invweight)
     if a.arm:
         kw.update(arm="iiwa14", arm_table=True, arm_x=-1.1)
+    if a.cube and a.boxdims:
+        hx, hy, hz = (float(x) for x in a.boxdims.split(","))
+        kw.update(half=hx, half_y=hy, half_z=hz)
     if a.sizes:
         kw.update(sizes=a.sizes, inertia="body")
     elif not a.cube:
