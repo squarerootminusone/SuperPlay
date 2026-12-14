@@ -2,7 +2,10 @@
 # provides nvcc 12.9 and g++ 14 for the engine's build.
 export HP_ROOT=/iopsstor/scratch/cscs/paulmist/p2p-adapt-20261212
 export HP_CODE=${HP_CODE:-$HP_ROOT/repro/bptt}
-export HP_ENGINE=${HP_ENGINE:-$HP_ROOT/engines/NablaEngine-hs}
+# The engine setup.sh clones and patches ($HP_ROOT/NablaEngine); the 12 Dec root also holds a hand-made copy with
+# patch 0101, engines/NablaEngine-hs, which its runs used and which stays the default where it exists.
+_hs=$HP_ROOT/engines/NablaEngine-hs; [ -d $_hs ] || _hs=$HP_ROOT/NablaEngine
+export HP_ENGINE=${HP_ENGINE:-$_hs}
 export PATH=$HP_ROOT/venv/bin:$PATH
 export NVCC=$(command -v nvcc)
 export PYTHONPATH=$HP_CODE:$HP_ENGINE/src

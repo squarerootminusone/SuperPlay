@@ -355,7 +355,23 @@ def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, 
             g.set("conaffinity", "1" if self_collide else "0")
             g.set("rgba", "0.85 0.6 0.35 1")
             g.set("group", "3" if visual else "0")
+    # The engine reads its tendon-actuator table without checking that there is one: with no tendon actuator (the
+    # Sharpa has none, the Shadow four) k_post reads address 0 (round a16, compute-sanitizer). A fixed tendon on an
+    # inert pad joint with one weak servo avoids it; env.py gives that servo no action (dscale 0). Ported from 70d7a3f.
+    ten = root.find("tendon")
+    if ten is None:
+        ten = ET.SubElement(root, "tendon")
+    fx = ET.SubElement(ten, "fixed", name="pad_t")
+    ET.SubElement(fx, "joint", joint="pad0", coef="1")
+    ET.SubElement(root.find("actuator"), "position", name="pad_ta", tendon="pad_t", kp="1", ctrlrange="-0.001 0.001")
     wb.remove(hand)
+    # Inert slide joints (no shape, no force, gravity compensated) bring the model to 36 DoF, as every Shadow scene
+    # (the size tested to run). The first carries that tendon. layout() leaves them out of the policy's inputs.
+    nv = 22 + (7 if arm else 6) + 6
+    for k in range(max(1, 36 - nv)):
+        b = ET.SubElement(wb, "body", name=f"pad{k}", pos=f"0 0 {-0.5 - 0.1 * k}", gravcomp="1")
+        ET.SubElement(b, "joint", name=f"pad{k}", type="slide", axis="0 0 1", damping="1", armature="0.01")
+        ET.SubElement(b, "inertial", pos="0 0 0", mass="0.01", diaginertia="1e-5 1e-5 1e-5")
     return _finish(root, wb, hand, (meta["mount_pos"], meta["mount_quat"]), meta["floating_quat"], mu, kp_lin, kv_lin,
                    kp_rot, kv_rot, lin_range, rot_range, obj_first, shape, half, half_y, half_z, mass, arm, arm_x,
                    arm_z, obj_solimp, arm_table, visual, p2p)
@@ -428,8 +444,9 @@ def layout(m):
         else:
             read[i, m.jnt_qposadr[m.actuator_trnid[i, 0]]] = 1.0
     oj = jid("obj")
-    hand_q = np.array([m.jnt_qposadr[j] for j in range(m.njnt) if j != oj], np.int32)
-    hand_v = np.array([m.jnt_dofadr[j] for j in range(m.njnt) if j != oj], np.int32)
+    pad = {j for j in range(m.njnt) if (mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_JOINT, j) or "").startswith("pad")}
+    hand_q = np.array([m.jnt_qposadr[j] for j in range(m.njnt) if j != oj and j not in pad], np.int32)
+    hand_v = np.array([m.jnt_dofadr[j] for j in range(m.njnt) if j != oj and j not in pad], np.int32)
     sharpa = bid("left_index_DP") >= 0                 # which hand: the tips and their pad offsets
     tips = json.loads(SHARPA_META.read_text())["tips"] if sharpa else TIPS
     tip_offset = json.loads(SHARPA_META.read_text())["tip_offset"] if sharpa else TIP_OFFSET

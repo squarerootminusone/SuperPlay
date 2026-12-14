@@ -68,7 +68,9 @@ def main():
     ap.add_argument("--ccd_iters", type=int, default=0, help="task.ccd_iters (GJK/EPA iterations, both simulators)")
     ap.add_argument("--grad_ref_tight", action="store_true", help="also central differences of the same engine built "
                     "with a tight GJK/EPA (1e-12, 200 iterations): a smooth direction that fails against its own build "
-                    "but passes against the tight one is the default tolerance's slope error (pass_vs_tight)")
+                    "but passes against the tight one is the default tolerance's slope error (pass_vs_tight). The "
+                    "tight build runs in a child process: the engine holds one model per process (jax_ffi's _STATE)")
+    ap.add_argument("--tight_worker", default="", help=argparse.SUPPRESS)   # internal: the child of --grad_ref_tight
     ap.add_argument("--penetrate", action="store_true", help="each step from the object level with its head 3 mm into "
                     "the table, at rest (with --switch_off head: the narrow phase must give no head contact)")
     ap.add_argument("--switch_off", default="", choices=("", "head"), help="switch the head geom off in every world "
@@ -94,6 +96,8 @@ def main():
     if not a.invweight:
         a.invweight = "model" if (a.cube or a.sizes) else "per_world"
     kw = dict(ccd_tol=a.ccd_tol, ccd_iters=a.ccd_iters, nativeccd=bool(a.nativeccd), cone="pyramidal", timestep=a.timestep, control_dt=a.control_dt, goal_angle_min=0.0, goal_angle_max=180.0, invweight=a.invweight)
+    if a.tight_worker:
+        kw.update(ccd_tol=1e-12, ccd_iters=200)
     if a.arm:
         kw.update(arm="iiwa14", arm_table=True, arm_x=-1.1)
     if a.cube and a.shape:
@@ -113,6 +117,8 @@ def main():
     L = c["L"]
     m0 = tk.original
     RD = np.float64 if fp64 else np.float32
+    if a.tight_worker:
+        return _tight_worker(a.tight_worker, tk, jax, jnp, RD)
 
     # worlds: --per objects of every distribution (or B cube worlds)
     if a.cube or a.sizes:
@@ -347,16 +353,34 @@ def main():
             res[f"err_{w:g}"] = abs(an - sl_) / max(abs(an), abs(sl_), 1e-9)
         res["err"] = min(res["err_1e-05"], res["err_0.0001"])
         return res
-    tk2 = None
-    if a.grad and grad_states and a.grad_ref_tight:   # the same scene with a tight GJK/EPA: the reference forward
-        tk2 = HandplayTask(dataclasses.replace(cfg, ccd_tol=1e-12, ccd_iters=200)).make_env().task
-        assert int(tk2._com_words) == int(tk._com_words)
     if a.grad and grad_states:
         key = jax.random.PRNGKey(11)
         wq = jax.random.normal(key, (tk.nq,), RD)
         wv = 0.1 * jax.random.normal(jax.random.fold_in(key, 1), (tk.nv,), RD)
         sel = grad_states[:: max(1, len(grad_states) // a.grad)][:a.grad]
-        for (qq, vv, uu, i) in sel:
+        h = 1e-6 if fp64 else 1e-3
+        dvecs = np.zeros((len(sel), 4, tk.nu))       # drawn up front (the same draws, in the same order, as before)
+        for si, (qq, vv, uu, i) in enumerate(sel):
+            free_u = (np.asarray(uu) > np.asarray(lo) + 1e-9) & (np.asarray(uu) < np.asarray(hi) - 1e-9)
+            for di in range(4):
+                dvec = rng.normal(size=tk.nu)
+                if a.grad_free:      # only the controls inside their range (a clamped one is a kink at u itself)
+                    dvec = dvec * free_u
+                dvecs[si, di] = dvec / np.linalg.norm(dvec)
+        fd_tight = None
+        if a.grad_ref_tight:   # central differences of the tight build (GJK/EPA 1e-12, 200 iterations), own process
+            import subprocess
+            import tempfile
+            with tempfile.TemporaryDirectory() as tmp:
+                req = os.path.join(tmp, "req.npz")
+                np.savez(req, q=np.stack([x[0] for x in sel]), v=np.stack([x[1] for x in sel]),
+                         u=np.stack([x[2] for x in sel]), i=np.asarray([x[3] for x in sel]), dvec=dvecs, h=h,
+                         wq=np.asarray(wq), wv=np.asarray(wv), com=np.asarray(com), warm=np.asarray(warm0),
+                         fr=np.asarray(fr), iters=a.iters, n_sub=n_sub)
+                subprocess.run([sys.executable, str(Path(__file__).resolve()), *sys.argv[1:], "--tight_worker", req],
+                               check=True)
+                fd_tight = np.load(os.path.join(tmp, "req_out.npz"))["fd"]
+        for si, (qq, vv, uu, i) in enumerate(sel):
             Q = jnp.broadcast_to(jnp.asarray(qq, RD), (B, tk.nq))
             V = jnp.broadcast_to(jnp.asarray(vv, RD), (B, tk.nv))
 
@@ -371,20 +395,10 @@ def main():
             u0 = jnp.asarray(uu, RD)
             g = np.asarray(jax.jit(jax.grad(f))(u0), np.float64)
             fj = jax.jit(f)
-            if tk2 is not None:
-                def f2(u):
-                    U = jnp.broadcast_to(u, (B, tk.nu))
-                    out = tk2._ffi.step(Q, V, warm0, U, fr, com, iterations=a.iters, substeps=n_sub)
-                    return jnp.sum(out[0][i] * wq) + jnp.sum(out[1][i] * wv)
-                fj2 = jax.jit(f2)
             errs, side, kink, status, tight = [], [], [], [], []
             free_u = (np.asarray(uu) > np.asarray(lo) + 1e-9) & (np.asarray(uu) < np.asarray(hi) - 1e-9)
-            for _ in range(4):
-                dvec = rng.normal(size=tk.nu)
-                if a.grad_free:      # only the controls inside their range (a clamped one is a kink at u itself)
-                    dvec = dvec * free_u
-                dvec /= np.linalg.norm(dvec)
-                h = 1e-6 if fp64 else 1e-3
+            for di in range(4):
+                dvec = dvecs[si, di]
                 f0, fp_, fm = float(fj(u0)), float(fj(u0 + h * dvec)), float(fj(u0 - h * dvec))
                 fd = (fp_ - fm) / (2 * h)
                 fwd, bwd = (fp_ - f0) / h, (f0 - fm) / h      # one-sided slopes: unequal at a kink
@@ -394,8 +408,8 @@ def main():
                 k = abs(fwd - bwd) / sc > 1e-3                 # (smooth: |fwd - bwd| ~ h |f''| << 1e-3 |f'|)
                 kink.append(bool(k))
                 status.append("pass" if errs[-1] <= 1e-3 else "fail")
-                if tk2 is not None:   # the default build's gradient against central differences of the tight build
-                    fd2 = (float(fj2(u0 + h * dvec)) - float(fj2(u0 - h * dvec))) / (2 * h)
+                if fd_tight is not None:   # the default build's gradient against central differences of the tight build
+                    fd2 = float(fd_tight[si, di])
                     tight.append(abs(an - fd2) / max(abs(fd2), abs(an), 1e-9))
                     if status[-1] == "fail" and not k and tight[-1] <= 1e-3:
                         status[-1] = "pass_vs_tight"    # the default GJK/EPA's own slope error, not the gradient's
@@ -527,6 +541,33 @@ def main():
                      ({"grad": {k: v for k, v in summ["grad"].items() if k != "rows"}} if "grad" in summ else {})),
           flush=True)
     return 0
+
+
+def _tight_worker(req, tk, jax, jnp, RD):
+    """The child of --grad_ref_tight: this process holds only the tight build. Central differences of the parent's
+    scalar (same states, worlds, directions and step) through it, written next to the request."""
+    r = np.load(req)
+    com, warm0, fr = (jnp.asarray(r[k], RD) for k in ("com", "warm", "fr"))
+    assert com.shape[1] == int(tk._com_words), (com.shape, int(tk._com_words))
+    B, h, wq, wv = com.shape[0], float(r["h"]), jnp.asarray(r["wq"], RD), jnp.asarray(r["wv"], RD)
+    iters, n_sub = int(r["iters"]), int(r["n_sub"])
+    fd = np.zeros(r["dvec"].shape[:2])
+    for si in range(len(r["i"])):
+        Q = jnp.broadcast_to(jnp.asarray(r["q"][si], RD), (B, tk.nq))
+        V = jnp.broadcast_to(jnp.asarray(r["v"][si], RD), (B, tk.nv))
+        i = int(r["i"][si])
+
+        def f2(u, Q=Q, V=V, i=i):
+            out = tk._ffi.step(Q, V, warm0, jnp.broadcast_to(u, (B, tk.nu)), fr, com, iterations=iters,
+                               substeps=n_sub)
+            return jnp.sum(out[0][i] * wq) + jnp.sum(out[1][i] * wv)
+        fj2 = jax.jit(f2)
+        u0 = jnp.asarray(r["u"][si], RD)
+        for di in range(fd.shape[1]):
+            d = jnp.asarray(r["dvec"][si, di], RD)
+            fd[si, di] = (float(fj2(u0 + h * d)) - float(fj2(u0 - h * d))) / (2 * h)
+    np.savez(req.replace(".npz", "_out.npz"), fd=fd)
+    print(json.dumps(dict(tight_worker=len(r["i"]))), flush=True)
 
 
 if __name__ == "__main__":
