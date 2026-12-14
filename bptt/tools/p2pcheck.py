@@ -39,6 +39,8 @@ def main():
     ap.add_argument("--grad", type=int, default=8)
     ap.add_argument("--timestep", type=float, default=0.02 / 3)
     ap.add_argument("--seed", type=int, default=3)
+    ap.add_argument("--invweight", default="model", help="task.invweight (model, per_world, per_world_mass)")
+    ap.add_argument("--arm", action="store_true", help="the hand on the KUKA arm (links touching the table)")
     a = ap.parse_args()
     fp64 = os.environ.get("DK_FP64", "1").strip() not in ("", "0")
     import jax
@@ -50,7 +52,9 @@ def main():
     from handplay.task import HandplayConfig, HandplayTask
     from nablaengine.envs.env import TaskState
 
-    kw = dict(cone="pyramidal", timestep=a.timestep, goal_angle_min=0.0, goal_angle_max=180.0)
+    kw = dict(cone="pyramidal", timestep=a.timestep, goal_angle_min=0.0, goal_angle_max=180.0, invweight=a.invweight)
+    if a.arm:
+        kw.update(arm="iiwa14", arm_table=True, arm_x=-1.1)
     if not a.cube:
         kw.update(objects="p2p", obj_cyl=bool(a.cyl))
     cfg = dataclasses.replace(HandplayConfig(), **kw)
@@ -143,7 +147,7 @@ def main():
             x = R[k][mask]
             out[k] = [float(np.median(x)), float(np.percentile(x, 99)), float(x.max())] if x.size else None
         return out
-    summ = {"fp64": fp64, "timestep": a.timestep, "n_sub": n_sub, "worlds": B, "steps": a.steps,
+    summ = {"fp64": fp64, "invweight": a.invweight, "arm": a.arm, "timestep": a.timestep, "n_sub": n_sub, "worlds": B, "steps": a.steps,
             "all": stats(np.ones_like(R["cls"], bool)), "table": stats(R["cls"] == 1), "hand": stats(R["cls"] == 2)}
     if dists is not None:
         summ["per_dist"] = {int(d): {"all": stats(np.broadcast_to((dists == d)[:, None], R["cls"].shape)),
