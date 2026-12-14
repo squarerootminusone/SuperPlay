@@ -19,6 +19,7 @@ p.add_argument("--out", required=True)
 p.add_argument("--num-envs", type=int, default=256)
 p.add_argument("--pre", type=int, default=420)
 p.add_argument("--hold", type=int, default=360)
+p.add_argument("--assets-per-type", type=int, default=8, help="distinct objects per shape type (published: 100); fewer shortens startup")
 p.add_argument("--checkpoint", default="pretrained_policy/model.pth")
 args = p.parse_args()
 sys.path.insert(0, str(Path.cwd()))
@@ -52,6 +53,7 @@ cfg.scene.num_envs = n
 cfg.sim.device = "cuda:0"
 for k, v in EVAL_DR_OFF_OVERRIDES.items():
     _set_attr_path(cfg, k, v)
+cfg.assets.num_assets_per_type = args.assets_per_type
 cfg.episode_length_s = 600.0                           # no time-limit reset inside the test
 env = _instantiate_env(TASK, cfg)
 agent_cfg = _configure_agent(TASK, AGENT, rl_device="cuda:0", num_envs=n, deterministic=True, games=10 ** 9,
