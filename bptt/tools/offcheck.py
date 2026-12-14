@@ -15,7 +15,7 @@ S = np.load(d / "states.npz")
 pn = json.loads((d / "pairs.json").read_text())["pnames"]
 cpair = np.asarray(S["cpair"])                    # (steps, worlds, maxcon): pair index, -1 empty
 W = cpair.shape[1]
-obj_names = ("obj_hbox", "obj_hcyl", "obj_head")
+obj_names = ("obj_handle", "obj_hcyl", "obj_head")
 rows, off_hits, on_counts = [], 0, {g: 0 for g in obj_names}
 off_worlds = {g: 0 for g in obj_names}
 for i in range(W):
