@@ -42,6 +42,8 @@ def main():
     ap.add_argument("--invweight", default="model", help="task.invweight (model, per_world, per_world_mass)")
     ap.add_argument("--arm", action="store_true", help="the hand on the KUKA arm (links touching the table)")
     ap.add_argument("--sizes", default="", help="boxes through the per-world object path (task.sizes, mm), not p2p")
+    ap.add_argument("--cdump", type=int, default=0, help="contact comparison per pair (use with --timestep 0.02: "
+                    "one substep, so both contact sets belong to the start state); N detailed mismatches kept")
     ap.add_argument("--dists", default="", help="only these pool distributions, comma separated (default all)")
     ap.add_argument("--iters", type=int, default=50, help="solver iterations of both simulators (engine and MuJoCo)")
     ap.add_argument("--mjinvw", default="own", choices=("own", "build"),
@@ -135,7 +137,39 @@ def main():
     def eng(qq, vv, uu):
         q1, v1, _w, ctab = tk._ffi.step(qq, vv, warm0, uu, fr, com, iterations=a.iters, substeps=n_sub, contacts=True)
         con = tk._ffi.contact_table(ctab)
-        return q1, v1, jnp.sum(con["valid"], -1)
+        return q1, v1, jnp.sum(con["valid"], -1), con["pair"], con["dist"], con["pos"]
+
+    # engine pair -> (geom name, geom name) in the engine's order
+    from nablaengine.forest_engine.step import pair_order
+    me = tk.model
+    pnames = []
+    for pp in range(me.npair):
+        g1, g2 = pair_order(me, int(me.pair_geom1[pp]), int(me.pair_geom2[pp]))
+        pnames.append((me.geom(g1).name, me.geom(g2).name))
+    cstat = {"pairs_compared": 0, "mismatch": {}, "detail": []}
+
+    def compare_contacts(i, t, mi, d, cp, cd, cx):
+        """Per geom pair: the engine's contacts (count, sorted depths) against MuJoCo's at the same state."""
+        eng_c, mj_c = {}, {}
+        for k in range(len(cp)):
+            if cp[k] >= 0:
+                key = tuple(sorted(pnames[int(cp[k])]))
+                eng_c.setdefault(key, []).append((cd[k], cx[k].tolist()))
+        for j in range(d.ncon):
+            cc = d.contact[j]
+            key = tuple(sorted((mi.geom(cc.geom[0]).name, mi.geom(cc.geom[1]).name)))
+            mj_c.setdefault(key, []).append((float(cc.dist), cc.pos.tolist()))
+        for key in set(eng_c) | set(mj_c):
+            e, mj = sorted(x[0] for x in eng_c.get(key, [])), sorted(x[0] for x in mj_c.get(key, []))
+            cstat["pairs_compared"] += 1
+            bad = len(e) != len(mj) or (len(e) and max(abs(x - y) for x, y in zip(e, mj)) > 1e-9)
+            if bad:
+                kind = "/".join(sorted(str(mujoco.mjtGeom(int(mi.geom_type[mi.geom(nm).id]))).split(".")[-1].replace(
+                    "mjGEOM_", "") for nm in key))
+                cstat["mismatch"][kind] = cstat["mismatch"].get(kind, 0) + 1
+                if len(cstat["detail"]) < a.cdump:
+                    cstat["detail"].append({"world": i, "step": t, "pair": key, "engine": eng_c.get(key, []),
+                                            "mujoco": mj_c.get(key, [])})
 
     rng = np.random.default_rng(a.seed)
     ob = L["obj_body"]
@@ -148,7 +182,8 @@ def main():
         if t < a.steps // 3 and bz is not None:
             act[:, bz] = -1.0
         tgt = np.clip(tgt + dscale * act, lo, hi)
-        q1e, v1e, nce = (np.asarray(x, np.float64) for x in eng(jnp.asarray(q, RD), jnp.asarray(v, RD), jnp.asarray(tgt, RD)))
+        q1e, v1e, nce, cpair, cdist, cpos = (np.asarray(x, np.float64) for x in
+                                             eng(jnp.asarray(q, RD), jnp.asarray(v, RD), jnp.asarray(tgt, RD)))
         ncm = np.zeros(B)
         q1m, v1m = np.zeros_like(q), np.zeros_like(v)
         cls = np.zeros(B, np.int32)                 # 0 free, 1 object on the table only, 2 hand on the object
@@ -156,6 +191,8 @@ def main():
             d.qpos[:], d.qvel[:], d.ctrl[:] = q[i], v[i], tgt[i]
             d.qacc_warmstart[:] = 0.0
             mujoco.mj_forward(mi, d)
+            if a.cdump:
+                compare_contacts(i, t, mi, d, cpair[i], cdist[i], cpos[i])
             for j in range(d.ncon):
                 b1, b2 = int(mi.geom_bodyid[d.contact[j].geom[0]]), int(mi.geom_bodyid[d.contact[j].geom[1]])
                 if ob in (b1, b2):
@@ -229,6 +266,8 @@ def main():
         summ["grad"] = {"states": len(gres), "rel_err_median": float(np.median([e for r in gres for e in r["rel_err"]])),
                         "rel_err_max": float(np.max([e for r in gres for e in r["rel_err"]])),
                         "pass_1e-3": int(sum(max(r["rel_err"]) < 1e-3 for r in gres)), "rows": gres}
+    if a.cdump:
+        summ["contacts"] = cstat
     Path(a.out).write_text(json.dumps(summ, indent=1))
     print(json.dumps({k: summ[k] for k in ("fp64", "worlds", "all", "table", "hand")} |
                      ({"grad": {k: v for k, v in summ["grad"].items() if k != "rows"}} if "grad" in summ else {})),
