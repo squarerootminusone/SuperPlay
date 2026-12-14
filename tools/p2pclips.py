@@ -133,32 +133,49 @@ xc = UsdGeom.XformCache()
 
 
 def meshes(path):
-    """The meshes under a prim, in its frame: (points (V, 3), triangles (F, 3), rgb) per mesh."""
+    """The shapes under a prim, in its frame: meshes (points (V, 3), triangles (F, 3)) and implicit shapes (Cube, Capsule,
+    Cylinder, Sphere: their parameters and the 4x4 transform to the prim's frame), with display colours and the prim
+    types seen."""
     root = stage.GetPrimAtPath(path)
     if not root.IsValid():
-        return []
+        return [], {}
     inv = xc.GetLocalToWorldTransform(root).GetInverse()
-    res = []
+    res, types = [], {}
     for prim in Usd.PrimRange(root, Usd.TraverseInstanceProxies()):   # (the objects are instanced)
-        if not prim.IsA(UsdGeom.Mesh):
+        t = str(prim.GetTypeName())
+        types[t] = types.get(t, 0) + 1
+        if not prim.IsA(UsdGeom.Gprim):
             continue
-        m = UsdGeom.Mesh(prim)
-        pts = m.GetPointsAttr().Get()
-        cnt, idx = m.GetFaceVertexCountsAttr().Get(), m.GetFaceVertexIndicesAttr().Get()
-        if pts is None or cnt is None or idx is None or len(pts) == 0:
+        M = xc.GetLocalToWorldTransform(prim) * inv           # USD row-vector convention: p_root = p_local M
+        col = UsdGeom.Gprim(prim).GetDisplayColorAttr().Get()
+        rec = dict(kind=t, path=str(prim.GetPath()), rgb=list(col[0]) if col is not None and len(col) else None,
+                   purpose=str(UsdGeom.Imageable(prim).ComputePurpose()),
+                   M=np.array([[M[r][c] for c in range(4)] for r in range(4)], np.float64))
+        if prim.IsA(UsdGeom.Mesh):
+            m = UsdGeom.Mesh(prim)
+            pts = m.GetPointsAttr().Get()
+            cnt, idx = m.GetFaceVertexCountsAttr().Get(), m.GetFaceVertexIndicesAttr().Get()
+            if pts is None or cnt is None or idx is None or len(pts) == 0:
+                continue
+            P = np.array([list(M.Transform(pt)) for pt in pts], np.float32)
+            tri, o = [], 0
+            for c in cnt:
+                f = list(idx[o:o + c])
+                tri += [[f[0], f[i], f[i + 1]] for i in range(1, c - 1)]
+                o += c
+            rec.update(points=P, tris=np.array(tri, np.int32))
+        elif t == "Cube":
+            rec["size"] = float(UsdGeom.Cube(prim).GetSizeAttr().Get())
+        elif t in ("Capsule", "Cylinder"):
+            g = UsdGeom.Capsule(prim) if t == "Capsule" else UsdGeom.Cylinder(prim)
+            rec.update(radius=float(g.GetRadiusAttr().Get()), height=float(g.GetHeightAttr().Get()),
+                       axis=str(g.GetAxisAttr().Get()))
+        elif t == "Sphere":
+            rec["radius"] = float(UsdGeom.Sphere(prim).GetRadiusAttr().Get())
+        else:
             continue
-        M = xc.GetLocalToWorldTransform(prim) * inv
-        P = np.array([list(M.Transform(pt)) for pt in pts], np.float32)
-        tri, o = [], 0
-        for c in cnt:
-            f = list(idx[o:o + c])
-            tri += [[f[0], f[i], f[i + 1]] for i in range(1, c - 1)]
-            o += c
-        col = m.GetDisplayColorAttr().Get()
-        rgb = list(col[0]) if col is not None and len(col) else None
-        res.append(dict(points=P, tris=np.array(tri, np.int32), rgb=rgb, path=str(prim.GetPath()),
-                        purpose=str(UsdGeom.Imageable(prim).ComputePurpose())))
-    return res
+        res.append(rec)
+    return res, types
 
 
 arrays, meta = {}, []
@@ -173,12 +190,14 @@ for c, ev in enumerate(picked):
     msh = {}
     for part, path in (("object", f"/World/envs/env_{e}/Object"), ("goal", f"/World/envs/env_{e}/GoalViz"),
                        ("table", f"/World/envs/env_{e}/Table")):
-        ms = meshes(path)
-        msh[part] = [dict(path=x["path"], rgb=x["rgb"], purpose=x["purpose"], v=len(x["points"]), f=len(x["tris"])) for x in ms]
+        ms, types = meshes(path)
+        msh[part] = dict(types=types, shapes=[{k: v for k, v in x.items() if k not in ("points", "tris", "M")} for x in ms])
         for i, x in enumerate(ms):
-            arrays[f"c{c}_{part}{i}_v"], arrays[f"c{c}_{part}{i}_f"] = x["points"], x["tris"]
+            arrays[f"c{c}_{part}{i}_M"] = x["M"]
+            if "points" in x:
+                arrays[f"c{c}_{part}{i}_v"], arrays[f"c{c}_{part}{i}_f"] = x["points"], x["tris"]
     meta.append(dict(ev, clip=c, frames=len(fr), fps=round(1.0 / (2 * dt)), meshes=msh))
-    print(f"CLIP {c} {ev['kind']} env {e} frames {len(fr)} meshes " + json.dumps({k: len(v) for k, v in msh.items()}), flush=True)
+    print(f"CLIP {c} {ev['kind']} env {e} frames {len(fr)} shapes " + json.dumps({k: [len(v["shapes"]), v["types"]] for k, v in msh.items()}), flush=True)
 np.savez_compressed(out / "clips.npz", **arrays)
 (out / "clips.json").write_text(json.dumps(dict(control_dt=dt, episode_per_goal_s=float(cfg.episode_length_s), envs=n,
                                                 steps=args.steps, falls=int(fall.sum()), timeouts=int(tout.sum()),
