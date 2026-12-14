@@ -66,6 +66,9 @@ def main():
                     "their range (the random walk leaves some at the range's ends, where the clamp is a kink)")
     ap.add_argument("--ccd_tol", type=float, default=0.0, help="task.ccd_tol (GJK/EPA tolerance, both simulators)")
     ap.add_argument("--ccd_iters", type=int, default=0, help="task.ccd_iters (GJK/EPA iterations, both simulators)")
+    ap.add_argument("--grad_ref_tight", action="store_true", help="also central differences of the same engine built "
+                    "with a tight GJK/EPA (1e-12, 200 iterations): a smooth direction that fails against its own build "
+                    "but passes against the tight one is the default tolerance's slope error (pass_vs_tight)")
     ap.add_argument("--tolfloor", action="store_true", help="also step MuJoCo C with a tight GJK/EPA (1e-12, 200 "
                     "iterations) from the same state: the floor of its own tolerance (tpos, thand)")
     ap.add_argument("--dists", default="", help="only these pool distributions, comma separated (default all)")
@@ -315,6 +318,10 @@ def main():
 
     # gradient of a random linear function of the next state against central differences of the engine
     gres, scans = [], []
+    tk2 = None
+    if a.grad and grad_states and a.grad_ref_tight:   # the same scene with a tight GJK/EPA: the reference forward
+        tk2 = HandplayTask(dataclasses.replace(cfg, ccd_tol=1e-12, ccd_iters=200)).make_env().task
+        assert int(tk2._com_words) == int(tk._com_words)
     if a.grad and grad_states:
         key = jax.random.PRNGKey(11)
         wq = jax.random.normal(key, (tk.nq,), RD)
@@ -335,7 +342,13 @@ def main():
             u0 = jnp.asarray(uu, RD)
             g = np.asarray(jax.jit(jax.grad(f))(u0), np.float64)
             fj = jax.jit(f)
-            errs, side, kink, status = [], [], [], []
+            if tk2 is not None:
+                def f2(u):
+                    U = jnp.broadcast_to(u, (B, tk.nu))
+                    out = tk2._ffi.step(Q, V, warm0, U, fr, com, iterations=a.iters, substeps=n_sub)
+                    return jnp.sum(out[0][i] * wq) + jnp.sum(out[1][i] * wv)
+                fj2 = jax.jit(f2)
+            errs, side, kink, status, tight = [], [], [], [], []
             free_u = (np.asarray(uu) > np.asarray(lo) + 1e-9) & (np.asarray(uu) < np.asarray(hi) - 1e-9)
             for _ in range(4):
                 dvec = rng.normal(size=tk.nu)
@@ -352,6 +365,11 @@ def main():
                 k = abs(fwd - bwd) / sc > 1e-3                 # (smooth: |fwd - bwd| ~ h |f''| << 1e-3 |f'|)
                 kink.append(bool(k))
                 status.append("pass" if errs[-1] <= 1e-3 else "fail")
+                if tk2 is not None:   # the default build's gradient against central differences of the tight build
+                    fd2 = (float(fj2(u0 + h * dvec)) - float(fj2(u0 - h * dvec))) / (2 * h)
+                    tight.append(abs(an - fd2) / max(abs(fd2), abs(an), 1e-9))
+                    if status[-1] == "fail" and not k and tight[-1] <= 1e-3:
+                        status[-1] = "pass_vs_tight"    # the default GJK/EPA's own slope error, not the gradient's
                 if k and fp64:      # at a kink: one-sided slopes at shrinking steps (several kinks within h blur them)
                     best = min(abs(an - fwd), abs(an - bwd)) / sc
                     for hh in (1e-7, 1e-8, 1e-9):
@@ -392,7 +410,8 @@ def main():
                 else:
                     side.append(min(abs(an - fwd), abs(an - bwd)) / sc)
             gres.append({"world": int(i), "dist": None if dists is None else int(dists[i]), "clamped": int((~free_u).sum()),
-                         "rel_err": [float(x) for x in errs], "kink": kink, "status": status, "rel_err_one_sided": [float(x) for x in side],
+                         "rel_err": [float(x) for x in errs], "kink": kink, "status": status,
+                         "rel_err_vs_tight": [float(x) for x in tight], "rel_err_one_sided": [float(x) for x in side],
                          "gnorm": float(np.linalg.norm(g))})
         summ["grad"] = {"states": len(gres), "rel_err_median": float(np.median([e for r in gres for e in r["rel_err"]])),
                         "rel_err_max": float(np.max([e for r in gres for e in r["rel_err"]])),
@@ -423,7 +442,7 @@ def main():
         V["one_step_per_dist"] = {d: {c: verdict(v[c]) for c in ("all", "hand")} for d, v in summ["per_dist"].items()}
     if "grad" in summ:
         sts = [x for r in summ["grad"]["rows"] for x in r["status"]]
-        V["grad"] = {k: sts.count(k) for k in ("pass", "mujoco_rough", "fail")}
+        V["grad"] = {k: sts.count(k) for k in ("pass", "pass_vs_tight", "mujoco_rough", "fail")}
     flat = [x["pass"] for x in V["one_step"].values() if x] + [x["pass"] for d in V.get("one_step_per_dist", {}).values()
                                                               for x in d.values() if x]
     V["pass"] = all(flat) and V.get("grad", {}).get("fail", 0) == 0

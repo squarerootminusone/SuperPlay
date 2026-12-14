@@ -1,0 +1,4 @@
+# GPU NAME DK_FP64 command: arm verdict with more worlds (hand contact in every distribution), the gradient also against a tight-GJK/EPA build
+0 v_arm2 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/v_arm2.json --cyl 1 --per 10 --steps 60 --arm --invweight per_world_mass --grad 40 --grad_free --grad_ref_tight --mjnative --tolfloor
+1 v_arm2_pw 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/v_arm2_pw.json --cyl 1 --per 10 --steps 60 --arm --invweight per_world --grad 0 --mjnative --tolfloor
+2 v_float2 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/v_float2.json --cyl 1 --per 8 --steps 45 --grad 32 --grad_free --grad_ref_tight --seed 3 --mjnative --tolfloor
