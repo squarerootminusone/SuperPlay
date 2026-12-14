@@ -323,7 +323,14 @@ def main():
                 errs.append(abs(an - fd) / max(abs(fd), abs(an), 1e-9))
                 k = abs(fwd - bwd) / sc > 1e-3                 # (smooth: |fwd - bwd| ~ h |f''| << 1e-3 |f'|)
                 kink.append(bool(k))
-                side.append(min(abs(an - fwd), abs(an - bwd)) / sc)
+                if k and fp64:      # at a kink: one-sided slopes at shrinking steps (several kinks within h blur them)
+                    best = min(abs(an - fwd), abs(an - bwd)) / sc
+                    for hh in (1e-7, 1e-8, 1e-9):
+                        fpp, fmm = float(fj(u0 + hh * dvec)), float(fj(u0 - hh * dvec))
+                        best = min(best, abs(an - (fpp - f0) / hh) / sc, abs(an - (f0 - fmm) / hh) / sc)
+                    side.append(best)
+                else:
+                    side.append(min(abs(an - fwd), abs(an - bwd)) / sc)
             gres.append({"world": int(i), "dist": None if dists is None else int(dists[i]),
                          "rel_err": [float(x) for x in errs], "kink": kink, "rel_err_one_sided": [float(x) for x in side],
                          "gnorm": float(np.linalg.norm(g))})
