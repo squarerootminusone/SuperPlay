@@ -46,6 +46,8 @@ def main():
                     "(the engine's contact table); N detailed object-pair mismatches kept")
     ap.add_argument("--mjexact", action="store_true", help="with --sizes: MuJoCo on models compiled for each box "
                     "(scene.compose) in place of scene.sized_models' copies")
+    ap.add_argument("--floor", type=float, default=1e-12, help="MuJoCo against itself from the state moved by this "
+                    "much (random, qpos and qvel): the comparison's floor (0: off)")
     ap.add_argument("--dists", default="", help="only these pool distributions, comma separated (default all)")
     ap.add_argument("--iters", type=int, default=50, help="solver iterations of both simulators (engine and MuJoCo)")
     ap.add_argument("--mjinvw", default="own", choices=("own", "build"),
@@ -133,6 +135,8 @@ def main():
     else:
         com = jnp.zeros((B, int(tk._com_words)), RD)
     datas = [mujoco.MjData(mi) for mi in ms]
+    datas_f = [mujoco.MjData(mi) for mi in ms]
+    rng_f = np.random.default_rng(a.seed + 100)
     lo, hi, dscale = (np.asarray(c[k], np.float64) for k in ("lo", "hi", "dscale"))
     read = np.asarray(c["read"], np.float64)
     tgt = np.clip(q @ read.T, lo, hi)
@@ -194,6 +198,7 @@ def main():
                                              eng(jnp.asarray(q, RD), jnp.asarray(v, RD), jnp.asarray(tgt, RD)))
         ncm = np.zeros(B)
         q1m, v1m = np.zeros_like(q), np.zeros_like(v)
+        q1f, v1f = np.zeros_like(q), np.zeros_like(v)
         cls = np.zeros(B, np.int32)                 # 0 free, 1 object on the table only, 2 hand on the object
         for i, (mi, d) in enumerate(zip(ms, datas)):
             d.qpos[:], d.qvel[:], d.ctrl[:] = q[i], v[i], tgt[i]
@@ -210,9 +215,20 @@ def main():
                 mujoco.mj_step(mi, d)
             q1m[i], v1m[i] = d.qpos, d.qvel
             ncm[i] = d.ncon
+            if a.floor:      # the same step from the state moved by --floor (MuJoCo's own sensitivity)
+                df = datas_f[i]
+                df.qpos[:] = q[i] + a.floor * rng_f.standard_normal(len(q[i]))
+                df.qvel[:] = v[i] + a.floor * rng_f.standard_normal(len(v[i]))
+                df.ctrl[:] = tgt[i]
+                df.qacc_warmstart[:] = 0.0
+                for _ in range(n_sub):
+                    mujoco.mj_step(mi, df)
+                q1f[i], v1f[i] = df.qpos, df.qvel
         qe, qm = q1e[:, oq + 3:oq + 7], q1m[:, oq + 3:oq + 7]
         ang = 2 * np.arccos(np.clip(np.abs(np.sum(qe * qm, -1)), 0, 1))
-        rec = dict(pos=np.abs(q1e[:, oq:oq + 3] - q1m[:, oq:oq + 3]).max(-1), ang=ang,
+        rec = dict(fpos=np.abs(q1f[:, oq:oq + 3] - q1m[:, oq:oq + 3]).max(-1),
+                   fhand=np.abs(q1f[:, hand_q] - q1m[:, hand_q]).max(-1),
+                   pos=np.abs(q1e[:, oq:oq + 3] - q1m[:, oq:oq + 3]).max(-1), ang=ang,
                    vel=np.abs(v1e[:, ov:ov + 6] - v1m[:, ov:ov + 6]).max(-1),
                    hand=np.abs(q1e[:, hand_q] - q1m[:, hand_q]).max(-1), cls=cls, nce=nce, ncm=ncm)
         recs.append(rec)
@@ -223,7 +239,7 @@ def main():
 
     def stats(mask):
         out = {"n": int(mask.sum())}
-        for k in ("pos", "ang", "vel", "hand"):
+        for k in ("pos", "ang", "vel", "hand") + (("fpos", "fhand") if a.floor else ()):
             x = R[k][mask]
             out[k] = [float(np.median(x)), float(np.percentile(x, 99)), float(x.max())] if x.size else None
         if mask.any():   # contacts of the last substep: engine (valid rows) and MuJoCo (ncon)
