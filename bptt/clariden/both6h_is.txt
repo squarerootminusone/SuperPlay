@@ -1,0 +1,3 @@
+# 6 h of Isaac Lab play from scratch (authors' setup, 24,576 envs, 6 SAPG blocks), seeds 42 and 43, PLAY_EPOCHS=9600
+2 play_6h_s42 play - 0 agent.params.config.save_frequency=1000
+3 play_6h_s43 play - 0 agent.params.config.save_frequency=1000|agent.params.seed=43
