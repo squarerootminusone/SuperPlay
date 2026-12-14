@@ -1,13 +1,14 @@
-"""Clips of the released play policy failing, rendered by Isaac Sim's own camera.
+"""Failures of the released play policy, recorded in PhysX for drawing elsewhere.
 
 Runs the released play policy (KUKA iiwa 14 + Sharpa hand, Isaac Lab / PhysX) with the evaluation settings of the
-published code for STEPS control steps and records every env's state (joints, object, goal marker, table) and its
-terminations. A failure is a goal attempt ended by the object falling (below 10 cm above the env origin) or by the
-time per goal running out (the env's own termination reasons). For up to CLIPS failures (falls and timeouts
-alternating, distinct envs) the last SECONDS before the failure are then replayed: each recorded frame is written
-into that env (joint state and targets, object, goal marker, table), the sim takes one physics step and the viewport
-camera renders it. Frames are written as JPEG (every other control step: 30 fps at the 60 Hz control rate) to
-OUT/clip_<k>/, with OUT/clips.json describing each clip. Inside the Isaac Lab image, cwd = the published repo:
+published code for STEPS control steps and records every env's state and its terminations. A failure is a goal attempt
+ended by the object falling (below 10 cm above the env origin) or by the time per goal running out (the env's own
+termination reasons). For up to CLIPS failures (falls and timeouts alternating, distinct envs) the last SECONDS
+before the failure are exported, every other control step (30 fps): joint positions (with the joint names), the world
+poses of the object, the goal marker, the table and the robot root, and the meshes of that env's object, goal marker
+and table in their body frames (USD points and triangles, with their display colours). Isaac Sim's RTX camera does not
+run on the GH200 (no RT cores: librtx.scenedb crashes), so the drawing is done in MuJoCo with the same robot
+(bptt/tools/p2prender.py). Writes OUT/clips.npz and OUT/clips.json. Inside the Isaac Lab image, cwd = the repo:
 
     /isaac-sim/python.sh -u <this file> --out DIR [--num-envs 128] [--steps 1800] [--clips 6] [--seconds 6]
 """
@@ -26,7 +27,6 @@ p.add_argument("--clips", type=int, default=6)
 p.add_argument("--seconds", type=float, default=6.0)
 p.add_argument("--assets-per-type", type=int, default=8)
 p.add_argument("--checkpoint", default="pretrained_policy/model.pth")
-p.add_argument("--budget", type=float, default=250.0, help="stop rendering after this many seconds of wall time")
 args = p.parse_args()
 sys.path.insert(0, str(Path.cwd()))
 os.environ.setdefault("OMNI_KIT_ACCEPT_EULA", "YES")
@@ -36,7 +36,7 @@ from isaaclab.app import AppLauncher  # noqa: E402
 lp = argparse.ArgumentParser()
 AppLauncher.add_app_launcher_args(lp)
 la, _ = lp.parse_known_args([])
-la.headless, la.enable_cameras = True, True
+la.headless, la.enable_cameras = True, False
 app = AppLauncher(la).app
 
 import importlib  # noqa: E402
@@ -45,7 +45,6 @@ import math  # noqa: E402
 import gymnasium as gym  # noqa: E402
 import numpy as np  # noqa: E402
 import torch  # noqa: E402
-from PIL import Image  # noqa: E402
 
 import isaacsimenvs  # noqa: E402,F401
 from evaluation.eval_isaacsim import EVAL_DR_OFF_OVERRIDES, _configure_agent, _load_env_cfg, _set_attr_path  # noqa: E402
@@ -63,7 +62,7 @@ for k, v in EVAL_DR_OFF_OVERRIDES.items():
     _set_attr_path(cfg, k, v)
 cfg.assets.num_assets_per_type = args.assets_per_type
 mod, cls = gym.spec(TASK).entry_point.split(":")
-env = getattr(importlib.import_module(mod), cls)(cfg=cfg, render_mode="rgb_array")
+env = getattr(importlib.import_module(mod), cls)(cfg=cfg)
 agent_cfg = _configure_agent(TASK, AGENT, rl_device="cuda:0", num_envs=n, deterministic=True, games=10 ** 9,
                              extra_overrides={})
 clip_obs = float(agent_cfg["params"]["env"].get("clip_observations", math.inf))
@@ -126,39 +125,64 @@ for kind in ("fall", "timeout") * args.clips:
     if len(picked) >= args.clips:
         break
 print(f"EVENTS {len(events)} picked {json.dumps(picked)}", flush=True)
-cam = env.viewport_camera_controller
-view = np.array([0.5, -1.9, 0.7]) / np.linalg.norm([0.5, -1.9, 0.7])   # the env's default viewing direction
-meta = []
+from pxr import Usd, UsdGeom  # noqa: E402
+import omni.usd  # noqa: E402
+
+stage = omni.usd.get_context().get_stage()
+xc = UsdGeom.XformCache()
+
+
+def meshes(path):
+    """The meshes under a prim, in its frame: (points (V, 3), triangles (F, 3), rgb) per mesh."""
+    root = stage.GetPrimAtPath(path)
+    if not root.IsValid():
+        return []
+    inv = xc.GetLocalToWorldTransform(root).GetInverse()
+    res = []
+    for prim in Usd.PrimRange(root):
+        if not prim.IsA(UsdGeom.Mesh):
+            continue
+        m = UsdGeom.Mesh(prim)
+        pts = m.GetPointsAttr().Get()
+        cnt, idx = m.GetFaceVertexCountsAttr().Get(), m.GetFaceVertexIndicesAttr().Get()
+        if pts is None or cnt is None or idx is None or len(pts) == 0:
+            continue
+        M = xc.GetLocalToWorldTransform(prim) * inv
+        P = np.array([list(M.Transform(pt)) for pt in pts], np.float32)
+        tri, o = [], 0
+        for c in cnt:
+            f = list(idx[o:o + c])
+            tri += [[f[0], f[i], f[i + 1]] for i in range(1, c - 1)]
+            o += c
+        col = m.GetDisplayColorAttr().Get()
+        rgb = list(col[0]) if col is not None and len(col) else None
+        res.append(dict(points=P, tris=np.array(tri, np.int32), rgb=rgb, path=str(prim.GetPath()),
+                        purpose=str(UsdGeom.Imageable(prim).ComputePurpose())))
+    return res
+
+
+arrays, meta = {}, []
+names = list(env.robot.joint_names)
+rp = torch.cat([env.robot.data.root_pos_w, env.robot.data.root_quat_w], -1).cpu()
 for c, ev in enumerate(picked):
-    if time.time() - t0 > args.budget:
-        print(f"BUDGET reached before clip {c}", flush=True)
-        break
-    e, ids = ev["env"], torch.tensor([ev["env"]], device=env.device)
-    frames = range(ev["start"], ev["end"] + 1, 2)
-    look = rec["op"][ev["start"]:ev["end"] + 1, e, :3].mean(0).numpy()
-    cam.update_view_location(eye=tuple(look + 0.75 * view), lookat=tuple(look))
-    d = out / f"clip_{c}"
-    d.mkdir(exist_ok=True)
-    for i, k in enumerate(frames):
-        q = rec["q"][k, e][None].to(env.device)
-        env.robot.write_joint_state_to_sim(q, torch.zeros_like(q), env_ids=ids)
-        env.robot.set_joint_position_target(q, env_ids=ids)
-        env.robot.write_data_to_sim()
-        for obj, key in ((env.object, "op"), (env.goal_viz, "gp"), (env.table, "tp")):
-            obj.write_root_pose_to_sim(rec[key][k, e][None].to(env.device), env_ids=ids)
-            obj.write_root_velocity_to_sim(torch.zeros(1, 6, device=env.device), env_ids=ids)
-        env.sim.step(render=False)
-        env.scene.update(dt=env.physics_dt)
-        img = env.render(recompute=True)
-        if img is None:
-            print("RENDER returned None", flush=True)
-            break
-        Image.fromarray(np.asarray(img)[..., :3].astype(np.uint8)).save(d / f"{i:04d}.jpg", quality=90)
-    meta.append(dict(ev, clip=c, frames=len(frames), fps=round(1.0 / (2 * dt))))
-    print(f"CLIP {c} {ev['kind']} env {e} frames {len(frames)} {time.time() - t0:.0f} s", flush=True)
-    (out / "clips.json").write_text(json.dumps(dict(control_dt=dt, episode_per_goal_s=float(cfg.episode_length_s),
-                                                    envs=n, steps=args.steps, falls=int(fall.sum()),
-                                                    timeouts=int(tout.sum()), clips=meta), indent=1))
+    e = ev["env"]
+    fr = np.arange(ev["start"], ev["end"] + 1, 2)
+    for key in ("q", "op", "gp", "tp"):
+        arrays[f"c{c}_{key}"] = rec[key][fr, e].numpy()
+    arrays[f"c{c}_root"] = rp[e].numpy()
+    msh = {}
+    for part, path in (("object", f"/World/envs/env_{e}/Object"), ("goal", f"/World/envs/env_{e}/GoalViz"),
+                       ("table", f"/World/envs/env_{e}/Table")):
+        ms = meshes(path)
+        msh[part] = [dict(path=x["path"], rgb=x["rgb"], purpose=x["purpose"], v=len(x["points"]), f=len(x["tris"])) for x in ms]
+        for i, x in enumerate(ms):
+            arrays[f"c{c}_{part}{i}_v"], arrays[f"c{c}_{part}{i}_f"] = x["points"], x["tris"]
+    meta.append(dict(ev, clip=c, frames=len(fr), fps=round(1.0 / (2 * dt)), meshes=msh))
+    print(f"CLIP {c} {ev['kind']} env {e} frames {len(fr)} meshes " + json.dumps({k: len(v) for k, v in msh.items()}), flush=True)
+np.savez_compressed(out / "clips.npz", **arrays)
+(out / "clips.json").write_text(json.dumps(dict(control_dt=dt, episode_per_goal_s=float(cfg.episode_length_s), envs=n,
+                                                steps=args.steps, falls=int(fall.sum()), timeouts=int(tout.sum()),
+                                                joint_names=names, clips=meta), indent=1))
 print(f"ALL_DONE {time.time() - t0:.0f} s", flush=True)
 sys.stdout.flush()
 os._exit(0)
