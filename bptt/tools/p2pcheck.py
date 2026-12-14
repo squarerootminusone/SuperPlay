@@ -69,6 +69,8 @@ def main():
     ap.add_argument("--grad_ref_tight", action="store_true", help="also central differences of the same engine built "
                     "with a tight GJK/EPA (1e-12, 200 iterations): a smooth direction that fails against its own build "
                     "but passes against the tight one is the default tolerance's slope error (pass_vs_tight)")
+    ap.add_argument("--penetrate", action="store_true", help="each step from the object level with its head 3 mm into "
+                    "the table, at rest (with --switch_off head: the narrow phase must give no head contact)")
     ap.add_argument("--switch_off", default="", choices=("", "head"), help="switch the head geom off in every world "
                     "(step 2's direct test: no engine contact on it, and the step still matches MuJoCo with it off)")
     ap.add_argument("--tolfloor", action="store_true", help="also step MuJoCo C with a tight GJK/EPA (1e-12, 200 "
@@ -240,6 +242,15 @@ def main():
         if t < a.steps // 3 and bz is not None:
             act[:, bz] = -1.0
         tgt = np.clip(tgt + dscale * act, lo, hi)
+        if a.penetrate:      # step 2's narrow-phase test: the object level, its head 3 mm into the table, at rest
+            tg = mujoco.mj_name2id(m0, mujoco.mjtObj.mjOBJ_GEOM, "table")
+            d0 = mujoco.MjData(m0)
+            mujoco.mj_forward(m0, d0)
+            top = float(d0.geom_xpos[tg][2] + m0.geom_size[tg][2])
+            q = q.copy(); v = v.copy()
+            q[:, oq + 2] = top + P["head"][oids][:, 2] - 0.003
+            q[:, oq + 3:oq + 7] = [1.0, 0.0, 0.0, 0.0]
+            v[:, ov:ov + 6] = 0.0
         if a.free:
             q = q.copy(); v = v.copy()
             q[:, oq + 2] = 0.5
