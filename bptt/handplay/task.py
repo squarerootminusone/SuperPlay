@@ -50,6 +50,8 @@ class HandplayConfig(BenchConfig):
                        "keypoints_rel_goal, object_scales; the default) or all (the port's own fields, Play2Perfect's in its forms beside "
                        "them)", choices=("p2p", "all"), bitwise=True)
     obj_cyl: bool = opt(True, "objects: keep the cylinder-handle objects (else only cuboid handles)", bitwise=True)
+    obj_cuboids: bool = opt(False, "objects: add a 13th distribution of plain cuboids (not Play2Perfect's): full lengths "
+                            "30-80 mm, no head, 0.1 kg each, obj_per_type of them", bitwise=True)
     kp_len: float = opt(0.0, "keypoint distance from the object centre along each axis, m (0: half * kp_scale)",
                         bitwise=True)
     arm: str = opt("", "arm under the hand in place of the six-joint servo base", choices=("", "iiwa14"),

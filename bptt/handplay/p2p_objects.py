@@ -18,7 +18,9 @@ LOW = (300.0, 600.0)       # 3D-printed parts, kg/m^3
 HIGH = (800.0, 2000.0)     # hammer and screwdriver heads
 OBJECT_BASE_SIZE = 0.04    # upstream's normaliser of the object scale (observation and keypoints)
 SEED = 42
-TYPES = ("hammer", "screwdriver", "marker", "spatula", "eraser", "brush")
+P2P_TYPES = ("hammer", "screwdriver", "marker", "spatula", "eraser", "brush")
+TYPES = P2P_TYPES + ("cuboid",)  # cuboid: not upstream's; plain boxes, added only on request (pool(types=TYPES))
+CUBOID_MASS = 0.1                # kg, every cuboid (as the 1,200 random cuboids of the first one-hour runs)
 
 # (type, handle min, handle max, head min, head max, head density); cuboid handles have three lengths (x, y, z),
 # cylinder handles two (length, diameter); heads are cuboids (x, y, z); every handle has the low density
@@ -35,6 +37,9 @@ DISTRIBUTIONS = (
     ("brush", (0.05, 0.01), (0.2, 0.03), (0.05, 0.03, 0.03), (0.12, 0.05, 0.08), LOW),
     ("brush", (0.05, 0.01, 0.01), (0.2, 0.04, 0.03), (0.05, 0.05, 0.02), (0.12, 0.12, 0.04), LOW),
     ("brush", (0.05, 0.01), (0.2, 0.03), (0.05, 0.05, 0.02), (0.12, 0.12, 0.04), LOW),
+    # not upstream's: plain cuboids, full lengths 30-80 mm (half extents 15-40 mm), no head, CUBOID_MASS each (the
+    # handle density drawn as for the others, then replaced, so that both sides draw the same numbers)
+    ("cuboid", (0.03, 0.03, 0.03), (0.08, 0.08, 0.08), None, None, None),
 )
 
 
@@ -79,7 +84,7 @@ def build_object(handle, head, d_handle, d_head):
     return rec
 
 
-def pool(per_type=100, seed=SEED, shuffle=True, types=TYPES, cylinders=True):
+def pool(per_type=100, seed=SEED, shuffle=True, types=P2P_TYPES, cylinders=True):
     """Upstream's object pool as arrays (N objects). cylinders=False drops the cylinder-handle objects after the
     draw (the remaining entries keep upstream's values and order)."""
     rs = np.random.RandomState(seed)               # np.random.seed + np.random.uniform, as upstream
@@ -91,6 +96,8 @@ def pool(per_type=100, seed=SEED, shuffle=True, types=TYPES, cylinders=True):
         de = rs.uniform(*edens, size=per_type) if edens else None
         sh = rs.uniform(hmin, hmax, size=(per_type, len(hmin)))
         se = rs.uniform(emin, emax, size=(per_type, len(emin))) if emin else None
+        if typ == "cuboid":
+            dh = CUBOID_MASS / np.prod(sh, axis=1)
         for i in range(per_type):
             r = build_object(tuple(sh[i]), None if se is None else tuple(se[i]), float(dh[i]),
                              None if de is None else float(de[i]))
