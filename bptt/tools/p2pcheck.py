@@ -44,6 +44,8 @@ def main():
     ap.add_argument("--sizes", default="", help="boxes through the per-world object path (task.sizes, mm), not p2p")
     ap.add_argument("--cdump", type=int, default=0, help="contact comparison per pair at the last substep "
                     "(the engine's contact table); N detailed object-pair mismatches kept")
+    ap.add_argument("--mjexact", action="store_true", help="with --sizes: MuJoCo on models compiled for each box "
+                    "(scene.compose) in place of scene.sized_models' copies")
     ap.add_argument("--dists", default="", help="only these pool distributions, comma separated (default all)")
     ap.add_argument("--iters", type=int, default=50, help="solver iterations of both simulators (engine and MuJoCo)")
     ap.add_argument("--mjinvw", default="own", choices=("own", "build"),
@@ -97,6 +99,12 @@ def main():
         q[:, L["obj_q"] + 2] = rz + 1e-3
         aux["rest_z"] = jnp.asarray(rz, jnp.float32)
         ms = [scene.p2p_model(m0, P, int(k)) for k in oids]
+    elif a.sizes and a.mjexact:
+        szs = np.asarray(c["sizes"], np.float64)
+        exact = [mujoco.MjModel.from_xml_string(scene.compose(**dict(tk.spec.compose_kw, half=float(x[0]),
+                                                                      half_y=float(x[1]), half_z=float(x[2]))))
+                 for x in szs]
+        ms = [exact[int(k)] for k in np.asarray(aux["oid"]).astype(int)]
     elif a.sizes:
         ms = [c["models"][int(k)] for k in np.asarray(aux["oid"]).astype(int)]
     else:
