@@ -50,6 +50,8 @@ def main():
                     "(scene.compose) in place of scene.sized_models' copies")
     ap.add_argument("--floor", type=float, default=1e-12, help="MuJoCo against itself from the state moved by this "
                     "much (random, qpos and qvel): the comparison's floor (0: off)")
+    ap.add_argument("--free", type=float, default=0.0, help="each step from the object put at z = 0.5 m, at rest "
+                    "linearly and spinning at this many rad/s (std per axis): free flight, no contacts (dynamics alone)")
     ap.add_argument("--dists", default="", help="only these pool distributions, comma separated (default all)")
     ap.add_argument("--iters", type=int, default=50, help="solver iterations of both simulators (engine and MuJoCo)")
     ap.add_argument("--mjinvw", default="own", choices=("own", "build"),
@@ -196,6 +198,11 @@ def main():
         if t < a.steps // 3 and bz is not None:
             act[:, bz] = -1.0
         tgt = np.clip(tgt + dscale * act, lo, hi)
+        if a.free:
+            q = q.copy(); v = v.copy()
+            q[:, oq + 2] = 0.5
+            v[:, ov:ov + 3] = 0.0
+            v[:, ov + 3:ov + 6] = a.free * rng.standard_normal((B, 3))
         q1e, v1e, nce, cpair, cdist, cpos = (np.asarray(x, np.float64) for x in
                                              eng(jnp.asarray(q, RD), jnp.asarray(v, RD), jnp.asarray(tgt, RD)))
         ncm = np.zeros(B)
@@ -249,7 +256,7 @@ def main():
             out["ncon_engine_mujoco_max"] = [float(R["nce"][mask].max()), float(R["ncm"][mask].max())]
         return out
     summ = {"maxcon": int(tk.info.get("maxcon", -1)), "fp64": fp64, "invweight": a.invweight, "arm": a.arm, "iters": a.iters, "mjinvw": a.mjinvw, "timestep": a.timestep, "n_sub": n_sub, "worlds": B, "steps": a.steps,
-            "all": stats(np.ones_like(R["cls"], bool)), "table": stats(R["cls"] == 1), "hand": stats(R["cls"] == 2),
+            "all": stats(np.ones_like(R["cls"], bool)), "free": stats(R["cls"] == 0), "table": stats(R["cls"] == 1), "hand": stats(R["cls"] == 2),
             # the same classes where both simulators had the same contact count in the last substep
             "table_same_ncon": stats((R["cls"] == 1) & (R["nce"] == R["ncm"])),
             "hand_same_ncon": stats((R["cls"] == 2) & (R["nce"] == R["ncm"]))}
