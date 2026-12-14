@@ -133,7 +133,7 @@ def p2p_body(b, mu, obj_solimp=""):
             f'<inertial pos="{P2P_IPOS0} 0 0" mass="{m}" diaginertia="{m * 1e-3} {m * 1e-3} {m * 1e-3}"/>' + "".join(g) + '</body>')
 
 
-def p2p_block(P, geoms):
+def p2p_block(P, geoms, dtype=np.float32):
     """Per pool object, the engine's object_size block (N, 7 K) for the scene's object geoms (size, centre, on)
     and the body_inertial row (N, 7): mass, principal moments, centre-of-mass offset from the build's
     (com_x - P2P_IPOS0, 0, 0)."""
@@ -158,7 +158,7 @@ def p2p_block(P, geoms):
         pos = np.where(on[:, None], pos, 0.0)
         rows.append(np.concatenate([size, pos, on[:, None].astype(np.float64)], 1))
     inert = np.concatenate([P["mass"][:, None], P["inertia"], P["com_x"][:, None] - P2P_IPOS0, np.zeros((N, 2))], 1)
-    return np.concatenate(rows, 1).astype(np.float32), inert.astype(np.float32)
+    return np.concatenate(rows, 1).astype(dtype), inert.astype(dtype)
 
 
 def p2p_model(m, P, k):

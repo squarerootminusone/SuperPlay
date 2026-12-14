@@ -101,8 +101,15 @@ def main():
         if a.mjinvw == "build":
             mi.body_invweight0[:] = m0.body_invweight0
             mi.dof_invweight0[:] = m0.dof_invweight0
-    com = tk.com(TaskState(jnp.asarray(q, jnp.float32), jnp.asarray(v, jnp.float32), ts.warm, ts.t, aux))
-    com = jnp.asarray(np.asarray(com), RD) if com is not None else jnp.zeros((B, int(tk._com_words)), RD)
+    if oids is not None:   # the per-world rows in float64 from the pool itself (the task's tables are float32)
+        blk, inert = scene.p2p_block(P, tk.spec.p2p_g, dtype=np.float64)
+        W, o_size, o_inert = tk._com
+        com = np.zeros((B, W))
+        com[:, o_size:o_size + blk.shape[1]] = blk[oids]
+        com[:, o_inert[0]:o_inert[0] + 7] = inert[oids]
+        com = jnp.asarray(com, RD)
+    else:
+        com = jnp.zeros((B, int(tk._com_words)), RD)
     datas = [mujoco.MjData(mi) for mi in ms]
     lo, hi, dscale = (np.asarray(c[k], np.float64) for k in ("lo", "hi", "dscale"))
     read = np.asarray(c["read"], np.float64)

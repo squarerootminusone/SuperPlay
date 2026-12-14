@@ -1,0 +1,67 @@
+diff --git a/src/nablaengine/forest_engine/body_params.py b/src/nablaengine/forest_engine/body_params.py
+index c81a9ab..9d4c363 100644
+--- a/src/nablaengine/forest_engine/body_params.py
++++ b/src/nablaengine/forest_engine/body_params.py
+@@ -145,9 +145,15 @@ def check(m, params, foot_pairs, com_body, terrain=None, surrogate=False):
+                              "has no gradient yet)")
+         if any(m.tendon_limited):
+             raise ValueError("PhysicsParams invweight0='per_world': not with limited tendons (tendon_invweight0)")
+-        if invweight.table(m, step_geoms(m)) is not None:
+-            raise ValueError("PhysicsParams invweight0='per_world': not with per-geom inverse weights "
+-                             "(nablaengine.model.invweight)")
++        tab = invweight.table(m, step_geoms(m))
++        if tab is not None:
++            # per-geom values (fused bodies) stay the model's; refused only where such a geom is on a tree with a
++            # per-world mass (its value would then change per world); other geoms read their body's (per world)
++            sg = np.asarray(step_geoms(m), int)
++            fused = sg[np.asarray(tab[:len(sg)]) >= 0]
++            if any(int(m.body_rootid[m.geom_bodyid[g]]) in roots for g in fused):
++                raise ValueError("PhysicsParams invweight0='per_world': not with per-geom inverse weights "
++                                 "(nablaengine.model.invweight) on a tree with a per-world mass")
+         del equality, tendon
+ 
+ 
+diff --git a/src/nablaengine/model/invweight.py b/src/nablaengine/model/invweight.py
+index 0c3e880..5d9d02a 100644
+--- a/src/nablaengine/model/invweight.py
++++ b/src/nablaengine/model/invweight.py
+@@ -4,10 +4,12 @@ import numpy as np
+ 
+ NUMERIC = "nablaengine_geom_invweight"
+ 
++# a table entry below 0: the geom takes its body's value (c_binvw, which per-world inverse weights replace per world)
++_IWG = "(c_ginvw[{g}] >= 0.f ? c_ginvw[{g}] : c_binvw[{b}])"
+ HOOKS = (
+-    ("c_binvw[c_gbody[PG1(pr)]]", "c_ginvw[PG1(pr)]"),
+-    ("c_binvw[c_gbody[PG2(pr)]]", "c_ginvw[PG2(pr)]"),
+-    ("RADD(c_binvw[b1], c_binvw[b2])", "RADD(c_ginvw[g1], c_ginvw[g2])"),
++    ("c_binvw[c_gbody[PG1(pr)]]", _IWG.format(g="PG1(pr)", b="c_gbody[PG1(pr)]")),
++    ("c_binvw[c_gbody[PG2(pr)]]", _IWG.format(g="PG2(pr)", b="c_gbody[PG2(pr)]")),
++    ("RADD(c_binvw[b1], c_binvw[b2])", "RADD(" + _IWG.format(g="g1", b="b1") + ", " + _IWG.format(g="g2", b="b2") + ")"),
+ )
+ 
+ 
+@@ -36,9 +38,11 @@ def table(m, geoms, extra=0):
+         return None
+     geoms = np.asarray(geoms, int)
+     v = v[geoms]
+-    if (v.astype(np.float32) == m.body_invweight0[m.geom_bodyid[geoms], 0].astype(np.float32)).all():
++    same = v.astype(np.float32) == m.body_invweight0[m.geom_bodyid[geoms], 0].astype(np.float32)
++    if same.all():
+         return None
+-    return np.concatenate([v, np.zeros(extra)])
++    # a geom whose value is its body's reads the body's (-1): per-world body inverse weights then reach its contacts
++    return np.concatenate([np.where(same, -1.0, v), np.zeros(extra)])
+ 
+ 
+ def header(m, geoms):
+@@ -57,7 +61,8 @@ def apply(src, m, geoms):
+         hit += src.count(old)
+         src = src.replace(old, new)
+     assert hit >= 2, "nablaengine.model.invweight: the contact inverse weight's expressions were not found"
+-    rest = [ln for ln in src.splitlines() if "c_binvw[" in ln and not ln.startswith("DKC float c_binvw[")]
++    rest = [ln for ln in src.splitlines() if "c_binvw[" in ln and not ln.startswith("DKC float c_binvw[")
++            and "c_ginvw[" not in ln]
+     assert not rest, f"nablaengine.model.invweight: c_binvw is still read: {rest}"
+     return src
+ 
