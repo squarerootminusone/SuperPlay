@@ -253,8 +253,10 @@ def add_arm(root, hand, arm_x, arm_z, mount=(FLANGE, "1 0 0 0"), arm_table=False
 def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_collide=False, kp_lin=20000.0,
             kv_lin=800.0, kp_rot=400.0, kv_rot=20.0, lin_range=(0.35, 0.35, 0.5), rot_range=(0.8, 0.8, 1.6),
             obj_first=False, shape="box", half_y=0.0, half_z=0.0, arm="", arm_x=-1.1, arm_z=0.0, cone="elliptic",
-            obj_solimp="", hand="shadow", arm_table=False, visual=False, p2p=None):
-    """MJCF text of the scene. shape="p2p" with p2p=p2p_bounds(pool): Play2Perfect's handle-and-head object body
+            obj_solimp="", hand="shadow", arm_table=False, visual=False, p2p=None, nativeccd=False):
+    """MJCF text of the scene. nativeccd: MuJoCo's native CCD on (box-box and the cylinder pairs by GJK/EPA in both
+    simulators); off (default): box-box by the separating-axis routine, but MuJoCo C then collides cylinder pairs
+    with libccd while the engine always uses native CCD for them. shape="p2p" with p2p=p2p_bounds(pool): Play2Perfect's handle-and-head object body
     (p2p_body) at the pool's largest sizes, whose per-world sizes the engine sets. The base joints are named base_<x|y|z|rx|ry|rz>, their servos base_a<...>, the object
     body, joint and geom `obj`, the palm site `grasp_site` (from the published model). With arm="iiwa14" the hand
     sits on the flange of a KUKA iiwa 14 (joints joint1..7, servos actuator1..7) in place of the servo base.
@@ -265,7 +267,7 @@ def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_col
     if hand == "sharpa":
         return _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, kv_lin, kp_rot, kv_rot,
                                lin_range, rot_range, obj_first, shape, half_y, half_z, arm, arm_x, arm_z, cone,
-                               obj_solimp, arm_table, visual, p2p)
+                               obj_solimp, arm_table, visual, p2p, nativeccd)
     root = ET.parse(HAND_XML).getroot()
     comp = root.find("compiler")
     comp.attrib.pop("meshdir", None)
@@ -275,7 +277,8 @@ def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_col
     opt.set("iterations", str(iterations))
     opt.set("cone", cone)                             # the published hand: elliptic (with impratio 10)
     opt.set("ls_iterations", "20")
-    ET.SubElement(opt, "flag", nativeccd="disable")   # box-box through the separating-axis routine in both simulators
+    if not nativeccd:   # box-box through the separating-axis routine in both simulators
+        ET.SubElement(opt, "flag", nativeccd="disable")
     for el in root.findall("asset"):
         root.remove(el)
     for d in root.iter("default"):                    # the mesh and visual defaults go with the meshes
@@ -316,7 +319,7 @@ def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_col
 
 def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, kv_lin, kp_rot, kv_rot, lin_range,
                     rot_range, obj_first, shape, half_y, half_z, arm, arm_x, arm_z, cone, obj_solimp, arm_table, visual,
-                    p2p=None):
+                    p2p=None, nativeccd=False):
     meta = json.loads(SHARPA_META.read_text())
     root = ET.parse(SHARPA_XML).getroot()
     comp = root.find("compiler")
@@ -327,7 +330,8 @@ def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, 
     opt.set("iterations", str(iterations))
     opt.set("cone", cone)
     opt.set("ls_iterations", "20")
-    ET.SubElement(opt, "flag", nativeccd="disable")
+    if not nativeccd:
+        ET.SubElement(opt, "flag", nativeccd="disable")
     asset = root.find("asset")
     if visual:
         for el in asset.findall("mesh"):

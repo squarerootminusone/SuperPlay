@@ -57,6 +57,10 @@ class HandplayConfig(BenchConfig):
     mass: float = opt(0.1, "cube mass, kg", bitwise=True)
     mu: float = opt(1.0, "sliding friction of table and cube", bitwise=True)
     self_collide: bool = opt(False, "hand parts collide with each other", bitwise=True)
+    nativeccd: bool = opt(False, "MuJoCo's native CCD on in the scene (box-box by GJK/EPA); off: box-box by the "
+                          "separating-axis routine, and MuJoCo C (the evaluator, the checks) collides cylinder pairs "
+                          "with libccd, unlike the engine (native CCD); on is the setting that matches with cylinders",
+                          bitwise=True)
     obj_first: bool = opt(False, "the cube's free joint first in the state (the world model needs it there)",
                           bitwise=True)
     control_dt: float = opt(0.02, "control step, s (physics step 0.002 s)", bitwise=True)

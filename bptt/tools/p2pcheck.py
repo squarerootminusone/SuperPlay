@@ -59,6 +59,7 @@ def main():
                     "the build (with --boxdims: half, half_y, half_z)")
     ap.add_argument("--dump", default="", help="directory: the start states, the engine's contact tables and each "
                     "world's MuJoCo model (for tools/mjwcheck.py; use with --timestep = --control_dt)")
+    ap.add_argument("--nativeccd", action="store_true", help="task.nativeccd: native CCD on in both simulators")
     ap.add_argument("--dists", default="", help="only these pool distributions, comma separated (default all)")
     ap.add_argument("--iters", type=int, default=50, help="solver iterations of both simulators (engine and MuJoCo)")
     ap.add_argument("--mjinvw", default="own", choices=("own", "build"),
@@ -77,7 +78,7 @@ def main():
 
     if not a.invweight:
         a.invweight = "model" if (a.cube or a.sizes) else "per_world"
-    kw = dict(cone="pyramidal", timestep=a.timestep, control_dt=a.control_dt, goal_angle_min=0.0, goal_angle_max=180.0, invweight=a.invweight)
+    kw = dict(nativeccd=bool(a.nativeccd), cone="pyramidal", timestep=a.timestep, control_dt=a.control_dt, goal_angle_min=0.0, goal_angle_max=180.0, invweight=a.invweight)
     if a.arm:
         kw.update(arm="iiwa14", arm_table=True, arm_x=-1.1)
     if a.cube and a.shape:
