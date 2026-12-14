@@ -1,0 +1,14 @@
+# grab memory 1 on Clariden: floating Shadow hand, NablaMimic recipe (64-step windows), 3 x 6.67 ms unless noted;
+# cube vs GRAB mug as one hull and as its CoACD pieces, phone; training envs 256..4096; peak GPU memory from mem.txt
+0 cube_e256 nm learner.num_envs=256|learner.targets.batch=16384|run.log_every=2 bench 3
+0 cube_e1024 nm learner.num_envs=1024|learner.targets.batch=16384|run.log_every=2 bench 3
+0 cube_e4096 nm learner.num_envs=4096|learner.targets.batch=16384|run.log_every=2 bench 4
+1 mughull_e256 nm learner.num_envs=256|learner.targets.batch=16384|run.log_every=2|task.obj=mug|task.obj_hull=true bench 3
+1 mughull_e1024 nm learner.num_envs=1024|learner.targets.batch=16384|run.log_every=2|task.obj=mug|task.obj_hull=true bench 3
+1 mughull_e4096 nm learner.num_envs=4096|learner.targets.batch=16384|run.log_every=2|task.obj=mug|task.obj_hull=true bench 4
+2 mug_e256 nm learner.num_envs=256|learner.targets.batch=16384|run.log_every=2|task.obj=mug bench 3
+2 mug_e1024 nm learner.num_envs=1024|learner.targets.batch=16384|run.log_every=2|task.obj=mug bench 3
+2 mug_e2048 nm learner.num_envs=2048|learner.targets.batch=16384|run.log_every=2|task.obj=mug bench 4
+3 mug_e256_dt2 nm learner.num_envs=256|learner.targets.batch=16384|run.log_every=2|task.obj=mug|task.timestep=0.002 bench 3
+3 phone_e256 nm learner.num_envs=256|learner.targets.batch=16384|run.log_every=2|task.obj=phone bench 3
+3 phonehull_e1024 nm learner.num_envs=1024|learner.targets.batch=16384|run.log_every=2|task.obj=phone|task.obj_hull=true bench 3

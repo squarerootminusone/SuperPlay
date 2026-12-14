@@ -13,6 +13,7 @@
 set -uo pipefail
 mkdir -p $RUN
 TASK="task.arm=iiwa14 task.hand=sharpa task.arm_x=-0.9 task.arm_table=true task.goal_angle_min=180 task.goal_angle_max=180"
+TASK=${TASK_OVERRIDE:-$TASK}  # e.g. the floating hand of the grab-play code: "task.goal_angle_min=180 task.goal_angle_max=180"
 COMMON="learner.window.remat=false eval.every=1000000 run.ckpt_every=1000000 run.log_every=10 run.updates=1000000"
 NM="learner.num_envs=2048 learner.window.horizon=64 learner.window.act_noise=0.1 learner.window.cot_clip=3.0 learner.targets.step_rms=0.03 learner.targets.batch=16384 learner.collector.replay_steps=1000 learner.collector.envs=4096 learner.collector.noise=0.1 sampler.start=uniform learner.optim.muon_rms=0.1 learner.optim.mup_scale=true learner.actor.init=mup learner.actor.out_scale=0.0 learner.actor.norm=ln1p learner.critic.init=mup learner.critic.out_scale=0.0 learner.critic.norm=ln1p learner.actor.precision=bf16x learner.schedule.warmup_steps=100"
 REF="learner.actor.norm=ln1p learner.critic.norm=ln1p"
