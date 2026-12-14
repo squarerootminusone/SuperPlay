@@ -38,6 +38,8 @@ def main():
     ap.add_argument("--cube", action="store_true")
     ap.add_argument("--grad", type=int, default=8)
     ap.add_argument("--timestep", type=float, default=0.02 / 3)
+    ap.add_argument("--control_dt", type=float, default=0.02, help="control step (= --timestep: one substep per step, "
+                    "so the engine's contact table is the start state's)")
     ap.add_argument("--seed", type=int, default=3)
     ap.add_argument("--invweight", default="model", help="task.invweight (model, per_world, per_world_mass)")
     ap.add_argument("--arm", action="store_true", help="the hand on the KUKA arm (links touching the table)")
@@ -64,7 +66,7 @@ def main():
     from handplay.task import HandplayConfig, HandplayTask
     from nablaengine.envs.env import TaskState
 
-    kw = dict(cone="pyramidal", timestep=a.timestep, goal_angle_min=0.0, goal_angle_max=180.0, invweight=a.invweight)
+    kw = dict(cone="pyramidal", timestep=a.timestep, control_dt=a.control_dt, goal_angle_min=0.0, goal_angle_max=180.0, invweight=a.invweight)
     if a.arm:
         kw.update(arm="iiwa14", arm_table=True, arm_x=-1.1)
     if a.sizes:
