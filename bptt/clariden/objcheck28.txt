@@ -1,0 +1,3 @@
+# GPU NAME DK_FP64 command: the gradient outliers at kinks (steps to 1e-11, kink count within +-1e-6)
+2 g3_float_box 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/g3_float_box.json --cyl 0 --per 8 --steps 45 --grad 16 --mjnative
+3 g3_arm_all 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/g3_arm_all.json --cyl 1 --per 3 --steps 45 --arm --invweight per_world_mass --grad 16 --mjnative

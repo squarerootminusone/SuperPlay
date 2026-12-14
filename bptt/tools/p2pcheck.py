@@ -289,7 +289,7 @@ def main():
                             for d in np.unique(dists)}
 
     # gradient of a random linear function of the next state against central differences of the engine
-    gres = []
+    gres, scans = [], []
     if a.grad and grad_states:
         key = jax.random.PRNGKey(11)
         wq = jax.random.normal(key, (tk.nq,), RD)
@@ -328,6 +328,16 @@ def main():
                     for hh in (1e-7, 1e-8, 1e-9):
                         fpp, fmm = float(fj(u0 + hh * dvec)), float(fj(u0 - hh * dvec))
                         best = min(best, abs(an - (fpp - f0) / hh) / sc, abs(an - (f0 - fmm) / hh) / sc)
+                    if best > 0.05:   # an outlier: smaller steps, and the kinks within +-1e-6 on a 1e-8 grid
+                        for hh in (1e-10, 1e-11):
+                            fpp, fmm = float(fj(u0 + hh * dvec)), float(fj(u0 - hh * dvec))
+                            best = min(best, abs(an - (fpp - f0) / hh) / sc, abs(an - (f0 - fmm) / hh) / sc)
+                        ts = np.linspace(-1e-6, 1e-6, 201)
+                        fs = np.asarray([float(fj(u0 + t * dvec)) for t in ts])
+                        sl = np.diff(fs) / np.diff(ts)
+                        jumps = np.abs(np.diff(sl)) / sc > 1e-3
+                        scans.append({"world": int(i), "best": float(best), "kinks_in_2e-6": int(jumps.sum()),
+                                      "slope_left": float(sl[99]), "slope_right": float(sl[100]), "analytic": an})
                     side.append(best)
                 else:
                     side.append(min(abs(an - fwd), abs(an - bwd)) / sc)
@@ -345,7 +355,7 @@ def main():
                                                   zip(r["rel_err"], r["kink"]) if not k]) else None),
                         "kink_one_sided_max": max([e for r in gres for e, k in zip(r["rel_err_one_sided"], r["kink"])
                                                    if k], default=None),
-                        "rows": gres}
+                        "outlier_scans": scans, "rows": gres}
     if a.cdump:
         summ["contacts"] = cstat
     if a.dump:

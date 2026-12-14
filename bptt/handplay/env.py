@@ -344,9 +344,10 @@ class HandPlay(Spec):
             size = {"obj_scale": jnp.asarray(c["pool"]["scale"])[oid], "kp_obs_rel": (k_obj - palm[:, None]).reshape(-1, 12),
                     "kp_obs_err": (k_goal - k_obj).reshape(-1, 12),
                     # Play2Perfect's actor fields in its own forms (ObsCfg.obs_list): prev_action_targets, palm_pos,
-                    # palm_rot, object_rot (quaternions; P2P orders them x y z w), fingertip_pos_rel_palm
+                    # palm_rot, object_rot (quaternions x y z w, as P2P's), fingertip_pos_rel_palm
                     "p2p_targets": s.aux["tgt"], "p2p_palm_pos": palm,
-                    "p2p_palm_rot": mat2quat(F.site_xmat(L["palm_site"])), "p2p_obj_rot": mat2quat(oR),
+                    "p2p_palm_rot": mat2quat(F.site_xmat(L["palm_site"]))[:, [1, 2, 3, 0]],   # x y z w, as P2P
+                    "p2p_obj_rot": mat2quat(oR)[:, [1, 2, 3, 0]],
                     "p2p_tips_palm": (self.tips(env, F) - palm[:, None, :]).reshape(-1, 15)}
         return {"hand_q": s.qpos[:, hq], "hand_v": 0.1 * s.qvel[:, hv], "tgt_err": s.aux["tgt"] - held,
                 "obj_rel": op - palm, "obj_z": op[:, 2:3], "obj_R": oR[:, :, :2].reshape(-1, 6),
@@ -806,7 +807,7 @@ class HandTask(EngineTask):
             g0, g1 = g0 - tau, g1 - tau
             den = jnp.where(jnp.abs(g0 - g1) > 1e-12, g0 - g1, 1e-12)
             th = jnp.clip(g0 / den, 0.0, 1.0)
-            theta = jnp.minimum(theta, jnp.min(jnp.where(br, th, 1.0), -1))
+            th_p = jnp.min(jnp.where(br, th, 1.0), -1)          # this pass's earliest switch, refined on its own
             if iters > 1:
                 # regula falsi on the full simulator: step to theta, the gaps there, the bracket that keeps the sign
                 # change (for the earliest switch only, the world's split time)
@@ -815,14 +816,15 @@ class HandTask(EngineTask):
                 gl, gr_, tl, tr_ = pick(g0), pick(g1), jnp.zeros((B,), F32), jnp.ones((B,), F32)
                 has = jnp.any(br, -1)
                 for _ in range(iters - 1):
-                    tm = jnp.clip(theta, 1e-3, 1.0 - 1e-3)
+                    tm = jnp.clip(th_p, 1e-3, 1.0 - 1e-3)
                     qm, _, _ = self._one_hs(q, v, w, ctrl, tm, com)
                     gm = pick(gap(self.kin.fk(self.o, qm))) - pick(tau)
                     left = jnp.sign(gm) != jnp.sign(gl)                     # root in [tl, tm]
                     tr_, gr_ = jnp.where(left, tm, tr_), jnp.where(left, gm, gr_)
                     tl, gl = jnp.where(left, tl, tm), jnp.where(left, gl, gm)
                     dd = jnp.where(jnp.abs(gl - gr_) > 1e-12, gl - gr_, 1e-12)
-                    theta = jnp.where(has, jnp.clip(tl + (tr_ - tl) * gl / dd, 0.0, 1.0), theta)
+                    th_p = jnp.where(has, jnp.clip(tl + (tr_ - tl) * gl / dd, 0.0, 1.0), th_p)
+            theta = jnp.minimum(theta, th_p)                    # the earliest of the started and ended switches
         split = theta < 1.0 - 1e-4
         t1 = jnp.clip(theta, 1e-3, 1.0)
         q1, v1, w1 = self._one_hs(q, v, w, ctrl, t1, com)
