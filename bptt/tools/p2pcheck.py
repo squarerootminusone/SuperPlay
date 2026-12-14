@@ -60,6 +60,8 @@ def main():
     ap.add_argument("--dump", default="", help="directory: the start states, the engine's contact tables and each "
                     "world's MuJoCo model (for tools/mjwcheck.py; use with --timestep = --control_dt)")
     ap.add_argument("--nativeccd", action="store_true", help="task.nativeccd: native CCD on in both simulators")
+    ap.add_argument("--mjnative", action="store_true", help="MuJoCo C with its native CCD on (its default) while the "
+                    "engine keeps the build's setting (box-box by separating axes, cylinder pairs by native CCD)")
     ap.add_argument("--dists", default="", help="only these pool distributions, comma separated (default all)")
     ap.add_argument("--iters", type=int, default=50, help="solver iterations of both simulators (engine and MuJoCo)")
     ap.add_argument("--mjinvw", default="own", choices=("own", "build"),
@@ -132,6 +134,9 @@ def main():
         ms = [m0] * B
     import copy as _copy
     ms = [_copy.deepcopy(mi) for mi in ms]
+    if a.mjnative:
+        for mi in ms:
+            mi.opt.disableflags &= ~int(mujoco.mjtDisableBit.mjDSBL_NATIVECCD)
     for mi in ms:
         mi.opt.iterations, mi.opt.tolerance = a.iters, 1e-12
         if a.mjinvw == "build":
