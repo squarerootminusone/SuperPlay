@@ -49,14 +49,9 @@ def rollout(a):
     cks = dict(light_checkpoints(run))
     u = max(cks)
     arrays, meta = checkpoint.read(cks[u])
-    init = actor_net.init(jax.random.PRNGKey(0), spec)
-    try:                                               # the weights the run's evals score (cfg.eval.actor, ema by default)
-        if getattr(cfg.eval, "actor", "ema") != "ema":
-            raise KeyError("live")
-        actor, which = checkpoint.restore(arrays, "actor_ema", init), "ema"
-    except Exception:
-        actor, which = checkpoint.restore(arrays, "actor", init), "live"
-    print(f"actor: {which}", flush=True)
+    # a light checkpoint's "actor" is the one the evals score (the Polyak average where the run keeps one)
+    actor = checkpoint.restore(arrays, "actor", actor_net.init(jax.random.PRNGKey(0), spec))
+    which = str(meta.get("actor", "live"))
     tk, sp, n = env.task, env.task.spec, a.envs
 
     @jax.jit
