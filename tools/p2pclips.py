@@ -87,9 +87,9 @@ def pose(obj):
 
 
 rec = dict(q=[], op=[], gp=[], tp=[], fall=[], timeout=[], succ=[])
-bnames = list(env.robot.body_names)                    # two links for the alignment: the arm's base and the palm
+bnames = list(env.robot.body_names)                    # two links for the alignment: the arm's base and its last link
 BL = [i for i, n in enumerate(bnames) if n.endswith("link_0") or n.endswith("link0")][:1] + \
-     [i for i, n in enumerate(bnames) if n.endswith("hand_C_MC")][:1]
+     [i for i, n in enumerate(bnames) if n.endswith("link_7")][:1]   # (the palm is merged into link 7)
 print("BODIES", bnames, "aligned on", [bnames[i] for i in BL], flush=True)
 rec["bp"] = []
 for k in range(args.steps):
