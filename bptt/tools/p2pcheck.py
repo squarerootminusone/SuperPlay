@@ -173,7 +173,10 @@ def main():
             out["ncon_engine_mujoco_max"] = [float(R["nce"][mask].max()), float(R["ncm"][mask].max())]
         return out
     summ = {"maxcon": int(tk.info.get("maxcon", -1)), "fp64": fp64, "invweight": a.invweight, "arm": a.arm, "iters": a.iters, "mjinvw": a.mjinvw, "timestep": a.timestep, "n_sub": n_sub, "worlds": B, "steps": a.steps,
-            "all": stats(np.ones_like(R["cls"], bool)), "table": stats(R["cls"] == 1), "hand": stats(R["cls"] == 2)}
+            "all": stats(np.ones_like(R["cls"], bool)), "table": stats(R["cls"] == 1), "hand": stats(R["cls"] == 2),
+            # the same classes where both simulators had the same contact count in the last substep
+            "table_same_ncon": stats((R["cls"] == 1) & (R["nce"] == R["ncm"])),
+            "hand_same_ncon": stats((R["cls"] == 2) & (R["nce"] == R["ncm"]))}
     if dists is not None:
         summ["per_dist"] = {int(d): {"all": stats(np.broadcast_to((dists == d)[:, None], R["cls"].shape)),
                                      "hand": stats((dists == d)[:, None] & (R["cls"] == 2))}
