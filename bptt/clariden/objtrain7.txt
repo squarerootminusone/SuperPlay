@@ -1,5 +1,0 @@
-# throughput of the Sharpa + P2P tools run (objtrain6) at 1,024 to 8,192 training envs, 4 min each, no evaluations
-0 tools_e1024 nm learner.num_envs=1024|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.cone=pyramidal|task.goal_angle_min=0|task.goal_angle_max=180|eval.every=1000000|task.objects=p2p|task.invweight=per_world bench 4
-1 tools_e2048 nm learner.num_envs=2048|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.cone=pyramidal|task.goal_angle_min=0|task.goal_angle_max=180|eval.every=1000000|task.objects=p2p|task.invweight=per_world bench 4
-2 tools_e4096 nm learner.num_envs=4096|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.cone=pyramidal|task.goal_angle_min=0|task.goal_angle_max=180|eval.every=1000000|task.objects=p2p|task.invweight=per_world bench 4
-3 tools_e8192 nm learner.num_envs=8192|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.cone=pyramidal|task.goal_angle_min=0|task.goal_angle_max=180|eval.every=1000000|task.objects=p2p|task.invweight=per_world bench 4
