@@ -89,7 +89,7 @@ Finetune: tight insertion, 12,288 envs. Times per epoch, medians from epoch 8 on
 <p class="note">Shadow hand on the KUKA arm, one 6 cm cube, 180° goal turns. One update = a 64-step window of every
 training env, forward and backward through the simulator, plus a forward-only step of 4,096 collector envs. Part split from Nsight Systems (kernel classes within each stage; XLA's work is split by kernel type, not
 by function) over updates 12 to 14, scaled to the measured update time.</p>
-<h3>Training configurations</h3>
+<h3>Training configurations (3 × 6.67 ms)</h3>
 <figure class="wide">
 <div class="legend" id="leg-n"></div>
 <p class="note" style="margin:0 0 .4rem">Hover a part in the legend to see it alone, with its time and share per row.</p>
@@ -97,18 +97,23 @@ by function) over updates 12 to 14, scaled to the measured update time.</p>
 </figure>
 <div class="wide scroll" id="tab-n"></div>
 <div class="scroll" id="tab-nl"></div>
-<p class="note">Success is judged in each run's own physics, so the coarser-substep runs are scored on their own,
-less accurate contacts. The 10 × 2 ms configuration rerun in the same job as the substep runs: 79% at 10 min, 50% at
-7.7 min (7.6 in its first run). With coarser steps the simulator shrinks but XLA's part does not: at Isaac's step
-the largest piece is GPU idle between kernels (91 of 338 ms), so the update is bound by kernel launches.</p>
 <figure class="wide">
 <div class="multi">
-<div><div class="ptitle">env count and network size</div><div class="legend" id="leg-ca"></div><svg id="curve-a" width="100%" height="250" role="img" aria-label="Success over minutes"></svg></div>
-<div><div class="ptitle">physics substeps (1,024 envs, bigger nets)</div><div class="legend" id="leg-cb"></div><svg id="curve-b" width="100%" height="250" role="img" aria-label="Success over minutes"></svg></div>
+<div><div class="ptitle">env count and network size, 3 × 6.67 ms</div><div class="legend" id="leg-ca"></div><svg id="curve-a" width="100%" height="250" role="img" aria-label="Success over minutes"></svg></div>
+<div><div class="ptitle">physics step (1,024 envs, bigger nets)</div><div class="legend" id="leg-cb"></div><svg id="curve-b" width="100%" height="250" role="img" aria-label="Success over minutes"></svg></div>
 </div>
 <figcaption>Success of the EMA policy on 256 evaluation episodes, every 50 updates; minutes of training, evaluation
-not counted. 20 minutes each.</figcaption>
+not counted. 20 minutes each. Each run is judged in its own physics.</figcaption>
 </figure>
+
+<h3>Physics step (1,024 envs, bigger nets)</h3>
+<!--SUB_NOTE-->
+<figure class="wide">
+<div class="legend" id="leg-p"></div>
+<div class="bars" id="bars-p"></div>
+</figure>
+<div class="wide scroll" id="tab-p"></div>
+<div class="scroll" id="tab-pl"></div>
 
 <h3>Same physics step in both simulators</h3>
 <p class="note">Isaac steps per epoch: 24,576 envs × 16; NablaEngine steps per update: training envs × 64 (forward and
@@ -122,9 +127,10 @@ collector's step).</p>
 substeps of a window run one after another forward and back whatever the batch. Throughput saturates near 8,192 envs.
 16,384 and 24,576 envs need 108 and 162 GB without remat, more than the H100's 96 GB.</p>
 <figure class="wide">
+<div class="legend" id="leg-s"></div>
 <svg id="scale" width="100%" height="260" role="img" aria-label="Simulated steps per second over training envs"></svg>
 <figcaption>Differentiated simulator steps per second (training windows only) against the number of training envs,
-as configured otherwise. Hollow points: the backward recomputes the forward instead of storing it (remat).</figcaption>
+NablaMimic's recipe as configured otherwise. Hollow points: the backward recomputes the forward instead of storing it (remat).</figcaption>
 </figure>
 <div class="wide scroll" id="tab-s"></div>
 
@@ -211,25 +217,28 @@ const cell = (v, tot) => v == null ? "–" : `${ms(v)} <small>${pc(v / tot)}</sm
     ["play + 4 finetunes", fh(e.total_h), fh(e.total_best_h)]]);
 }
 
-// NablaEngine configurations
+// NablaEngine configurations and physics steps
 {
   const names = D.parts, cols = COL;
-  legend("leg-n", names, cols, "bars-n");
-  const rows = D.configs.filter(c => c.timing && c.timing.parts);
-  bars("bars-n", [{rows: rows.map(c => ({label: c.label, sub: fk(c.timing.steps_per_s) + " steps/s", vals: c.timing.parts}))}], names, cols);
-  table("tab-n", ["configuration", "update", "steps/s", ...SHORT_N], D.configs.map(c => {
-    const t = c.timing, tot = t ? t.update_s : null;
-    return [esc(c.label), t ? ms(tot) : "–", t ? fk(t.steps_per_s) : "–", ...names.map((_, i) => t && t.parts ? cell(t.parts[i], tot) : "–")];
-  }));
-  table("tab-nl", ["configuration (20-minute training run)", "success at 10 min", "at 20 min", "minutes to 50%"],
-    D.configs.map(c => [esc(c.label), pc(c.s10), pc(c.s20), c.t50 == null ? "–" : c.t50.toFixed(1)]));
+  const section = (legId, barsId, tabId, learnId, list, what) => {
+    legend(legId, names, cols, barsId);
+    const rows = list.filter(c => c.timing && c.timing.parts);
+    bars(barsId, [{rows: rows.map(c => ({label: c.label, sub: fk(c.timing.steps_per_s) + " steps/s", vals: c.timing.parts}))}], names, cols);
+    table(tabId, [what, "update", "steps/s", ...SHORT_N], list.map(c => {
+      const t = c.timing, tot = t ? t.update_s : null;
+      return [esc(c.label), t ? ms(tot) : "pending", t ? fk(t.steps_per_s) : "", ...names.map((_, i) => t && t.parts ? cell(t.parts[i], tot) : "")];
+    }));
+    table(learnId, [what + " (20-minute training run)", "success at 10 min", "at 20 min", "minutes to 50%"],
+      list.map(c => [esc(c.label), pc(c.s10), pc(c.s20), c.t50 == null ? "–" : c.t50.toFixed(1)]));
+  };
+  section("leg-n", "bars-n", "tab-n", "tab-nl", D.configs, "configuration");
+  section("leg-p", "bars-p", "tab-p", "tab-pl", D.substeps, "physics step");
   // curves
-  const A = D.configs.slice(0, 4), B = D.configs.slice(4);
   const ca = ["--c1", "--c2", "--c3", "--c4"], cb = ["--c4", "--c5", "--c6", "--c7", "--c1"];
   const lg = (id, items) => document.getElementById(id).innerHTML = items.map(([l, c]) =>
     `<span><svg width="22" height="10"><line x1="0" y1="5" x2="22" y2="5" stroke="var(${c})" stroke-width="2"/></svg>${esc(l)}</span>`).join("");
-  lg("leg-ca", A.map((c, i) => [c.label.replace(", 10 × 2 ms (as configured)", " (as configured)"), ca[i]]));
-  lg("leg-cb", [["10 × 2 ms", cb[0]], ...B.map((c, i) => [c.label.replace("1,024 envs + bigger nets, ", "").replace(" substeps", ""), cb[i + 1]])]);
+  lg("leg-ca", D.configs.map((c, i) => [c.label, ca[i]]));
+  lg("leg-cb", D.substeps.map((c, i) => [c.label, cb[i]]));
   const draw = (id, series) => {
     const svg = document.getElementById(id);
     const go = () => {
@@ -248,9 +257,8 @@ const cell = (v, tot) => v == null ? "–" : `${ms(v)} <small>${pc(v / tot)}</sm
     };
     new ResizeObserver(go).observe(svg); hover(svg);
   };
-  draw("curve-a", A.map((c, i) => ({...c, col: ca[i]})));
-  const b0 = D.dt2.points.length ? {label: "10 × 2 ms, same job", points: D.dt2.points} : {...D.configs[3]};
-  draw("curve-b", [{...b0, col: cb[0]}, ...B.map((c, i) => ({...c, col: cb[i + 1]}))]);
+  draw("curve-a", D.configs.map((c, i) => ({...c, col: ca[i]})));
+  draw("curve-b", D.substeps.map((c, i) => ({...c, col: cb[i]})));
 }
 
 
@@ -268,25 +276,36 @@ const cell = (v, tot) => v == null ? "–" : `${ms(v)} <small>${pc(v / tot)}</sm
 }
 // env scaling
 {
-  const S = D.scaling, names = D.parts, plain = S.filter(s => !s.remat), rem = S.filter(s => s.remat);
+  const names = D.parts;
+  const SER = [{data: D.scaling, col: "--c1", label: "3 × 6.67 ms (default)"},
+               {data: D.scaling_old, col: "--c2", label: "10 × 2 ms (original)"}].filter(s => s.data.length);
+  document.getElementById("leg-s").innerHTML = SER.map(s =>
+    `<span><svg width="22" height="10"><line x1="0" y1="5" x2="22" y2="5" stroke="var(${s.col})" stroke-width="2"/></svg>${esc(s.label)}</span>`).join("");
   const svg = document.getElementById("scale");
   const go = () => {
     const W = svg.clientWidth || 600, H = 260, L = 52, R = 10, T = 10, Bm = 34;
-    const lx = v => Math.log2(v), x0 = lx(16), x1 = lx(32768);
-    const ymax = Math.max(1, ...S.map(s => s.steps_per_s)) * 1.1;
+    const all = SER.flatMap(s => s.data);
+    const lx = v => Math.log2(v), x0 = lx(16), x1 = lx(40000);
+    const ymax = Math.max(1, ...all.map(s => s.steps_per_s)) * 1.1;
     const x = v => L + (W - L - R) * (lx(v) - x0) / (x1 - x0), y = v => T + (H - T - Bm) * (1 - v / ymax);
     let g = "";
-    const step = ymax > 2e5 ? 50000 : 25000;
+    const step = ymax > 4e5 ? 100000 : ymax > 2e5 ? 50000 : 25000;
     for (let v = 0; v <= ymax; v += step) g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="#e6e6e6"/><text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${Math.round(v / 1000)}k</text>`;
     for (const n of [20, 80, 320, 1024, 4096, 16384]) g += `<text x="${x(n)}" y="${H - 16}" text-anchor="middle">${n.toLocaleString("en")}</text>`;
     g += `<text x="${(L + W - R) / 2}" y="${H - 1}" text-anchor="middle">training envs (log scale)</text>`;
-    g += `<path d="${plain.map((s, i) => `${i ? "L" : "M"}${x(s.envs).toFixed(1)},${y(s.steps_per_s).toFixed(1)}`).join("")}" fill="none" stroke="var(--c1)" stroke-width="2"/>`;
-    for (const s of S) g += `<circle cx="${x(s.envs)}" cy="${y(s.steps_per_s)}" r="4" fill="${s.remat ? "#fff" : "var(--c1)"}" stroke="var(--c1)" stroke-width="2"/><circle cx="${x(s.envs)}" cy="${y(s.steps_per_s)}" r="9" fill="transparent" data-t="${s.envs.toLocaleString("en")} envs${s.remat ? " (remat)" : ""}: ${fk(s.steps_per_s)} steps/s, update ${ms(s.update_s)}"/>`;
+    for (const se of SER) {
+      const plain = se.data.filter(s => !s.remat);
+      g += `<path d="${plain.map((s, i) => `${i ? "L" : "M"}${x(s.envs).toFixed(1)},${y(s.steps_per_s).toFixed(1)}`).join("")}" fill="none" stroke="var(${se.col})" stroke-width="2"/>`;
+      for (const s of se.data) g += `<circle cx="${x(s.envs)}" cy="${y(s.steps_per_s)}" r="4" fill="${s.remat ? "#fff" : `var(${se.col})`}" stroke="var(${se.col})" stroke-width="2"/><circle cx="${x(s.envs)}" cy="${y(s.steps_per_s)}" r="9" fill="transparent" data-t="${esc(se.label)}, ${s.envs.toLocaleString("en")} envs${s.remat ? " (remat)" : ""}: ${fk(s.steps_per_s)} steps/s, update ${ms(s.update_s)}"/>`;
+    }
     svg.innerHTML = g;
   };
   new ResizeObserver(go).observe(svg); hover(svg);
-  table("tab-s", ["training envs", "update", "steps/s", ...SHORT_N], S.map(s =>
-    [s.envs.toLocaleString("en") + (s.remat ? " (remat)" : ""), ms(s.update_s), fk(s.steps_per_s), ...names.map((_, i) => s.parts ? cell(s.parts[i], s.update_s) : "–")]));
+  const S = D.scaling;
+  const rows = S.map(s => [s.envs.toLocaleString("en") + (s.remat ? " (remat)" : ""), ms(s.update_s), fk(s.steps_per_s),
+    ...names.map((_, i) => s.parts ? cell(s.parts[i], s.update_s) : "–")]);
+  for (const [n, gb] of Object.entries(D.oom || {})) rows.push([(+n).toLocaleString("en"), "out of memory", `${gb} GB asked`, ...names.map(() => "")]);
+  table("tab-s", ["training envs", "update", "steps/s", ...SHORT_N], rows);
 }
 </script>
 </body>

@@ -12,6 +12,7 @@ git -C NablaPO checkout -q e5ff5c1
 if [ ! -f NablaPO/.timers ]; then
   git -C NablaPO apply --check $D/repro/timing/nablapo-stage-timers.patch
   git -C NablaPO apply $D/repro/timing/nablapo-stage-timers.patch && touch NablaPO/.timers && echo "applied stage timers"
+  git -C NablaPO apply $D/repro/timing/nablapo-critic-chunked.patch && echo "applied chunked critic quality"
 fi
 [ -d NablaEngine ] || git clone -q https://github.com/sailab-ai/NablaEngine.git
 git -C NablaEngine checkout -q e1ec350

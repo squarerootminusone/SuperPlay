@@ -88,36 +88,51 @@ rep = load(os.path.join(HERE, "..", "report", "data.json"))
 isaac = [r for r in rep["isaac"] if r["cluster"] == "clariden"]
 ext = next(e for e in rep["ext"] if e["cluster"] == "clariden")
 
-# ---- NablaEngine: env count (nsys runs of phase 6)
-ENVS = [20, 40, 80, 160, 320, 640, 1024, 2048, 4096, 8192, 16384, 24576]
-scaling = []
-for n in ENVS:
-    r = nabla_run("nabla_p6", f"shnm_n{n}", n)
-    if r:
-        scaling.append({"envs": n, "remat": False, **r})
-for n in (16384, 24576):
-    r = nabla_run("nabla_p6", f"shnm_n{n}r", n)
-    if r:
-        scaling.append({"envs": n, "remat": True, **r})
+# ---- NablaEngine: env count at the default 3 x 6.67 ms (phase 10), and at the old 10 x 2 ms (phase 6) for the chart
+ENVS = [20, 40, 80, 160, 320, 640, 1024, 2048, 4096, 8192, 16384, 24576, 32768]
 
-# ---- NablaEngine training configurations: timing (nsys runs) + learning (20 min runs)
-CONF = [  # label, nsys run (phase 6), envs, 20-min run (phase, name)
-    ("2,048 envs, [512,256,128] nets, 10 × 2 ms (as configured)", "shnm_n2048", 2048, ("nabla_p5", "shnm_base20")),
-    ("1,024 envs", "shnm_n1024", 1024, ("nabla_p5", "shnm_e1024")),
-    ("[1024,1024,512,512] actor and critic", "shnm_big", 2048, ("nabla_p5", "shnm_big")),
-    ("1,024 envs + bigger nets", "shnm_e1024big", 1024, ("nabla_p5", "shnm_e1024big")),
-    ("1,024 envs + bigger nets, 5 × 4 ms substeps", "shnm_sub4", 1024, ("nabla_p7", "shnm_dt4")),
-    ("1,024 envs + bigger nets, 4 × 5 ms substeps", "shnm_sub5", 1024, ("nabla_p7", "shnm_dt5")),
-    ("1,024 envs + bigger nets, 3 × 6.67 ms substeps", ("nabla_p9", "shnm_sub667"), 1024, ("nabla_p9", "shnm_dt667")),
-    ("1,024 envs + bigger nets, Isaac's 2 × 8.33 ms at 60 Hz", "shnm_isaacdt", 1024, ("nabla_p7", "shnm_dtisaac")),
+
+def scale_series(phase, envs):
+    out = []
+    for n in envs:
+        r = nabla_run(phase, f"shnm_n{n}", n)
+        if r:
+            out.append({"envs": n, "remat": False, **r})
+        else:
+            r = nabla_run(phase, f"shnm_n{n}r", n)
+            if r:
+                out.append({"envs": n, "remat": True, **r})
+    return out
+
+
+scaling = scale_series("nabla_p10", ENVS)
+scaling_old = scale_series("nabla_p6", ENVS)
+oom = load(os.path.join(RES, "nabla_p10", "oom.json")) or {}  # out-of-memory arms: GB XLA asked for
+
+# ---- NablaEngine training configurations at 3 x 6.67 ms: timing (phase 10 nsys) + learning (phase 11, 20 min)
+CONF = [  # label, nsys run, envs, 20-min run
+    ("2,048 envs, [512,256,128] nets (as configured)", "shnm_n2048", 2048, "shnm_base"),
+    ("1,024 envs", "shnm_n1024", 1024, "shnm_e1024"),
+    ("[1024,1024,512,512] actor and critic", "shnm_big", 2048, "shnm_big"),
+    ("1,024 envs + bigger nets", "shnm_e1024big", 1024, "shnm_e1024big"),
 ]
 configs = []
-for lab, nsr, n, (ph, nm) in CONF:
-    nph, nsr = nsr if isinstance(nsr, tuple) else ("nabla_p6", nsr)
-    t = nabla_run(nph, nsr, n)
-    pts = curve(ph, nm)
+for lab, nsr, n, nm in CONF:
+    t = nabla_run("nabla_p10", nsr, n)
+    pts = curve("nabla_p11", nm)
     configs.append({"label": lab, "timing": t, "points": pts, **learn(pts)})
-same_dt2 = curve("nabla_p7", "shnm_dt2")  # phase 5's best again, same job as the substep runs
+
+# ---- physics-step series (1,024 envs + bigger nets): timing (nsys) + learning (20 min)
+SUB = [("10 × 2 ms (NablaEngine's original)", ("nabla_p6", "shnm_e1024big"), ("nabla_p7", "shnm_dt2")),
+       ("5 × 4 ms", ("nabla_p6", "shnm_sub4"), ("nabla_p7", "shnm_dt4")),
+       ("4 × 5 ms", ("nabla_p6", "shnm_sub5"), ("nabla_p7", "shnm_dt5")),
+       ("3 × 6.67 ms (default)", ("nabla_p9", "shnm_sub667"), ("nabla_p9", "shnm_dt667")),
+       ("2 × 8.33 ms at 60 Hz (Isaac's)", ("nabla_p6", "shnm_isaacdt"), ("nabla_p7", "shnm_dtisaac"))]
+substeps = []
+for lab, (tp, tn), (lp, ln) in SUB:
+    t = nabla_run(tp, tn, 1024)
+    pts = curve(lp, ln)
+    substeps.append({"label": lab, "timing": t, "points": pts, **learn(pts)})
 
 # ---- matched physics steps: Isaac (PhysX) and NablaEngine at the same control rate and substeps
 ENV_PY = ("env._get_dones", "env._get_observations", "env._get_rewards", "env._pre_physics_step", "env._reset_idx",
@@ -155,7 +170,9 @@ MATCH = [
         ("isaac", "isaac_p6", "play_tf32oh", "+ TF32 + one-hot lookup"),
         ("nabla", "nabla_p8", "shnm_cfg_isaacdt", "as configured (2,048 envs)", 2048),
         ("nabla", "nabla_p6", "shnm_isaacdt", "1,024 envs + bigger nets", 1024)]),
-    ("3 × 6.67 ms, 50 Hz", [
+    ("3 × 6.67 ms, 50 Hz (NablaEngine's default here)", [
+        ("isaac", "isaac_p8", "play_base_dt667", "authors' setup"),
+        ("isaac", "isaac_p8", "play_tf32oh_dt667", "+ TF32 + one-hot lookup"),
         ("nabla", "nabla_p9", "shnm_cfg_dt667", "as configured (2,048 envs)", 2048),
         ("nabla", "nabla_p9", "shnm_sub667", "1,024 envs + bigger nets", 1024)]),
     ("4 × 5 ms, 50 Hz", [
@@ -163,7 +180,7 @@ MATCH = [
         ("isaac", "isaac_p7", "play_tf32oh_dt5", "+ TF32 + one-hot lookup"),
         ("nabla", "nabla_p8", "shnm_cfg_dt5", "as configured (2,048 envs)", 2048),
         ("nabla", "nabla_p6", "shnm_sub5", "1,024 envs + bigger nets", 1024)]),
-    ("10 × 2 ms, 50 Hz (NablaEngine's default)", [
+    ("10 × 2 ms, 50 Hz (NablaEngine's original)", [
         ("nabla", "nabla_p6", "shnm_n2048", "as configured (2,048 envs)", 2048),
         ("nabla", "nabla_p6", "shnm_e1024big", "1,024 envs + bigger nets", 1024)]),
 ]
@@ -184,8 +201,8 @@ for step, rows in MATCH:
             out.append(m)
     matched.append({"step": step, "rows": out})
 
-data = {"isaac": isaac, "ext": ext, "scaling": scaling, "configs": configs, "dt2": {"points": same_dt2, **learn(same_dt2)},
-        "parts": PARTS, "matched": matched}
+data = {"isaac": isaac, "ext": ext, "scaling": scaling, "scaling_old": scaling_old, "oom": oom, "configs": configs,
+        "substeps": substeps, "parts": PARTS, "matched": matched}
 json.dump(data, open(os.path.join(HERE, "data.json"), "w"), indent=1)
 tpl = open(os.path.join(HERE, "template.html")).read()
 open(os.path.join(HERE, "index.html"), "w").write(tpl.replace("/*DATA*/null", json.dumps(data)))
