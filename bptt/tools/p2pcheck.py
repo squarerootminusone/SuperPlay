@@ -57,6 +57,8 @@ def main():
                     "build (no per-world fields)")
     ap.add_argument("--shape", default="", help="with --cube: task.shape (box, cylinder, capsule, ...), compiled into "
                     "the build (with --boxdims: half, half_y, half_z)")
+    ap.add_argument("--dump", default="", help="directory: the start states, the engine's contact tables and each "
+                    "world's MuJoCo model (for tools/mjwcheck.py; use with --timestep = --control_dt)")
     ap.add_argument("--dists", default="", help="only these pool distributions, comma separated (default all)")
     ap.add_argument("--iters", type=int, default=50, help="solver iterations of both simulators (engine and MuJoCo)")
     ap.add_argument("--mjinvw", default="own", choices=("own", "build"),
@@ -199,6 +201,7 @@ def main():
                     cstat["detail"].append({"world": i, "step": t, "pair": key, "engine": eng_c.get(key, []),
                                             "mujoco": mj_c.get(key, [])})
 
+    dump = {"q": [], "cpair": [], "cdist": [], "cpos": []}
     rng = np.random.default_rng(a.seed)
     ob = L["obj_body"]
     oq, ov = L["obj_q"], L["obj_v"]
@@ -217,6 +220,8 @@ def main():
             v[:, ov + 3:ov + 6] = a.free * rng.standard_normal((B, 3))
         q1e, v1e, nce, cpair, cdist, cpos = (np.asarray(x, np.float64) for x in
                                              eng(jnp.asarray(q, RD), jnp.asarray(v, RD), jnp.asarray(tgt, RD)))
+        if a.dump:
+            dump["q"].append(q.copy()); dump["cpair"].append(cpair); dump["cdist"].append(cdist); dump["cpos"].append(cpos)
         ncm = np.zeros(B)
         q1m, v1m = np.zeros_like(q), np.zeros_like(v)
         q1f, v1f = np.zeros_like(q), np.zeros_like(v)
@@ -314,6 +319,13 @@ def main():
                         "pass_1e-3": int(sum(max(r["rel_err"]) < 1e-3 for r in gres)), "rows": gres}
     if a.cdump:
         summ["contacts"] = cstat
+    if a.dump:
+        dd = Path(a.dump)
+        dd.mkdir(parents=True, exist_ok=True)
+        np.savez(dd / "states.npz", **{k: np.asarray(v) for k, v in dump.items()})
+        for i, mi in enumerate(ms):
+            mujoco.mj_saveModel(mi, str(dd / f"w{i}.mjb"), None)
+        (dd / "pairs.json").write_text(json.dumps({"pnames": pnames, "n_sub": n_sub}))
     Path(a.out).write_text(json.dumps(summ, indent=1))
     print(json.dumps({k: summ[k] for k in ("fp64", "worlds", "all", "table", "hand")} |
                      ({"grad": {k: v for k, v in summ["grad"].items() if k != "rows"}} if "grad" in summ else {})),
