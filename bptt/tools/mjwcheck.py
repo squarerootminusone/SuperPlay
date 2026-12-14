@@ -53,7 +53,7 @@ def main():
     stats, detail = {}, []
 
     def tally(k, which, bad):
-        s = stats.setdefault(k, {"pairs": 0, "eng_vs_c": 0, "eng_vs_warp": 0, "warp_vs_c": 0})
+        s = stats.setdefault(k, {"pairs": 0, "eng_vs_c": 0, "eng_vs_warp": 0, "warp_vs_c": 0, "eng_vs_cnative": 0})
         if which == "pairs":
             s["pairs"] += 1
         elif bad:
@@ -82,12 +82,20 @@ def main():
         pos = d.contact.pos.numpy()[:n]
         mc = mujoco.MjModel.from_binary_path(str(dd / f"w{i}.mjb"))   # MuJoCo C as p2pcheck stepped it
         dc = mujoco.MjData(mc)
+        mn = mujoco.MjModel.from_binary_path(str(dd / f"w{i}.mjb"))   # MuJoCo C with its native CCD (nativeccd on)
+        mn.opt.disableflags &= ~int(mujoco.mjtDisableBit.mjDSBL_NATIVECCD)
+        dn = mujoco.MjData(mn)
         for t in range(T):
             dc.qpos[:] = Q[t, i]
             dc.qvel[:] = 0.0
             mujoco.mj_forward(mc, dc)
             C = by_pair([(dc.contact[j].geom[0], dc.contact[j].geom[1], dc.contact[j].dist, dc.contact[j].pos)
                          for j in range(dc.ncon)], mc, name)
+            dn.qpos[:] = Q[t, i]
+            dn.qvel[:] = 0.0
+            mujoco.mj_forward(mn, dn)
+            N = by_pair([(dn.contact[j].geom[0], dn.contact[j].geom[1], dn.contact[j].dist, dn.contact[j].pos)
+                         for j in range(dn.ncon)], mn, name)
             sel = wid == t
             W = by_pair(list(zip(geom[sel, 0], geom[sel, 1], dist[sel], pos[sel])), mjm, name)
             E = {}
@@ -95,7 +103,7 @@ def main():
                 p = int(CP[t, i, k])
                 if p >= 0:
                     E.setdefault(tuple(sorted(pn[p])), []).append((float(CD[t, i, k]), CX[t, i, k].tolist()))
-            for key in set(E) | set(C) | set(W):
+            for key in set(E) | set(C) | set(W) | set(N):
                 kk = kind(mjm, key)
                 e, c, w = E.get(key, []), C.get(key, []), W.get(key, [])
                 tally(kk, "pairs", False)
@@ -103,16 +111,18 @@ def main():
                 tally(kk, "eng_vs_c", bec)
                 tally(kk, "eng_vs_warp", bew)
                 tally(kk, "warp_vs_c", bwc)
+                tally(kk, "eng_vs_cnative", differs(e, N.get(key, []), a.tol))
                 if "CYLINDER" in kk and (bec or bew) and len(detail) < a.keep:
-                    detail.append({"world": i, "step": t, "pair": key, "engine": e, "warp": w, "c": c})
+                    detail.append({"world": i, "step": t, "pair": key, "engine": e, "warp": w, "c": c,
+                                   "c_native": N.get(key, [])})
         print(f"world {i}: {n} Warp contacts over {T} states", flush=True)
-    frac = {k: {x: (v[x] / v["pairs"] if v["pairs"] else None) for x in ("eng_vs_c", "eng_vs_warp", "warp_vs_c")}
+    frac = {k: {x: (v[x] / v["pairs"] if v["pairs"] else None) for x in ("eng_vs_c", "eng_vs_warp", "warp_vs_c", "eng_vs_cnative")}
             | {"pairs": v["pairs"]} for k, v in stats.items()}
     out = {"tol": a.tol, "states": int(T * B), "by_kind": frac, "detail": detail}
     Path(a.out).write_text(json.dumps(out, indent=1))
     for k, v in sorted(frac.items()):
         print(f"{k:20s} pairs {v['pairs']:6d}  eng-C {v['eng_vs_c']:.4f}  eng-Warp {v['eng_vs_warp']:.4f}  "
-              f"Warp-C {v['warp_vs_c']:.4f}")
+              f"Warp-C {v['warp_vs_c']:.4f}  eng-Cnative {v['eng_vs_cnative']:.4f}")
 
 
 if __name__ == "__main__":
