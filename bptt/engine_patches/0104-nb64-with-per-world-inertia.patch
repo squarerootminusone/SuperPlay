@@ -13,3 +13,24 @@ index 6e46089..1d4483d 100644
          if src.count(a) != n:
              raise RuntimeError(f"nb64 hook anchor found {src.count(a)} times, expected {n}: {a[:70]!r}")
          src = src.replace(a, b)
+diff --git a/src/nablaengine/forest_engine/world_params.py b/src/nablaengine/forest_engine/world_params.py
+index ed311d1..4b6f2bb 100644
+--- a/src/nablaengine/forest_engine/world_params.py
++++ b/src/nablaengine/forest_engine/world_params.py
+@@ -173,10 +173,12 @@ def apply_params(src, m, params, part, pw_off):
+             return src
+         src = src.replace("float ip[3]", "float ip[7]")
+         src = G._apply(src, G.TORSO_KIN)
+-        for a in ("    Mb = c_mass[b];\n", "    const float m = c_mass[b];\n"):
+-            if src.count(a) != 1:
+-                raise RuntimeError(f"world_params (forest): kinematics mass read {a.strip()!r} not found once")
+-            src = src.replace(a, a.replace("c_mass[b]", "ip[3]"))
++        # (more than 32 bodies: nb64's kinematics text declares the first as "const float Mb = c_mass[b];")
++        for alts in (("    Mb = c_mass[b];\n", "    const float Mb = c_mass[b];\n"), ("    const float m = c_mass[b];\n",)):
++            hit = [a for a in alts if src.count(a) == 1]
++            if len(hit) != 1:
++                raise RuntimeError(f"world_params (forest): kinematics mass read {alts[0].strip()!r} not found once")
++            src = src.replace(hit[0], hit[0].replace("c_mass[b]", "ip[3]"))
+         if "c_mass[" in src:
+             raise RuntimeError("world_params (forest): the kinematics read c_mass outside the torso edits")
+         from nablaengine.forest_engine import kinematics as fkin

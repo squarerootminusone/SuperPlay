@@ -41,6 +41,10 @@ def main():
     ap.add_argument("--seed", type=int, default=3)
     ap.add_argument("--invweight", default="model", help="task.invweight (model, per_world, per_world_mass)")
     ap.add_argument("--arm", action="store_true", help="the hand on the KUKA arm (links touching the table)")
+    ap.add_argument("--iters", type=int, default=50, help="solver iterations of both simulators (engine and MuJoCo)")
+    ap.add_argument("--mjinvw", default="own", choices=("own", "build"),
+                    help="MuJoCo copies' constraint inverse weights: their own (mj_setConst) or the build model's (as "
+                         "the engine with task.invweight=model)")
     a = ap.parse_args()
     fp64 = os.environ.get("DK_FP64", "1").strip() not in ("", "0")
     import jax
@@ -88,8 +92,15 @@ def main():
         ms = [scene.p2p_model(m0, P, int(k)) for k in oids]
     else:
         ms = [m0] * B
+    import copy as _copy
+    ms = [_copy.deepcopy(mi) for mi in ms]
+    for mi in ms:
+        mi.opt.iterations, mi.opt.tolerance = a.iters, 1e-12
+        if a.mjinvw == "build":
+            mi.body_invweight0[:] = m0.body_invweight0
+            mi.dof_invweight0[:] = m0.dof_invweight0
     com = tk.com(TaskState(jnp.asarray(q, jnp.float32), jnp.asarray(v, jnp.float32), ts.warm, ts.t, aux))
-    com = jnp.asarray(np.asarray(com), RD) if com is not None else None
+    com = jnp.asarray(np.asarray(com), RD) if com is not None else jnp.zeros((B, int(tk._com_words)), RD)
     datas = [mujoco.MjData(mi) for mi in ms]
     lo, hi, dscale = (np.asarray(c[k], np.float64) for k in ("lo", "hi", "dscale"))
     read = np.asarray(c["read"], np.float64)
@@ -101,8 +112,7 @@ def main():
 
     @jax.jit
     def eng(qq, vv, uu):
-        out = tk._ffi.step(qq, vv, warm0, uu, fr, com, iterations=tk.iterations, substeps=n_sub) if com is not None \
-            else tk._ffi.step(qq, vv, warm0, uu, fr, iterations=tk.iterations, substeps=n_sub)
+        out = tk._ffi.step(qq, vv, warm0, uu, fr, com, iterations=a.iters, substeps=n_sub)
         return out[0], out[1]
 
     rng = np.random.default_rng(a.seed)
@@ -147,7 +157,7 @@ def main():
             x = R[k][mask]
             out[k] = [float(np.median(x)), float(np.percentile(x, 99)), float(x.max())] if x.size else None
         return out
-    summ = {"fp64": fp64, "invweight": a.invweight, "arm": a.arm, "timestep": a.timestep, "n_sub": n_sub, "worlds": B, "steps": a.steps,
+    summ = {"fp64": fp64, "invweight": a.invweight, "arm": a.arm, "iters": a.iters, "mjinvw": a.mjinvw, "timestep": a.timestep, "n_sub": n_sub, "worlds": B, "steps": a.steps,
             "all": stats(np.ones_like(R["cls"], bool)), "table": stats(R["cls"] == 1), "hand": stats(R["cls"] == 2)}
     if dists is not None:
         summ["per_dist"] = {int(d): {"all": stats(np.broadcast_to((dists == d)[:, None], R["cls"].shape)),
@@ -171,8 +181,7 @@ def main():
                 return jnp.sum(q1[i] * wq) + jnp.sum(v1[i] * wv)
 
             def _step(U):
-                out = tk._ffi.step(Q, V, warm0, U, fr, com, iterations=tk.iterations, substeps=n_sub) \
-                    if com is not None else tk._ffi.step(Q, V, warm0, U, fr, iterations=tk.iterations, substeps=n_sub)
+                out = tk._ffi.step(Q, V, warm0, U, fr, com, iterations=a.iters, substeps=n_sub)
                 return out[0], out[1]
             u0 = jnp.asarray(uu, RD)
             g = np.asarray(jax.jit(jax.grad(f))(u0), np.float64)
