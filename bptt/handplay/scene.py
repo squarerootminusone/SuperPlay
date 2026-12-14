@@ -94,6 +94,9 @@ def sized_models(m, sizes, mass, inertia=True):
 
 
 P2P_GEOMS = ("obj_handle", "obj_hcyl", "obj_head")   # handle cuboid, handle cylinder (lying along x), head cuboid
+# the build's centre of mass along x: off the body origin, so that MuJoCo does not compile the body as "simple"
+# (sameframe), which forbids changing body_ipos per world copy; the engine's per-world offset is relative to it
+P2P_IPOS0 = 1e-3
 
 
 def p2p_bounds(P):
@@ -113,8 +116,8 @@ def p2p_geoms(bounds):
 
 
 def p2p_body(b, mu, obj_solimp=""):
-    """The handle-and-head object body at the bounds' sizes: explicit inertial at the body origin (identity frame, as
-    the engine's per-world inertia needs), every geom colliding with the hand and the table (as the cube)."""
+    """The handle-and-head object body at the bounds' sizes: explicit inertial at (P2P_IPOS0, 0, 0) in the body's axes
+    (identity orientation, as the engine's per-world inertia needs), every geom colliding with the hand and the table (as the cube)."""
     att = (f'condim="3" friction="{mu} 0.005 0.0001" contype="2" conaffinity="1"'
            + (f' priority="1" solimp="{obj_solimp.replace(",", " ")}"' if obj_solimp else ''))
     hz = max(b["box"][2], b["head"][2], b["cyl"][0] if b["cyl"] else 0.0)
@@ -127,12 +130,13 @@ def p2p_body(b, mu, obj_solimp=""):
              f'pos="{b["head_x"]} 0 0" {att} rgba="0.5 0.5 0.5 1"/>')
     m = b["mass"]
     return (f'<body name="obj" pos="0 0 {hz}"><freejoint name="obj"/>'
-            f'<inertial pos="0 0 0" mass="{m}" diaginertia="{m * 1e-3} {m * 1e-3} {m * 1e-3}"/>' + "".join(g) + '</body>')
+            f'<inertial pos="{P2P_IPOS0} 0 0" mass="{m}" diaginertia="{m * 1e-3} {m * 1e-3} {m * 1e-3}"/>' + "".join(g) + '</body>')
 
 
 def p2p_block(P, geoms):
     """Per pool object, the engine's object_size block (N, 7 K) for the scene's object geoms (size, centre, on)
-    and the body_inertial row (N, 7): mass, principal moments, centre of mass (com_x, 0, 0)."""
+    and the body_inertial row (N, 7): mass, principal moments, centre-of-mass offset from the build's
+    (com_x - P2P_IPOS0, 0, 0)."""
     N = len(P["mass"])
     blk = []
     for gname in geoms:
@@ -153,7 +157,7 @@ def p2p_block(P, geoms):
         size = np.where(on[:, None], size, fill[None])
         pos = np.where(on[:, None], pos, 0.0)
         rows.append(np.concatenate([size, pos, on[:, None].astype(np.float64)], 1))
-    inert = np.concatenate([P["mass"][:, None], P["inertia"], P["com_x"][:, None], np.zeros((N, 2))], 1)
+    inert = np.concatenate([P["mass"][:, None], P["inertia"], P["com_x"][:, None] - P2P_IPOS0, np.zeros((N, 2))], 1)
     return np.concatenate(rows, 1).astype(np.float32), inert.astype(np.float32)
 
 
