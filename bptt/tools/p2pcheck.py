@@ -64,6 +64,8 @@ def main():
                     "engine keeps the build's setting (box-box by separating axes, cylinder pairs by native CCD)")
     ap.add_argument("--grad_free", action="store_true", help="gradient directions only along the controls inside "
                     "their range (the random walk leaves some at the range's ends, where the clamp is a kink)")
+    ap.add_argument("--ccd_tol", type=float, default=0.0, help="task.ccd_tol (GJK/EPA tolerance, both simulators)")
+    ap.add_argument("--ccd_iters", type=int, default=0, help="task.ccd_iters (GJK/EPA iterations, both simulators)")
     ap.add_argument("--dists", default="", help="only these pool distributions, comma separated (default all)")
     ap.add_argument("--iters", type=int, default=50, help="solver iterations of both simulators (engine and MuJoCo)")
     ap.add_argument("--mjinvw", default="own", choices=("own", "build"),
@@ -82,7 +84,7 @@ def main():
 
     if not a.invweight:
         a.invweight = "model" if (a.cube or a.sizes) else "per_world"
-    kw = dict(nativeccd=bool(a.nativeccd), cone="pyramidal", timestep=a.timestep, control_dt=a.control_dt, goal_angle_min=0.0, goal_angle_max=180.0, invweight=a.invweight)
+    kw = dict(ccd_tol=a.ccd_tol, ccd_iters=a.ccd_iters, nativeccd=bool(a.nativeccd), cone="pyramidal", timestep=a.timestep, control_dt=a.control_dt, goal_angle_min=0.0, goal_angle_max=180.0, invweight=a.invweight)
     if a.arm:
         kw.update(arm="iiwa14", arm_table=True, arm_x=-1.1)
     if a.cube and a.shape:

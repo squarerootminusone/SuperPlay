@@ -103,6 +103,12 @@ class HandPlay(Spec):
                                obj_solimp=cfg.obj_solimp, hand=cfg.hand, arm_table=cfg.arm_table,
                                nativeccd=cfg.nativeccd, **box)
         self.xml = scene.compose(**self.compose_kw)
+        if cfg.ccd_tol > 0 or cfg.ccd_iters > 0:      # the convex collision's tolerance / iterations (both simulators)
+            import re as _re
+            extra = ((f' ccd_tolerance="{cfg.ccd_tol:g}"' if cfg.ccd_tol > 0 else "")
+                     + (f' ccd_iterations="{cfg.ccd_iters}"' if cfg.ccd_iters > 0 else ""))
+            self.xml, k = _re.subn(r"<option\b", "<option" + extra, self.xml, count=1)
+            assert k == 1, "no <option> element in the scene"
         self._c = None
 
     def params(self):
