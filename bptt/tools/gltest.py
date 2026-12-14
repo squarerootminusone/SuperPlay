@@ -7,7 +7,7 @@ import numpy as np
 
 d = Path(sys.argv[1])
 out = []
-for name in ("model.mjb", "model_e0.mjb"):
+for name in sys.argv[2:] or ("model.mjb", "model_e0.mjb"):
     m = mujoco.MjModel.from_binary_path(str(d / name))
     m.vis.global_.offheight, m.vis.global_.offwidth = 240, 320
     r = mujoco.Renderer(m, 240, 320)
