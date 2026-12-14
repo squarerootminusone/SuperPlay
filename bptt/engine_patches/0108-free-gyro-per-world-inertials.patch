@@ -1,5 +1,5 @@
 diff --git a/src/nablaengine/forest_engine/free_gyro.py b/src/nablaengine/forest_engine/free_gyro.py
-index ae240df..9c7b493 100644
+index ae240df..0435fe7 100644
 --- a/src/nablaengine/forest_engine/free_gyro.py
 +++ b/src/nablaengine/forest_engine/free_gyro.py
 @@ -7,6 +7,7 @@ DEF_ANCHOR = "template <bool NARROW> struct ZWord { typedef unsigned T; };"
@@ -141,7 +141,7 @@ index ae240df..9c7b493 100644
      float Ka[3];
      for (int i = 0; i < 3; i++) Ka[i] = K[3 * i] * a[0] + K[3 * i + 1] * a[1] + K[3 * i + 2] * a[2];
      const float hm = -h * m;  // d/d(theta) of -m y_l' R [theta]x K a: -m (K a) x (R' y_l)
-@@ -269,7 +305,18 @@ def apply(src, m):
+@@ -269,7 +305,16 @@ def apply(src, m):
          return src
      check(m)
      damp = "s.dampw[d]" if "s.dampw[i]" in src else "c_damp[d]"
@@ -155,9 +155,23 @@ index ae240df..9c7b493 100644
 +    src = _once(src, DEF_ANCHOR, _defs(m, damp.replace("[d]", "[(d)]"), pw) + DEF_ANCHOR)
 +    if pw:  # the split forward's SimNT reads the world's com words through a pointer into its Hand (as qsm)
 +        src = _once(src, SIMN_OUT, SIMN_OUT + "  const float* com;  // (free_gyro: Hand::com, the world's inertials)\n")
-+        if "s.qsm = g.qsm;" not in src:
-+            raise RuntimeError("free_gyro: the split forward's SimN pointer setup (s.qsm = g.qsm) not found")
-+        src = src.replace("s.qsm = g.qsm;", "s.qsm = g.qsm; s.com = g.com;")
++        # (the host kernel sets it: world_params.apply_params, part "host")
      src = _once(src, ADJ_DEF_ANCHOR, ADJ_DEVICE + ADJ_DEF_ANCHOR)
      src = _once(src, FWD_ANCHOR, "#if DK_FREE_GYRO  // (forest_engine.free_gyro: a_adv of the standalone free bodies)\n"
                  "  __syncwarp();\n  for (int f = lane; f < NFG; f += 32) fg_solve(s, f, h);\n  __syncwarp();\n#endif\n"
+diff --git a/src/nablaengine/forest_engine/world_params.py b/src/nablaengine/forest_engine/world_params.py
+index 6dc0a0a..8bf1cea 100644
+--- a/src/nablaengine/forest_engine/world_params.py
++++ b/src/nablaengine/forest_engine/world_params.py
+@@ -204,6 +204,11 @@ def apply_params(src, m, params, part, pw_off):
+         src = G._apply(src, G.SPLIT + (TORS_SPLIT if tors else ()))
+         src = src.replace(*G.TORSO_LOAD) if torso else src
+         src = body_params.inertial(src, part) if inertial else src
++        from nablaengine.forest_engine import free_gyro
++        if torso and free_gyro.applies(m):  # free_gyro's per-world rows: the split forward's SimN.com (Hand::com)
++            if "s.qsm = g.qsm;" not in src:
++                raise RuntimeError("world_params (forest): the split forward's SimN setup (s.qsm = g.qsm) not found")
++            src = src.replace("s.qsm = g.qsm;", "s.qsm = g.qsm; s.com = g.com;")
+         src = floss.apply(src, m, params, part)
+         src = actuator_gains.apply(src, m, params, part, None)
+         return body_params.iw_host(src) if body_params.iw_active(params) else src
