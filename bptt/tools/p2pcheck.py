@@ -41,6 +41,7 @@ def main():
     ap.add_argument("--seed", type=int, default=3)
     ap.add_argument("--invweight", default="model", help="task.invweight (model, per_world, per_world_mass)")
     ap.add_argument("--arm", action="store_true", help="the hand on the KUKA arm (links touching the table)")
+    ap.add_argument("--dists", default="", help="only these pool distributions, comma separated (default all)")
     ap.add_argument("--iters", type=int, default=50, help="solver iterations of both simulators (engine and MuJoCo)")
     ap.add_argument("--mjinvw", default="own", choices=("own", "build"),
                     help="MuJoCo copies' constraint inverse weights: their own (mj_setConst) or the build model's (as "
@@ -76,7 +77,8 @@ def main():
         B = 12 * a.per
     else:
         P = c["pool"]["P"]
-        oids = np.concatenate([np.nonzero(P["dist"] == d)[0][:a.per] for d in np.unique(P["dist"])])
+        keep = [int(x) for x in a.dists.split(",")] if a.dists else list(np.unique(P["dist"]))
+        oids = np.concatenate([np.nonzero(P["dist"] == d)[0][:a.per] for d in np.unique(P["dist"]) if int(d) in keep])
         dists = P["dist"][oids]
         B = len(oids)
     s = env.batch_reset(jax.random.PRNGKey(a.seed), B)
@@ -112,8 +114,9 @@ def main():
 
     @jax.jit
     def eng(qq, vv, uu):
-        out = tk._ffi.step(qq, vv, warm0, uu, fr, com, iterations=a.iters, substeps=n_sub)
-        return out[0], out[1]
+        q1, v1, _w, ctab = tk._ffi.step(qq, vv, warm0, uu, fr, com, iterations=a.iters, substeps=n_sub, contacts=True)
+        con = tk._ffi.contact_table(ctab)
+        return q1, v1, jnp.sum(con["valid"], -1)
 
     rng = np.random.default_rng(a.seed)
     ob = L["obj_body"]
@@ -126,7 +129,8 @@ def main():
         if t < a.steps // 3 and bz is not None:
             act[:, bz] = -1.0
         tgt = np.clip(tgt + dscale * act, lo, hi)
-        q1e, v1e = (np.asarray(x, np.float64) for x in eng(jnp.asarray(q, RD), jnp.asarray(v, RD), jnp.asarray(tgt, RD)))
+        q1e, v1e, nce = (np.asarray(x, np.float64) for x in eng(jnp.asarray(q, RD), jnp.asarray(v, RD), jnp.asarray(tgt, RD)))
+        ncm = np.zeros(B)
         q1m, v1m = np.zeros_like(q), np.zeros_like(v)
         cls = np.zeros(B, np.int32)                 # 0 free, 1 object on the table only, 2 hand on the object
         for i, (mi, d) in enumerate(zip(ms, datas)):
@@ -140,11 +144,12 @@ def main():
             for _ in range(n_sub):
                 mujoco.mj_step(mi, d)
             q1m[i], v1m[i] = d.qpos, d.qvel
+            ncm[i] = d.ncon
         qe, qm = q1e[:, oq + 3:oq + 7], q1m[:, oq + 3:oq + 7]
         ang = 2 * np.arccos(np.clip(np.abs(np.sum(qe * qm, -1)), 0, 1))
         rec = dict(pos=np.abs(q1e[:, oq:oq + 3] - q1m[:, oq:oq + 3]).max(-1), ang=ang,
                    vel=np.abs(v1e[:, ov:ov + 6] - v1m[:, ov:ov + 6]).max(-1),
-                   hand=np.abs(q1e[:, hand_q] - q1m[:, hand_q]).max(-1), cls=cls)
+                   hand=np.abs(q1e[:, hand_q] - q1m[:, hand_q]).max(-1), cls=cls, nce=nce, ncm=ncm)
         recs.append(rec)
         for i in np.nonzero(cls == 2)[0][:2]:
             grad_states.append((q[i].copy(), v[i].copy(), tgt[i].copy(), i))
@@ -156,8 +161,11 @@ def main():
         for k in ("pos", "ang", "vel", "hand"):
             x = R[k][mask]
             out[k] = [float(np.median(x)), float(np.percentile(x, 99)), float(x.max())] if x.size else None
+        if mask.any():   # contacts of the last substep: engine (valid rows) and MuJoCo (ncon)
+            out["ncon_equal"] = float(np.mean(R["nce"][mask] == R["ncm"][mask]))
+            out["ncon_engine_mujoco_max"] = [float(R["nce"][mask].max()), float(R["ncm"][mask].max())]
         return out
-    summ = {"fp64": fp64, "invweight": a.invweight, "arm": a.arm, "iters": a.iters, "mjinvw": a.mjinvw, "timestep": a.timestep, "n_sub": n_sub, "worlds": B, "steps": a.steps,
+    summ = {"maxcon": int(tk.info.get("maxcon", -1)), "fp64": fp64, "invweight": a.invweight, "arm": a.arm, "iters": a.iters, "mjinvw": a.mjinvw, "timestep": a.timestep, "n_sub": n_sub, "worlds": B, "steps": a.steps,
             "all": stats(np.ones_like(R["cls"], bool)), "table": stats(R["cls"] == 1), "hand": stats(R["cls"] == 2)}
     if dists is not None:
         summ["per_dist"] = {int(d): {"all": stats(np.broadcast_to((dists == d)[:, None], R["cls"].shape)),

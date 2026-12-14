@@ -106,8 +106,11 @@ def p2p(a):
         for k in np.nonzero(P["dist"] == d)[0][:a.per]:
             mk = scene.p2p_model(base, P, int(k))
             # the exact object: a scene whose object body has only this object's geoms and its own inertial
-            xml = scene.compose(shape="p2p", p2p=b, **kw)
-            body = scene.p2p_body(b, 1.0)
+            import xml.etree.ElementTree as ET
+            root = ET.fromstring(scene.compose(shape="p2p", p2p=b, **kw))
+            wb = root.find("worldbody")
+            ob = [el for el in wb.findall("body") if el.get("name") == "obj"]
+            assert len(ob) == 1
             att = 'condim="3" friction="1.0 0.005 0.0001" contype="2" conaffinity="1"'
             g = []
             if P["cyl"][k]:
@@ -121,8 +124,9 @@ def p2p(a):
             I = P["inertia"][k]
             exact = (f'<body name="obj" pos="0 0 0.05"><freejoint name="obj"/><inertial pos="{P["com_x"][k]} 0 0" '
                      f'mass="{P["mass"][k]}" diaginertia="{I[0]} {I[1]} {I[2]}"/>' + "".join(g) + '</body>')
-            assert xml.count(body) == 1
-            mn = mujoco.MjModel.from_xml_string(xml.replace(body, exact))
+            wb.insert(list(wb).index(ob[0]), ET.fromstring(exact))
+            wb.remove(ob[0])
+            mn = mujoco.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"))
             bo = L["obj_body"]
             rows = drop((mk, mn), L, q0, float(P["rest_z"][k]) + 0.06, bool(a.arm))
             worst = max(worst, max(r["pos_diff_mm"] for r in rows))
