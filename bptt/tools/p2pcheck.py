@@ -69,6 +69,8 @@ def main():
     ap.add_argument("--grad_ref_tight", action="store_true", help="also central differences of the same engine built "
                     "with a tight GJK/EPA (1e-12, 200 iterations): a smooth direction that fails against its own build "
                     "but passes against the tight one is the default tolerance's slope error (pass_vs_tight)")
+    ap.add_argument("--switch_off", default="", choices=("", "head"), help="switch the head geom off in every world "
+                    "(step 2's direct test: no engine contact on it, and the step still matches MuJoCo with it off)")
     ap.add_argument("--tolfloor", action="store_true", help="also step MuJoCo C with a tight GJK/EPA (1e-12, 200 "
                     "iterations) from the same state: the floor of its own tolerance (tpos, thand)")
     ap.add_argument("--dists", default="", help="only these pool distributions, comma separated (default all)")
@@ -116,6 +118,9 @@ def main():
         B = 12 * a.per
     else:
         P = c["pool"]["P"]
+        if a.switch_off == "head":   # step 2's direct test: every world's head off, engine (per-world block) and MuJoCo
+            P = dict(P)
+            P["head_on"] = np.zeros_like(P["head_on"])
         keep = [int(x) for x in a.dists.split(",")] if a.dists else list(np.unique(P["dist"]))
         oids = np.concatenate([np.nonzero(P["dist"] == d)[0][:a.per] for d in np.unique(P["dist"]) if int(d) in keep])
         dists = P["dist"][oids]
