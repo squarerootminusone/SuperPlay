@@ -345,8 +345,25 @@ def main():
                         fs = np.asarray([float(fj(u0 + t * dvec)) for t in ts])
                         sl = np.diff(fs) / np.diff(ts)
                         jumps = np.abs(np.diff(sl)) / sc > 1e-3
+                        # the same scalar through MuJoCo C's own step (its copy of world i) on the same grid: is the
+                        # fine-scale roughness the engine's, or MuJoCo's too?
+                        dm = mujoco.MjData(ms[i])
+                        wqn, wvn = np.asarray(wq, np.float64), np.asarray(wv, np.float64)
+
+                        def fmj(u):
+                            mujoco.mj_resetData(ms[i], dm)
+                            dm.qpos[:], dm.qvel[:], dm.ctrl[:] = np.asarray(qq), np.asarray(vv), u
+                            mujoco.mj_step(ms[i], dm, n_sub)
+                            return float(dm.qpos @ wqn + dm.qvel @ wvn)
+                        u0n = np.asarray(uu, np.float64)
+                        fsm = np.asarray([fmj(u0n + t * dvec) for t in ts])
+                        slm = np.diff(fsm) / np.diff(ts)
+                        jm = np.abs(np.diff(slm)) / sc > 1e-3
                         scans.append({"world": int(i), "best": float(best), "kinks_in_2e-6": int(jumps.sum()),
-                                      "slope_left": float(sl[99]), "slope_right": float(sl[100]), "analytic": an})
+                                      "slope_left": float(sl[99]), "slope_right": float(sl[100]), "analytic": an,
+                                      "mj_kinks_in_2e-6": int(jm.sum()), "mj_slope_spread": float(slm.std()),
+                                      "eng_slope_spread": float(sl.std()),
+                                      "mj_slope_median": float(np.median(slm)), "eng_slope_median": float(np.median(sl))})
                     side.append(best)
                 else:
                     side.append(min(abs(an - fwd), abs(an - bwd)) / sc)
