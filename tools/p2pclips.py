@@ -87,6 +87,11 @@ def pose(obj):
 
 
 rec = dict(q=[], op=[], gp=[], tp=[], fall=[], timeout=[], succ=[])
+bnames = list(env.robot.body_names)                    # two links for the alignment: the arm's base and the palm
+BL = [i for i, n in enumerate(bnames) if n.endswith("link_0") or n.endswith("link0")][:1] + \
+     [i for i, n in enumerate(bnames) if n.endswith("hand_C_MC")][:1]
+print("BODIES", bnames, "aligned on", [bnames[i] for i in BL], flush=True)
+rec["bp"] = []
 for k in range(args.steps):
     action = player.get_action(obs, is_deterministic=True)
     obs, _r, _d, _i = player.env_step(wrapped, action)
@@ -98,6 +103,7 @@ for k in range(args.steps):
     rec["gp"].append(pose(env.goal_viz))
     rec["tp"].append(pose(env.table))
     rec["succ"].append(env._successes.clone())
+    rec["bp"].append(torch.cat([env.robot.data.body_pos_w[:, BL], env.robot.data.body_quat_w[:, BL]], -1).clone())
 rec = {key: torch.stack(v).cpu() for key, v in rec.items()}
 fall, tout = rec["fall"].numpy(), rec["timeout"].numpy()
 L = int(round(args.seconds / dt))
@@ -184,7 +190,7 @@ rp = torch.cat([env.robot.data.root_pos_w, env.robot.data.root_quat_w], -1).cpu(
 for c, ev in enumerate(picked):
     e = ev["env"]
     fr = np.arange(ev["start"], ev["end"] + 1, 2)
-    for key in ("q", "op", "gp", "tp"):
+    for key in ("q", "op", "gp", "tp", "bp"):
         arrays[f"c{c}_{key}"] = rec[key][fr, e].numpy()
     arrays[f"c{c}_root"] = rp[e].numpy()
     msh = {}
@@ -201,7 +207,7 @@ for c, ev in enumerate(picked):
 np.savez_compressed(out / "clips.npz", **arrays)
 (out / "clips.json").write_text(json.dumps(dict(control_dt=dt, episode_per_goal_s=float(cfg.episode_length_s), envs=n,
                                                 steps=args.steps, falls=int(fall.sum()), timeouts=int(tout.sum()),
-                                                joint_names=names, clips=meta), indent=1))
+                                                joint_names=names, body_names=bnames, aligned_bodies=[bnames[i] for i in BL], clips=meta), indent=1))
 print(f"ALL_DONE {time.time() - t0:.0f} s", flush=True)
 sys.stdout.flush()
 os._exit(0)
