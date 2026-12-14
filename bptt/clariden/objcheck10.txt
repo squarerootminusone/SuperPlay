@@ -1,0 +1,5 @@
+# GPU NAME DK_FP64 command: isolating the eraser's per-step difference (50 iterations, float64 rows)
+0 c10_size3_pw 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/c10_size3_pw.json --sizes 30x30x30+40x30x15+25x25x25 --per 2 --steps 45 --grad 0 --invweight per_world
+1 c10_size3_pwm 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/c10_size3_pwm.json --sizes 30x30x30+40x30x15+25x25x25 --per 2 --steps 45 --grad 0 --invweight per_world_mass
+2 c10_eraser_nocyl 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/c10_eraser_nocyl.json --cyl 0 --dists 7 --per 24 --steps 45 --invweight per_world --grad 0
+3 c10_eraser_pwm 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/c10_eraser_pwm.json --dists 7 --per 24 --steps 45 --invweight per_world_mass --grad 0
