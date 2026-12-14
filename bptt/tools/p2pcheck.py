@@ -62,6 +62,8 @@ def main():
     ap.add_argument("--nativeccd", action="store_true", help="task.nativeccd: native CCD on in both simulators")
     ap.add_argument("--mjnative", action="store_true", help="MuJoCo C with its native CCD on (its default) while the "
                     "engine keeps the build's setting (box-box by separating axes, cylinder pairs by native CCD)")
+    ap.add_argument("--grad_free", action="store_true", help="gradient directions only along the controls inside "
+                    "their range (the random walk leaves some at the range's ends, where the clamp is a kink)")
     ap.add_argument("--dists", default="", help="only these pool distributions, comma separated (default all)")
     ap.add_argument("--iters", type=int, default=50, help="solver iterations of both simulators (engine and MuJoCo)")
     ap.add_argument("--mjinvw", default="own", choices=("own", "build"),
@@ -311,8 +313,11 @@ def main():
             g = np.asarray(jax.jit(jax.grad(f))(u0), np.float64)
             fj = jax.jit(f)
             errs, side, kink = [], [], []
+            free_u = (np.asarray(uu) > np.asarray(lo) + 1e-9) & (np.asarray(uu) < np.asarray(hi) - 1e-9)
             for _ in range(4):
                 dvec = rng.normal(size=tk.nu)
+                if a.grad_free:      # only the controls inside their range (a clamped one is a kink at u itself)
+                    dvec = dvec * free_u
                 dvec /= np.linalg.norm(dvec)
                 h = 1e-6 if fp64 else 1e-3
                 f0, fp_, fm = float(fj(u0)), float(fj(u0 + h * dvec)), float(fj(u0 - h * dvec))
@@ -341,7 +346,7 @@ def main():
                     side.append(best)
                 else:
                     side.append(min(abs(an - fwd), abs(an - bwd)) / sc)
-            gres.append({"world": int(i), "dist": None if dists is None else int(dists[i]),
+            gres.append({"world": int(i), "dist": None if dists is None else int(dists[i]), "clamped": int((~free_u).sum()),
                          "rel_err": [float(x) for x in errs], "kink": kink, "rel_err_one_sided": [float(x) for x in side],
                          "gnorm": float(np.linalg.norm(g))})
         summ["grad"] = {"states": len(gres), "rel_err_median": float(np.median([e for r in gres for e in r["rel_err"]])),
