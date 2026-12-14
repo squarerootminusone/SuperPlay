@@ -409,6 +409,28 @@ def main():
                     side.append(best)
                 else:
                     side.append(min(abs(an - fwd), abs(an - bwd)) / sc)
+                    if status[-1] == "fail" and fp64:
+                        # no kink seen at h, yet off: roughness finer than h (both one-sided slopes then average
+                        # over many kinks and can agree): the same 1e-8 grid scan, the engine's and MuJoCo C's
+                        ts = np.linspace(-1e-6, 1e-6, 201)
+                        sl = np.diff(np.asarray([float(fj(u0 + t * dvec)) for t in ts])) / np.diff(ts)
+                        dm = mujoco.MjData(ms[i])
+                        wqn, wvn = np.asarray(wq, np.float64), np.asarray(wv, np.float64)
+
+                        def fmj(u):
+                            mujoco.mj_resetData(ms[i], dm)
+                            dm.qpos[:], dm.qvel[:], dm.ctrl[:] = np.asarray(qq), np.asarray(vv), u
+                            mujoco.mj_step(ms[i], dm, n_sub)
+                            return float(dm.qpos @ wqn + dm.qvel @ wvn)
+                        u0n = np.asarray(uu, np.float64)
+                        slm = np.diff(np.asarray([fmj(u0n + t * dvec) for t in ts])) / np.diff(ts)
+                        je, jm = np.abs(np.diff(sl)) / sc > 1e-3, np.abs(np.diff(slm)) / sc > 1e-3
+                        status[-1] = "mujoco_rough" if int(jm.sum()) >= 100 else "fail"
+                        scans.append({"world": int(i), "smooth_at_h": True, "best": errs[-1],
+                                      "kinks_in_2e-6": int(je.sum()), "mj_kinks_in_2e-6": int(jm.sum()),
+                                      "eng_slope_spread": float(sl.std()), "mj_slope_spread": float(slm.std()),
+                                      "eng_slope_median": float(np.median(sl)), "mj_slope_median": float(np.median(slm)),
+                                      "analytic": an})
             gres.append({"world": int(i), "dist": None if dists is None else int(dists[i]), "clamped": int((~free_u).sum()),
                          "rel_err": [float(x) for x in errs], "kink": kink, "status": status,
                          "rel_err_vs_tight": [float(x) for x in tight], "rel_err_one_sided": [float(x) for x in side],
