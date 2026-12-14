@@ -23,6 +23,7 @@ COLORS = [(0.95, 0.2, 0.2), (0.95, 0.8, 0.1), (0.2, 0.8, 0.3), (0.8, 0.3, 0.9)]
 
 def rollout(a):
     import jax
+    import jax.numpy as jnp
     import mujoco
     from nablapo.config import resolve
     from nablapo.core import checkpoint
@@ -61,15 +62,19 @@ def rollout(a):
             return s2, (s2.ts.qpos, s2.ts.aux["succ"])
         s2, (q, succ) = jax.lax.scan(body, s, None, length=env.time_limit)
         kp, _, pos, rot = sp.errors(tk, s2.ts, tk.frames(s2.ts))
-        return s.ts.qpos, q, succ, s.ts.aux["goal_pos"], s.ts.aux["goal_R"], s.ts.aux["goal_angle"], kp, pos, rot
-    q0, q, succ, gpos, gR, gang, kp, pos, rot = (np.asarray(x) for x in jax.device_get(run_fn(actor, jax.random.PRNGKey(a.seed))))
+        oid = s.ts.aux["oid"] if "oid" in s.ts.aux else jnp.zeros(s.ts.qpos.shape[0])
+        return (s.ts.qpos, q, succ, s.ts.aux["goal_pos"], s.ts.aux["goal_R"], s.ts.aux["goal_angle"], kp, pos, rot,
+                oid)
+    q0, q, succ, gpos, gR, gang, kp, pos, rot, oid = (np.asarray(x) for x in
+                                                      jax.device_get(run_fn(actor, jax.random.PRNGKey(a.seed))))
     if a.fail is None:
         idx = np.arange(a.episodes)
     else:
         ok = succ[-1] > 0
         idx = np.concatenate([np.flatnonzero(ok)[:a.episodes], np.flatnonzero(~ok)[:a.fail]])
-    q0, q, succ_all, succ, gpos, gR, gang, kp, pos, rot = (q0[idx], q[:, idx], succ, succ[:, idx], gpos[idx], gR[idx],
-                                                        gang[idx], kp[idx], pos[idx], rot[idx])
+    q0, q, succ_all, succ, gpos, gR, gang, kp, pos, rot, oid = (q0[idx], q[:, idx], succ, succ[:, idx], gpos[idx],
+                                                             gR[idx], gang[idx], kp[idx], pos[idx], rot[idx],
+                                                             oid[idx].astype(int))
     e = len(idx)
     m = tk.original
     mujoco.mj_saveModel(m, str(out / "model.mjb"), None)
@@ -77,9 +82,17 @@ def rollout(a):
         mv = mujoco.MjModel.from_xml_string(sp.visual_xml())
         assert (mv.nq, mv.nv) == (m.nq, m.nv), "the visual model changed the state layout"
         mujoco.mj_saveModel(mv, str(out / "model_vis.mjb"), None)
+    pool = sp.consts(tk)["pool"]
+    if pool is not None:     # Play2Perfect's objects: each episode's own MuJoCo model and keypoints
+        from handplay import scene as _scene
+        for i in range(e):
+            mujoco.mj_saveModel(_scene.p2p_model(m, pool["P"], int(oid[i])), str(out / f"model_e{i}.mjb"), None)
+        kp_e = (pool["kp_obs"][oid] if pool["kp_scaled"]
+                else np.broadcast_to(np.asarray(sp.consts(tk)["kp"]), (e, 4, 3)))
+    else:
+        kp_e = np.broadcast_to(np.asarray(sp.consts(tk)["kp"]), (e, 4, 3))
     np.savez(out / "rollout.npz", q=np.concatenate([q0[None], q], 0), succ=succ, goal_pos=gpos,
-             goal_R=gR.reshape(e, 3, 3), kp=np.asarray(sp.consts(tk)["kp"]), half=sp.consts(tk)["rest_z"],
-             dt=float(m.opt.timestep) * tk.n_sub)
+             goal_R=gR.reshape(e, 3, 3), kp=np.asarray(kp_e, np.float64), oid=oid, dt=float(m.opt.timestep) * tk.n_sub)
     rec = dict(run=str(run), update=u, envs=n, seed=a.seed, success_all=float(succ_all[-1].mean()),
                episodes=[dict(env=int(idx[i]), success=bool(succ[-1, i] > 0), first_success_step=int(np.argmax(succ[:, i] > 0)) if succ[-1, i] > 0 else None,
                               goal_angle_deg=float(np.degrees(gang[i])), kp_err_cm=float(100 * kp[i]),
@@ -102,7 +115,9 @@ def render(a):
     import mujoco
     out = Path(a.out)
     d = np.load(out / "rollout.npz")
-    q, succ, gpos, gR, kp, half = d["q"], d["succ"], d["goal_pos"], d["goal_R"], d["kp"], float(d["half"])
+    q, succ, gpos, gR, kp_all = d["q"], d["succ"], d["goal_pos"], d["goal_R"], d["kp"]
+    if kp_all.ndim == 2:                               # (an older rollout: one keypoint set for every episode)
+        kp_all = np.broadcast_to(kp_all, (q.shape[1],) + kp_all.shape)
     H, W = a.size
     vis = out / "model_vis.mjb"
     m = mujoco.MjModel.from_binary_path(str(vis if vis.exists() else out / "model.mjb"))
@@ -110,10 +125,17 @@ def render(a):
     r = mujoco.Renderer(m, H, W)
     data = mujoco.MjData(m)
     ob = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "obj")
-    og = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, "obj")
-    gq = np.zeros(9)
-    mujoco.mju_quat2Mat(gq, m.geom_quat[og])
-    gtype, gsize, gmat = int(m.geom_type[og]), np.array(m.geom_size[og]), gq.reshape(3, 3)
+
+    def ghost(mm):
+        """The object's geoms that collide (the goal ghost): (type, size, pos in the body, rotation in the body)."""
+        out_ = []
+        for g in range(mm.ngeom):
+            if int(mm.geom_bodyid[g]) != ob or (mm.geom_contype[g] == 0 and mm.geom_conaffinity[g] == 0):
+                continue
+            gq = np.zeros(9)
+            mujoco.mju_quat2Mat(gq, mm.geom_quat[g])
+            out_.append((int(mm.geom_type[g]), np.array(mm.geom_size[g]), np.array(mm.geom_pos[g]), gq.reshape(3, 3)))
+        return out_
     cam = mujoco.MjvCamera()
     cam.type = mujoco.mjtCamera.mjCAMERA_FREE
     cam.azimuth, cam.elevation, cam.distance = a.view
@@ -133,7 +155,17 @@ def render(a):
         x = q0 + (f / S) * (q1 - q0)
         x[oq:oq + 4] /= np.linalg.norm(x[oq:oq + 4])
         return x
+    m_base = m
     for e in range(q.shape[1]):
+        me = out / f"model_e{e}.mjb"
+        if me.exists():                                # Play2Perfect's objects: this episode's object
+            m = mujoco.MjModel.from_binary_path(str(me))
+            m.vis.global_.offheight, m.vis.global_.offwidth = H, W
+            r = mujoco.Renderer(m, H, W)
+            data = mujoco.MjData(m)
+        elif m is not m_base:
+            m = m_base
+        geoms, kp = ghost(m), kp_all[e]
         steps = q.shape[0] - 1
         if a.after is not None and succ[-1, e] > 0:    # stop the clip a.after seconds after the first success
             steps = min(steps, int(np.argmax(succ[:, e] > 0)) + 1 + int(round(a.after * fps)))
@@ -148,8 +180,9 @@ def render(a):
             mujoco.mj_forward(m, data)
             r.update_scene(data, cam)
             done = t >= S and succ[t // S - 1, e] > 0
-            add_geom(r.scene, gtype, gsize, gpos[e], gR[e] @ gmat,
-                     (0.2, 0.9, 0.3, 0.45) if done else (1.0, 1.0, 1.0, 0.3))
+            for gtype, gsize, gp, gmat in geoms:
+                add_geom(r.scene, gtype, gsize, gpos[e] + gR[e] @ gp, gR[e] @ gmat,
+                         (0.2, 0.9, 0.3, 0.45) if done else (1.0, 1.0, 1.0, 0.3))
             p, R = np.array(data.xpos[ob]), np.array(data.xmat[ob]).reshape(3, 3)
             for k, c in enumerate(COLORS):
                 add_geom(r.scene, mujoco.mjtGeom.mjGEOM_SPHERE, [0.007] * 3, p + R @ kp[k], eye, c + (1.0,))
