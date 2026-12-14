@@ -12,7 +12,8 @@ geoms only, its inertial); same drop, same comparison.
 The engine against these copies (one step in fp64 per distribution, floating hand and arm; gradients against finite
 differences; a pass/fail verdict against MuJoCo's own floors) is tools/p2pcheck.py, which needs the engine (a GPU):
 
-  DK_FP64=1 python tools/p2pcheck.py out.json --cyl 1 --per 8 --grad 32 --grad_free --mjnative --tolfloor [--arm]
+  DK_FP64=1 python tools/sizecheck.py p2p --engine out.json --cyl 1 --per 8 --grad 32 --grad_free --mjnative --tolfloor [--arm]
+  (the same as python tools/p2pcheck.py out.json ...; --switch_off head is step 2's direct on/off test)
 """
 import argparse
 import json
@@ -25,6 +26,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 
 def main():
+    if len(sys.argv) > 2 and sys.argv[1] == "p2p" and sys.argv[2] == "--engine":
+        # the engine against the per-world MuJoCo copies (one step in fp64 per distribution, gradients, the verdict):
+        # tools/p2pcheck.py with the remaining arguments (needs the engine and a GPU)
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import p2pcheck
+        sys.argv = [str(Path(p2pcheck.__file__))] + sys.argv[3:]
+        return p2pcheck.main()
     ap = argparse.ArgumentParser()
     ap.add_argument("sizes")
     ap.add_argument("--arm", default="")
