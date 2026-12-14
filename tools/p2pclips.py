@@ -139,7 +139,7 @@ def meshes(path):
         return []
     inv = xc.GetLocalToWorldTransform(root).GetInverse()
     res = []
-    for prim in Usd.PrimRange(root):
+    for prim in Usd.PrimRange(root, Usd.TraverseInstanceProxies()):   # (the objects are instanced)
         if not prim.IsA(UsdGeom.Mesh):
             continue
         m = UsdGeom.Mesh(prim)
