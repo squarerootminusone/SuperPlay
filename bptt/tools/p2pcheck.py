@@ -42,8 +42,8 @@ def main():
     ap.add_argument("--invweight", default="model", help="task.invweight (model, per_world, per_world_mass)")
     ap.add_argument("--arm", action="store_true", help="the hand on the KUKA arm (links touching the table)")
     ap.add_argument("--sizes", default="", help="boxes through the per-world object path (task.sizes, mm), not p2p")
-    ap.add_argument("--cdump", type=int, default=0, help="contact comparison per pair (use with --timestep 0.02: "
-                    "one substep, so both contact sets belong to the start state); N detailed mismatches kept")
+    ap.add_argument("--cdump", type=int, default=0, help="contact comparison per pair at the last substep "
+                    "(the engine's contact table); N detailed object-pair mismatches kept")
     ap.add_argument("--dists", default="", help="only these pool distributions, comma separated (default all)")
     ap.add_argument("--iters", type=int, default=50, help="solver iterations of both simulators (engine and MuJoCo)")
     ap.add_argument("--mjinvw", default="own", choices=("own", "build"),
@@ -167,7 +167,7 @@ def main():
                 kind = "/".join(sorted(str(mujoco.mjtGeom(int(mi.geom_type[mi.geom(nm).id]))).split(".")[-1].replace(
                     "mjGEOM_", "") for nm in key))
                 cstat["mismatch"][kind] = cstat["mismatch"].get(kind, 0) + 1
-                if len(cstat["detail"]) < a.cdump:
+                if len(cstat["detail"]) < a.cdump and any(nm.startswith("obj") for nm in key):
                     cstat["detail"].append({"world": i, "step": t, "pair": key, "engine": eng_c.get(key, []),
                                             "mujoco": mj_c.get(key, [])})
 
@@ -191,13 +191,14 @@ def main():
             d.qpos[:], d.qvel[:], d.ctrl[:] = q[i], v[i], tgt[i]
             d.qacc_warmstart[:] = 0.0
             mujoco.mj_forward(mi, d)
-            if a.cdump:
-                compare_contacts(i, t, mi, d, cpair[i], cdist[i], cpos[i])
             for j in range(d.ncon):
                 b1, b2 = int(mi.geom_bodyid[d.contact[j].geom[0]]), int(mi.geom_bodyid[d.contact[j].geom[1]])
                 if ob in (b1, b2):
                     cls[i] = max(cls[i], 1 if 0 in (b1, b2) else 2)
-            for _ in range(n_sub):
+            for k in range(n_sub):
+                if a.cdump and k == n_sub - 1:   # the engine's contact table is its last substep's
+                    mujoco.mj_forward(mi, d)
+                    compare_contacts(i, t, mi, d, cpair[i], cdist[i], cpos[i])
                 mujoco.mj_step(mi, d)
             q1m[i], v1m[i] = d.qpos, d.qvel
             ncm[i] = d.ncon
