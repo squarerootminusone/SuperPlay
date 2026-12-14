@@ -17,6 +17,7 @@ from . import scene
 
 F32 = jnp.float32
 KP = np.array([[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]], np.float32)   # keypoint directions (a tetrahedron)
+KP_P2P = np.array([[1, 1, 1], [1, 1, -1], [-1, -1, 1], [-1, -1, -1]], np.float32)   # Play2Perfect's KEYPOINT_CORNERS
 
 
 def norm(x, axis=-1):
@@ -160,12 +161,12 @@ class HandPlay(Spec):
         pool = None
         if self.pool is not None:                      # Play2Perfect: reward keypoints of a fixed size (its fixed_size
             from handplay import p2p_objects           # x keypoint_scale / 2), observed keypoints of the object's scale
-            kp = (0.75 * np.array([0.141, 0.03025, 0.0271]) * KP).astype(np.float32)
+            kp = (0.75 * np.array([0.141, 0.03025, 0.0271]) * KP_P2P).astype(np.float32)
             blk, inert = scene.p2p_block(self.pool, self.p2p_g)
             P = self.pool
             pool = dict(P=P, blk=blk, inert=inert, rest_z=P["rest_z"].astype(np.float32),
                         scale=P["scale"].astype(np.float32),
-                        kp_obs=(0.75 * p2p_objects.OBJECT_BASE_SIZE * P["scale"][:, None, :] * KP[None]).astype(np.float32),
+                        kp_obs=(0.75 * p2p_objects.OBJECT_BASE_SIZE * P["scale"][:, None, :] * KP_P2P[None]).astype(np.float32),
                         cache={})
         models = None if self.sizes is None else scene.sized_models(m, self.sizes, cfg.mass, cfg.inertia != "fixed")
         self._c = dict(L=L, site0=site0.astype(np.float32), palm_normal=site_mat, lo=lo, hi=hi, dscale=dscale,
