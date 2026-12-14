@@ -287,7 +287,9 @@ def main():
             "hand_same_ncon": stats((R["cls"] == 2) & (R["nce"] == R["ncm"]))}
     if dists is not None:
         summ["per_dist"] = {int(d): {"all": stats(np.broadcast_to((dists == d)[:, None], R["cls"].shape)),
-                                     "hand": stats((dists == d)[:, None] & (R["cls"] == 2))}
+                                     "hand": stats((dists == d)[:, None] & (R["cls"] == 2)),
+                                     "hand_same_ncon": stats((dists == d)[:, None] & (R["cls"] == 2)
+                                                             & (R["nce"] == R["ncm"]))}
                             for d in np.unique(dists)}
 
     # gradient of a random linear function of the next state against central differences of the engine
@@ -361,6 +363,9 @@ def main():
                         "kink_one_sided_max": max([e for r in gres for e, k in zip(r["rel_err_one_sided"], r["kink"])
                                                    if k], default=None),
                         "outlier_scans": scans, "rows": gres}
+    arm_ = np.asarray(tk.model.dof_armature)
+    summ["armature"] = {"dofs_nonzero": int((arm_ > 0).sum()), "nv": int(len(arm_)), "max": float(arm_.max()),
+                        "min_nonzero": float(arm_[arm_ > 0].min()) if (arm_ > 0).any() else 0.0}
     if a.cdump:
         summ["contacts"] = cstat
     if a.dump:
