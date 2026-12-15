@@ -447,6 +447,7 @@ class ChainEvaluator:
         from .env import norm, rodrigues
         self.env, self.n = env, int(protocol.get("envs", 256))
         self.key = jax.random.PRNGKey(int(protocol.get("seed", 1)))
+        self.names = ["handplay-p2pchain"]
         act = _actor(actor_spec, protocol)
         sp, tk, n, cfg = env.task.spec, env.task, self.n, task.cfg
         assert not (sp.consts(tk)["pool"] or {}).get("kp_scaled", False), "run with --set task.obj_kp_reward=fixed"
