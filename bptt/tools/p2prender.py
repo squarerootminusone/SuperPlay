@@ -87,7 +87,7 @@ def main():
     ap.add_argument("--no-video", action="store_true", help="only the replay files (with --replay), no mp4 or sheet")
     ap.add_argument("--base", default="", help="our arm base body name (default: the root body of the arm joints)")
     a = ap.parse_args()
-    import imageio
+    imageio = None if a.no_video else __import__("imageio")   # (not in every environment; videos only)
     import mujoco
     from nablapo.config import resolve
     from handplay.env import HandPlay
