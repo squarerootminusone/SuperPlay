@@ -64,9 +64,9 @@ v = np.asarray(end.ts.qvel)[:, L:L + 6] * np.array([1, 1, 1, .1, .1, .1])
 res = dict(obs_dim=int(env.obs.hist_dim), mem_dim=int(env.mem_dim), ends_in_window=int(done.sum()), action_rms=float(np.sqrt((a ** 2).mean())),
            seq_err_rms=err(fr), seq_err_rms_without_resets=err(jnp.zeros_like(fr)), mem_rms_end=float(np.sqrt((mem ** 2).mean())),
            mem_after_reset_max=float(np.abs(after).max()) if len(after) else None,
-           replay_mem_err=float(np.abs(np.asarray(back.ts.aux["mem"]) - mem).max()), grad_finite=bool(np.isfinite(g).all()),
+           replay_mem_rel_err=float((np.abs(np.asarray(back.ts.aux["mem"]) - mem) / (np.abs(mem) + 1e-6)).max()), grad_finite=bool(np.isfinite(g).all()),
            grad_rms=float(np.sqrt((g ** 2).mean())), grad_rms_memory_stopped=float(np.sqrt((g0 ** 2).mean())),
            objvel_err=float(np.abs(o[:, -6:] - v).max()) if cfg.task.obs_objvel else None)
 res["mem_ok"] = bool(res["ends_in_window"] > 20 and res["seq_err_rms"] < 0.03 * res["action_rms"] and res["seq_err_rms_without_resets"] > 3 * res["seq_err_rms"]
-                     and res["mem_after_reset_max"] == 0 and res["replay_mem_err"] < 0.02 and res["grad_finite"] and (res["objvel_err"] or 0) < 1e-5)
+                     and res["mem_after_reset_max"] == 0 and res["replay_mem_rel_err"] < 2.0 ** -7 and res["grad_finite"] and (res["objvel_err"] or 0) < 1e-5)
 print(json.dumps({"check": "memory", **res}), flush=True)
