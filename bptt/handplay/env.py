@@ -114,7 +114,7 @@ class HandPlay(Spec):
             box = dict(half=float(cfg.half if cfg.inertia == "fixed" else self.sizes.max()), shape="box")
         self.compose_kw = dict(timestep=cfg.timestep, mass=cfg.mass, mu=cfg.mu, self_collide=cfg.self_collide, obj_first=cfg.obj_first,
                                arm=cfg.arm, arm_x=cfg.arm_x, arm_z=cfg.arm_z, cone=cfg.cone,
-                               obj_solimp=cfg.obj_solimp, hand=cfg.hand, arm_table=cfg.arm_table,
+                               obj_solimp=cfg.obj_solimp + (";" + cfg.obj_solref if cfg.obj_solref else ""), hand=cfg.hand, arm_table=cfg.arm_table,
                                nativeccd=cfg.nativeccd, **box)
         self.xml = scene.compose(**self.compose_kw)
         if cfg.ccd_tol > 0 or cfg.ccd_iters > 0:      # the convex collision's tolerance / iterations (both simulators)

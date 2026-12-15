@@ -11,7 +11,7 @@ set -uo pipefail
 R2=/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214
 R=/iopsstor/scratch/cscs/paulmist/p2p-time-20261213
 RUN=$R2/runs/$TAG; mkdir -p $RUN
-echo "job $SLURM_JOB_ID $(hostname) $(date +%T) tag=$TAG code=$(cat $R2/code/COMMIT 2>/dev/null) isaac=$(cat $R/repro/COMMIT)"
+echo "job $SLURM_JOB_ID $(hostname) $(date +%T) tag=$TAG code=$(cat $R2/code/COMMIT 2>/dev/null) isaac=$(cat $R/repro/COMMIT) engine=$(bash -c "source $R2/env.sh >/dev/null 2>&1; head -1 \$HP_ENGINE/ENGINE_COMMIT")"
 ( while sleep 10; do echo "$(date +%T) $(nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | tr '\n' ' ')"; done ) > $RUN/mem.txt &
 MON=$!; trap 'kill $MON 2>/dev/null' EXIT
 SNAP=$RUN/scripts-$SLURM_JOB_ID; mkdir -p $SNAP

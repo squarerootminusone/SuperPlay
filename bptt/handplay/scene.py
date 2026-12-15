@@ -115,11 +115,20 @@ def p2p_geoms(bounds):
     return tuple(g for g in P2P_GEOMS if g != "obj_hcyl" or bounds["cyl"] is not None)
 
 
+def obj_contact(spec):
+    """The object geoms' contact attributes from "SOLIMP[;SOLREF]" (HandplayConfig.obj_solimp and obj_solref, joined
+    by env.py): priority 1, so that every contact of the object takes them, the hand's and the table's alike."""
+    if not spec:
+        return ""
+    si, _, sr = spec.partition(";")
+    return (' priority="1"' + (f' solimp="{si.replace(",", " ")}"' if si else "")
+            + (f' solref="{sr.replace(",", " ")}"' if sr else ""))
+
+
 def p2p_body(b, mu, obj_solimp=""):
     """The handle-and-head object body at the bounds' sizes: explicit inertial at (P2P_IPOS0, 0, 0) in the body's axes
     (identity orientation, as the engine's per-world inertia needs), every geom colliding with the hand and the table (as the cube)."""
-    att = (f'condim="3" friction="{mu} 0.005 0.0001" contype="2" conaffinity="1"'
-           + (f' priority="1" solimp="{obj_solimp.replace(",", " ")}"' if obj_solimp else ''))
+    att = f'condim="3" friction="{mu} 0.005 0.0001" contype="2" conaffinity="1"' + obj_contact(obj_solimp)
     hz = max(b["box"][2], b["head"][2], b["cyl"][0] if b["cyl"] else 0.0)
     g = [f'<geom name="obj_handle" type="box" size="{b["box"][0]} {b["box"][1]} {b["box"][2]}" {att} '
          'rgba="0.55 0.27 0.07 1"/>']
@@ -413,7 +422,7 @@ def _finish(root, wb, hand, mount, floating_quat, mu, kp_lin, kv_lin, kp_rot, kv
         f'<body name="obj" pos="0 0 {rest_z}"><freejoint name="obj"/><geom name="obj" {geom} '
         f'mass="{mass}" condim="3" friction="{mu} 0.005 0.0001" contype="2" '
         f'conaffinity="1" rgba="0.2 0.5 0.85 1"'
-        + (f' priority="1" solimp="{obj_solimp.replace(",", " ")}"' if obj_solimp else '') + '/></body>'))
+        + obj_contact(obj_solimp) + '/></body>'))
     return _actuators(root, arm, kp_lin, kv_lin, kp_rot, kv_rot, lin_range, rot_range)
 
 

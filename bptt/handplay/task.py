@@ -157,6 +157,9 @@ class HandplayConfig(BenchConfig):
                           "'0,0.95,0.001,0.5,2' (commas or spaces): d0 = 0 removes the force jump at contact onset "
                           "(empty: the model's)",
                           bitwise=True)
+    obj_solref: str = opt("", "solref of every contact of the object (with priority 1, like obj_solimp), e.g. "
+                          "'0.0134,1': time constant (s, at least 2 physics substeps) and damping ratio (empty: the "
+                          "model's, 0.02 and 1)", bitwise=True)
     calls: bool = opt(False, "one engine call per substep (as adapt and jump do), for their overhead", bitwise=True)
 
 
