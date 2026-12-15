@@ -26,6 +26,7 @@ print('CONFIG_DIFF', {k: (a.get(k), b.get(k)) for k in sorted(set(a) | set(b)) i
 PY
   CUDA_VISIBLE_DEVICES=0 python tools/abscheck.py configs/p2p_tools.toml --set task.arm_damping_ratio=0.8 > $O/check_damp.log 2>&1 &
   CUDA_VISIBLE_DEVICES=1 python tools/abscheck.py configs/p2p_tools.toml --set task.obj_mass_scale=2.0 > $O/check_mass.log 2>&1 &
+  CUDA_VISIBLE_DEVICES=2 python tools/chaincheck.py configs/p2p_tools.toml > $O/check_chain.log 2>&1 &
   wait
   CONFIG=configs/p2p_tools.toml ARMS='$ARMS' TASK_OVERRIDE=' ' PREBUILD_SCENES=none RUN=$O bash $R2/code-abs/timing/nabla_runs.sh" < /dev/null 2>&1 | grep -v skybox
 bad=0
@@ -33,6 +34,7 @@ for n in damp mass; do
   grep '^{"check"' $O/check_$n.log | grep -E 'arm_servo|arm_damping|objects|rollout' | cut -c1-1800
   grep -q '"check": "rollout", "finite": true' $O/check_$n.log || { bad=1; tail -5 $O/check_$n.log; }
 done
+grep '^{"check"' $O/check_chain.log | cut -c1-900; grep -q '"chain_ok": true' $O/check_chain.log || { bad=1; tail -5 $O/check_chain.log; }
 for n in $(echo "$ARMS" | awk '{print $2}'); do
   echo "$n DONE=$(cat $O/$n/DONE 2>/dev/null) $(tail -1 $O/$n/log.jsonl 2>/dev/null | cut -c1-260)"; [ -s $O/$n/DONE ] || bad=1
 done

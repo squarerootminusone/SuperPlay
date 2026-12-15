@@ -30,7 +30,7 @@ for line in $(grep -v '^#' $ARMS_FILE | awk '{print $1 ":" $2}'); do
   [ -e $RUN/$n/DONE ] && [ ! -e $REC/$n/record.npz ] || continue
   srun --overlap --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "
     source $R2/env-abs.sh && export DK_FP64=0 CUDA_VISIBLE_DEVICES=$g && cd \$HP_CODE &&
-    python tools/record.py rollout $RUN/$n $REC/$n --envs 256 --seed 1 --pick \$(seq -s ' ' 0 255) > $REC/$n.log 2>&1;
+    python tools/record.py rollout $RUN/$n $REC/$n --envs 256 --seed 1 ${REC_SET:+--set $REC_SET} --pick \$(seq -s ' ' 0 255) > $REC/$n.log 2>&1;
     echo \"REC $n rc=\$? \$(date +%T)\"; rm -f $REC/$n/model_e*.mjb" < /dev/null 2>&1 | grep -v skybox &
 done
 wait

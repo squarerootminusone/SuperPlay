@@ -39,6 +39,7 @@ KP_P2P = np.array([[1, 1, 1], [1, 1, -1], [-1, -1, 1], [-1, -1, -1]], np.float32
 # +y and the table top at 0.53), turned to this scene (the arm along -x) and measured from the table top
 P2P_VOL_LO, P2P_VOL_HI = (-0.2, -0.35, 0.07), (0.2, 0.35, 0.42)
 P2P_DELTA_M, P2P_DELTA_DEG, P2P_MAX_GOALS = 0.1, 90.0, 50
+P2P_BOX_Y = 0.6                                        # goals = p2p: the workspace's half width in y (goals reach 0.35)
 
 
 def quat_mat(q):
@@ -429,7 +430,7 @@ class HandPlay(Spec):
                else gpos[:, None, :] + jnp.einsum("bij,kj->bki", Rg, jnp.asarray(self.consts(env)["kp"])))
         # the curriculum: episodes that end now (10 s since the last goal, 50 goals, the object out of the workspace)
         p = self.obj_pose(env, env.frames(s2))[0]
-        out = (jnp.abs(p[:, 0]) > 0.4) | (jnp.abs(p[:, 1]) > 0.4) | (p[:, 2] > 0.7) | (p[:, 2] < -0.05)
+        out = (jnp.abs(p[:, 0]) > 0.4) | (jnp.abs(p[:, 1]) > P2P_BOX_Y) | (p[:, 2] > 0.7) | (p[:, 2] < -0.05)
         end = (since >= round(10.0 / cfg.control_dt)) | (goals >= P2P_MAX_GOALS) | jax.lax.stop_gradient(out)
         nend = jnp.sum(end)
         g_known = a["gema"] >= 0
@@ -509,18 +510,26 @@ class HandPlay(Spec):
         palm = F.site_xpos(c["L"]["palm_site"])
         d_tips = norm(self.tips(env, F) - op[:, None, :])
         d_reach = (jnp.sum(d_tips, -1) + norm(palm - op)) / 6.0
-        d_kp, d_max, _, _ = self.errors(env, s2, F)
-        gz, rest = s2.aux["goal_pos"][:, 2], s2.aux["rest_z"]
+        sg_ = s2
+        if cfg.goals == "p2p":                         # the goal in force during the step: s2 may hold the next one
+            sg_ = s2._replace(aux={**s2.aux, **{k: s.aux[k] for k in ("goal_pos", "goal_R", "goal_kp")}})
+        d_kp, d_max, _, _ = self.errors(env, sg_, F)
+        gz, rest = sg_.aux["goal_pos"][:, 2], s2.aux["rest_z"]
         lift = jnp.clip((op[:, 2] - rest) / (gz - rest), 0.0, 1.0)
         terms = {"reach": cfg.w_reach * (1.0 - jnp.tanh(d_reach / 0.08)), "lift": cfg.w_lift * lift,
                  "goal": cfg.w_goal * (1.0 - jnp.tanh(d_kp / 0.10)),
                  "bonus": cfg.w_bonus * jnp.exp(-(d_kp / 0.02) ** 2),
                  "act": -cfg.w_act * self._act_cost(c, action) - self._speed_cost(c, s2)}
+        if cfg.w_far > 0:
+            terms["far"] = cfg.w_far * jnp.maximum(0.6 - d_kp, 0.0)
+        if cfg.goals == "p2p" and cfg.w_near > 0:
+            near = jax.lax.stop_gradient(d_max) <= 1.5 * jax.lax.stop_gradient(s2.aux["tol"])
+            terms["near"] = cfg.w_near * near.astype(F32)
         return sum(terms.values()), terms
 
     def terminated(self, env, s, F):
         p, _ = self.obj_pose(env, F)
-        out = (jnp.abs(p[:, 0]) > 0.4) | (jnp.abs(p[:, 1]) > 0.4) | (p[:, 2] > 0.7) | (p[:, 2] < -0.05)
+        out = (jnp.abs(p[:, 0]) > 0.4) | (jnp.abs(p[:, 1]) > (P2P_BOX_Y if self.cfg.goals == "p2p" else 0.4)) | (p[:, 2] > 0.7) | (p[:, 2] < -0.05)
         if self.cfg.goals == "p2p":                    # Play2Perfect ends the episode at max_consecutive_successes
             out = out | (s.aux["goals"] >= P2P_MAX_GOALS)
         return out

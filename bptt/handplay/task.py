@@ -138,7 +138,8 @@ class HandplayConfig(BenchConfig):
                      "with a random orientation, then on each goal reached the next one up to 10 cm per axis and 90 deg "
                      "from the last; reached once its fixed-size keypoints (needs obj_kp_reward=fixed) have been within "
                      "1.5 x the tolerance for hold_steps steps in total; the episode is truncated 10 s after the last "
-                     "goal and ends at 50 goals (episode_s is then only a cap); the tolerance follows P2P's curriculum "
+                     "goal and ends at 50 goals (episode_s is then only a cap); a step is rewarded against the goal in "
+                     "force during it, also the step that reaches it; the tolerance follows P2P's curriculum "
                      "(p2p_tol0 down to p2p_tol1, x 0.9 whenever finished episodes average p2p_cur_goals goals, at most "
                      "once per p2p_cur_s of simulated time), shared by the batch", choices=("", "p2p"), bitwise=True)
     p2p_tol0: float = opt(0.02, "goals=p2p: the tolerance at the start of the curriculum, m", bitwise=True)
@@ -150,6 +151,12 @@ class HandplayConfig(BenchConfig):
     w_lift: float = opt(1.0, "reward weight: cube height up to the goal height", bitwise=True)
     w_goal: float = opt(2.0, "reward weight: keypoint distance to the goal", bitwise=True)
     w_bonus: float = opt(1.5, "reward weight: keypoints within about 2 cm of the goal", bitwise=True)
+    w_far: float = opt(0.0, "reward weight, per m: w_far x max(0.6 - mean keypoint distance, 0), a slope that does not "
+                       "fade far from the goal (Play2Perfect's keypoint reward pays 200 per m of progress everywhere)",
+                       min=0.0, bitwise=True)
+    w_near: float = opt(0.0, "goals=p2p: reward of each step that counts towards a goal (keypoints within 1.5 x the "
+                        "tolerance; hold_steps of them reach it). Play2Perfect: 100, half a metre of its progress reward",
+                        min=0.0, bitwise=True)
     w_act: float = opt(0.05, "penalty weight: mean squared action", bitwise=True)
     # contact switches (engine with forest_engine.hscale, DK_HSCALE=1, for adapt)
     adapt: int = opt(0, "adaptive steps: each substep also as this many shorter steps, kept where a contact starts "
