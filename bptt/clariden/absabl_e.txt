@@ -1,0 +1,7 @@
+# 2 h on the default configs/p2p_tools.toml (chained goals), 15 Dec: two seeds of the plain default as the reference for
+# absabl_c.txt and absabl_d.txt, and the combination damping 0.8 + double tool mass + adaptive rate, without and with the
+# LSTM and object velocity. Learner copy NablaPO-mem (clariden/env-mem.sh)
+0 default_s0 nm eval.every=100|run.seed=0|learner.num_envs=1024 bench 120
+1 default_s1 nm eval.every=100|run.seed=1|learner.num_envs=1024 bench 120
+2 combo_s0 nm eval.every=100|run.seed=0|learner.num_envs=1024|task.arm_damping_ratio=0.8|task.obj_mass_scale=2.0|learner.targets.adapt=[0.008,0.016]|learner.targets.step_floor=1.0 bench 120
+3 combo_lstm_s0 nm eval.every=100|run.seed=0|learner.num_envs=1024|task.arm_damping_ratio=0.8|task.obj_mass_scale=2.0|learner.targets.adapt=[0.008,0.016]|learner.targets.step_floor=1.0|task.memory=1024|task.obs_objvel=true bench 120
