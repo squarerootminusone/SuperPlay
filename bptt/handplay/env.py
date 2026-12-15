@@ -35,6 +35,19 @@ def mat2quat(R):
 
 
 KP_P2P = np.array([[1, 1, 1], [1, 1, -1], [-1, -1, 1], [-1, -1, -1]], np.float32)   # Play2Perfect's KEYPOINT_CORNERS
+# Play2Perfect's goal volume (play_env_cfg.ResetCfg target_volume_mins/maxs: x +-0.35, y +-0.2, z 0.6-0.95 with the robot at
+# +y and the table top at 0.53), turned to this scene (the arm along -x) and measured from the table top
+P2P_VOL_LO, P2P_VOL_HI = (-0.2, -0.35, 0.07), (0.2, 0.35, 0.42)
+P2P_DELTA_M, P2P_DELTA_DEG, P2P_MAX_GOALS = 0.1, 90.0, 50
+
+
+def quat_mat(q):
+    """Rotation matrices of quaternions (w x y z, normalised here); of normal samples: uniformly random rotations."""
+    q = q / norm(q)[:, None]
+    w, x, y, z = q[:, 0], q[:, 1], q[:, 2], q[:, 3]
+    return jnp.stack([jnp.stack([1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)], -1),
+                      jnp.stack([2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)], -1),
+                      jnp.stack([2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)], -1)], -2)
 
 
 def norm(x, axis=-1):
@@ -298,6 +311,15 @@ class HandPlay(Spec):
         ang = rnd.uniform((B,), math.radians(cfg.goal_angle_min), math.radians(cfg.goal_angle_max))
         R0 = rodrigues(jnp.broadcast_to(jnp.asarray([0.0, 0.0, 1.0], F32), (B, 3)), yaw)
         Rg = rodrigues(ax, ang) @ R0
+        if cfg.goals == "p2p":                         # Play2Perfect's first goal: anywhere in its volume, any orientation
+            lo, hi = jnp.asarray(P2P_VOL_LO, F32), jnp.asarray(P2P_VOL_HI, F32)
+            gpos = lo + (hi - lo) * rnd.uniform((B, 3), 0.0, 1.0)
+            Rg = quat_mat(rnd.normal((B, 4)))
+            # since: steps since the last goal; goals: goals reached; near: steps near the goal (in total); tol: the
+            # curriculum's tolerance (-1 until the batch gives it); gema: goals per finished episode (moving mean, -1:
+            # none yet); clk: steps since the last tightening; gseed: the world's seed for its next goals
+            extra = {**extra, "since": zero, "goals": zero, "near": zero, "tol": zero - 1.0, "gema": zero - 1.0,
+                     "clk": zero, "gseed": rnd.uniform((B,), 0.0, 2.0 ** 24)}
         ko = self.kp_world(env, extra["oid"]) if "oid" in extra else None
         gkp = (gpos[:, None, :] + jnp.einsum("bij,bkj->bki", Rg, ko) if ko is not None
                else gpos[:, None, :] + jnp.einsum("bij,kj->bki", Rg, jnp.asarray(c["kp"])))
@@ -327,9 +349,60 @@ class HandPlay(Spec):
         hold = jnp.where(sg(dmax) < cfg.tol, a["hold"] + 1.0, 0.0)
         up = (sg(z) > c_rest + 0.02).astype(F32)
         tipc = sg(tipc)
+        if cfg.goals == "p2p":
+            return self._chain(env, s2, a, sg(dmax), sg(z), tgt, tipc, up)
         return {**a, "tgt": tgt, "tipc": tipc, "hold": hold,
                 "succ": jnp.maximum(a["succ"], (hold >= cfg.hold_steps).astype(F32)),
                 "lifted": jnp.maximum(a["lifted"], (sg(z) > c_rest + 0.03).astype(F32)),
+                "regrasp": a["regrasp"] + up * jnp.sum(jnp.maximum(tipc - a["tipc"], 0.0), -1)}
+
+    def _chain(self, env, s2, a, dmax, z, tgt, tipc, up):
+        """after() with Play2Perfect's goals (cfg.goals = p2p): goal hits, the next goal, the tolerance curriculum."""
+        cfg = self.cfg
+        B = dmax.shape[0]
+        # the batch's tolerance: the tightest any world has (new episodes carry -1); its goals per finished episode
+        known = a["tol"] > 0
+        tol = jnp.where(jnp.any(known), jnp.min(jnp.where(known, a["tol"], 1.0)), cfg.p2p_tol0)
+        near = a["near"] + (dmax <= 1.5 * tol).astype(F32)
+        hit = near >= cfg.hold_steps
+        goals = a["goals"] + hit
+        since = jnp.where(hit, 0.0, a["since"] + 1.0)
+        near = jnp.where(hit, 0.0, near)
+        # the next goal of each world that reached its goal, from the world's seed and its goal count
+        lo, hi = jnp.asarray(P2P_VOL_LO, F32), jnp.asarray(P2P_VOL_HI, F32)
+
+        def draw(seed, k):
+            key = jax.random.fold_in(jax.random.fold_in(jax.random.PRNGKey(17), seed.astype(jnp.uint32)), k.astype(jnp.uint32))
+            k1, k2, k3 = jax.random.split(key, 3)
+            return (jax.random.uniform(k1, (3,), F32, -P2P_DELTA_M, P2P_DELTA_M), jax.random.normal(k2, (3,), F32),
+                    jax.random.uniform(k3, (), F32, -math.radians(P2P_DELTA_DEG), math.radians(P2P_DELTA_DEG)))
+        dp, ax, ang = jax.vmap(draw)(a["gseed"], goals)
+        Rp = a["goal_R"].reshape(B, 3, 3)
+        gpos = jnp.where(hit[:, None], jnp.clip(a["goal_pos"] + dp, lo, hi), a["goal_pos"])
+        Rg = jnp.where(hit[:, None, None], rodrigues(ax / norm(ax)[:, None], ang) @ Rp, Rp)
+        ko = self.kp_world(env, a["oid"]) if "oid" in a else None
+        gkp = (gpos[:, None, :] + jnp.einsum("bij,bkj->bki", Rg, ko) if ko is not None
+               else gpos[:, None, :] + jnp.einsum("bij,kj->bki", Rg, jnp.asarray(self.consts(env)["kp"])))
+        # the curriculum: episodes that end now (10 s since the last goal, 50 goals, the object out of the workspace)
+        p = self.obj_pose(env, env.frames(s2))[0]
+        out = (jnp.abs(p[:, 0]) > 0.4) | (jnp.abs(p[:, 1]) > 0.4) | (p[:, 2] > 0.7) | (p[:, 2] < -0.05)
+        end = (since >= round(10.0 / cfg.control_dt)) | (goals >= P2P_MAX_GOALS) | jax.lax.stop_gradient(out)
+        nend = jnp.sum(end)
+        g_known = a["gema"] >= 0
+        gema = jnp.where(jnp.any(g_known), jnp.sum(jnp.where(g_known, a["gema"], 0.0)) / jnp.maximum(jnp.sum(g_known), 1), 0.0)
+        w = 1.0 - 0.999 ** nend                        # each finished episode moves the mean by about 0.1%
+        gema = jnp.where(nend > 0, (1 - w) * jnp.where(jnp.any(g_known), gema, jnp.sum(goals * end) / jnp.maximum(nend, 1))
+                         + w * jnp.sum(goals * end) / jnp.maximum(nend, 1), gema)
+        clk = jnp.max(a["clk"]) + 1.0
+        tighten = (clk >= round(cfg.p2p_cur_s / cfg.control_dt)) & (gema >= cfg.p2p_cur_goals)
+        tol = jnp.where(tighten, jnp.maximum(0.9 * tol, cfg.p2p_tol1), tol)
+        clk = jnp.where(tighten, 0.0, clk)
+        one = jnp.ones((B,), F32)
+        return {**a, "tgt": tgt, "tipc": tipc, "hold": near, "since": since, "goals": goals.astype(F32), "near": near,
+                "tol": tol * one, "gema": jnp.where(jnp.any(g_known) | (nend > 0), gema, -1.0) * one, "clk": clk * one,
+                "goal_pos": gpos, "goal_R": Rg.reshape(B, 9), "goal_kp": gkp.reshape(B, 12),
+                "succ": jnp.maximum(a["succ"], hit.astype(F32)),
+                "lifted": jnp.maximum(a["lifted"], (z > a["rest_z"] + 0.03).astype(F32)),
                 "regrasp": a["regrasp"] + up * jnp.sum(jnp.maximum(tipc - a["tipc"], 0.0), -1)}
 
     def obs(self, env, s, F):
@@ -386,7 +459,10 @@ class HandPlay(Spec):
 
     def terminated(self, env, s, F):
         p, _ = self.obj_pose(env, F)
-        return (jnp.abs(p[:, 0]) > 0.4) | (jnp.abs(p[:, 1]) > 0.4) | (p[:, 2] > 0.7) | (p[:, 2] < -0.05)
+        out = (jnp.abs(p[:, 0]) > 0.4) | (jnp.abs(p[:, 1]) > 0.4) | (p[:, 2] > 0.7) | (p[:, 2] < -0.05)
+        if self.cfg.goals == "p2p":                    # Play2Perfect ends the episode at max_consecutive_successes
+            out = out | (s.aux["goals"] >= P2P_MAX_GOALS)
+        return out
 
 
 class HandTask(EngineTask):

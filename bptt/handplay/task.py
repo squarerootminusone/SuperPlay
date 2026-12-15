@@ -97,6 +97,19 @@ class HandplayConfig(BenchConfig):
     kp_scale: float = opt(1.7, "keypoint distance from the cube centre along each axis, in half edges", bitwise=True)
     tol: float = opt(0.02, "success: every keypoint within this distance of its goal, m", bitwise=True)
     hold_steps: int = opt(10, "success: for this many control steps in a row", bitwise=True)
+    goals: str = opt("", "p2p: Play2Perfect's play goals in training (upstream play_env_cfg, reset_utils, termination_utils): "
+                     "the first goal anywhere in its target volume (here x +-0.2, y +-0.35, 0.07-0.42 m above the table) "
+                     "with a random orientation, then on each goal reached the next one up to 10 cm per axis and 90 deg "
+                     "from the last; reached once its fixed-size keypoints (needs obj_kp_reward=fixed) have been within "
+                     "1.5 x the tolerance for hold_steps steps in total; the episode is truncated 10 s after the last "
+                     "goal and ends at 50 goals (episode_s is then only a cap); the tolerance follows P2P's curriculum "
+                     "(p2p_tol0 down to p2p_tol1, x 0.9 whenever finished episodes average p2p_cur_goals goals, at most "
+                     "once per p2p_cur_s of simulated time), shared by the batch", choices=("", "p2p"), bitwise=True)
+    p2p_tol0: float = opt(0.02, "goals=p2p: the tolerance at the start of the curriculum, m", bitwise=True)
+    p2p_tol1: float = opt(0.01, "goals=p2p: the curriculum's floor, m", bitwise=True)
+    p2p_cur_goals: float = opt(3.0, "goals=p2p: goals per finished episode that tighten the tolerance", bitwise=True)
+    p2p_cur_s: float = opt(50.0, "goals=p2p: simulated seconds between tightenings at most (P2P: 3000 frames of "
+                           "16.7 ms)", bitwise=True)
     w_reach: float = opt(0.5, "reward weight: fingertips and palm near the cube", bitwise=True)
     w_lift: float = opt(1.0, "reward weight: cube height up to the goal height", bitwise=True)
     w_goal: float = opt(2.0, "reward weight: keypoint distance to the goal", bitwise=True)
@@ -173,6 +186,13 @@ class HandEnv(BenchEnv):
 
     def _targets(self, state, action):
         return self.task.targets(state.ts, self.applied(action))
+
+    def truncated(self, state):
+        """goals=p2p: also 10 s after the last goal reached (Play2Perfect zeroes its episode counter on each goal)."""
+        out = state.ts.t >= self.time_limit
+        if self.cfg.goals == "p2p":
+            out = out | (state.ts.aux["since"] >= round(10.0 / self.cfg.control_dt))
+        return out
 
     def wm_action(self, state, action):
         import jax.numpy as jnp
@@ -456,12 +476,17 @@ class ChainEvaluator:
         def set_aux(s, a):
             return s._replace(ts=s.ts._replace(aux=a))
 
+        chained = cfg.goals == "p2p"                   # the env chains the goals itself: pin its tolerance, read its count
+
         @jax.jit
         def run(actor, key):
             k0, k1, k2, key = jax.random.split(key, 4)
             s = env.batch_reset(k0, n)
-            s = set_aux(s, with_goal(s.ts.aux, lo + (hi - lo) * jax.random.uniform(k1, (n, 3)),
-                                     quat_mat(jax.random.normal(k2, (n, 4)))))
+            if chained:
+                s = set_aux(s, {**s.ts.aux, "tol": jnp.full((n,), tol / 1.5), "clk": jnp.full((n,), -1e9)})
+            else:
+                s = set_aux(s, with_goal(s.ts.aux, lo + (hi - lo) * jax.random.uniform(k1, (n, 3)),
+                                         quat_mat(jax.random.normal(k2, (n, 4)))))
             z = jnp.zeros(n)
             c0 = (s, key, z, z, z, jnp.zeros(n, bool), z - 1.0, z, jnp.int32(0))
 
@@ -472,9 +497,17 @@ class ChainEvaluator:
                 s, key, goals, near, timer, done, t1, length, i = c
                 o, g = env.policy_obs(s)
                 s2 = env.batch_step(s, act(actor, o, g))
+                live = ~done
+                if chained:
+                    a = s2.ts.aux
+                    goals = jnp.where(live, a["goals"], goals)
+                    hit = live & (a["since"] == 0)
+                    t1 = jnp.where((t1 < 0) & hit, (i + 1) * dt, t1)
+                    end = live & (env.terminated(s2) | (a["since"] >= T) | (goals >= K))
+                    length = jnp.where(live, (i + 1) * dt, length)
+                    return (s2, key, goals, near, a["since"], done | end, t1, length, i + 1)
                 F = tk.frames(s2.ts)
                 _, dmax, _, _ = sp.errors(tk, s2.ts, F)
-                live = ~done
                 near = near + (dmax <= tol)
                 hit = (near >= need) & live
                 goals = goals + hit
