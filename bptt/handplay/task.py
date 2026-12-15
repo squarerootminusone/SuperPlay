@@ -84,6 +84,15 @@ class HandplayConfig(BenchConfig):
     d_lin: float = opt(0.01, "base translation target change per step at action 1, m", bitwise=True)
     d_rot: float = opt(0.05, "base rotation target change per step at action 1, rad", bitwise=True)
     d_fing: float = opt(0.1, "finger and wrist target change per step at action 1, rad", bitwise=True)
+    finger_action: str = opt("delta", "what a finger action is. delta: a change of the servo target, d_fing per step "
+                             "at action 1, stopped at the joint range (a command pushed against the range end does "
+                             "nothing and has zero gradient). absolute: Play2Perfect's hand action, a position in the "
+                             "joint range (-1 its lower end, 1 its upper end), which the target follows with the "
+                             "moving average finger_ema; every action inside (-1, 1) moves the target. The arm or "
+                             "base stays a delta either way", choices=("delta", "absolute"), bitwise=True)
+    finger_ema: float = opt(0.12, "finger_action = absolute: target = finger_ema x commanded + (1 - finger_ema) x "
+                            "previous, per control step. Play2Perfect uses 0.1 at 60 Hz, which is 0.12 at 50 Hz "
+                            "(1 - 0.9^1.2)", min=1e-3, max=1.0, bitwise=True)
     obj_xy: float = opt(0.06, "start: half width of the cube's position range on the table, m", bitwise=True)
     hand_xy: float = opt(0.03, "start: half width of the palm's offset from the cube, m", bitwise=True)
     hand_z_lo: float = opt(0.11, "start: lowest palm height, m", bitwise=True)

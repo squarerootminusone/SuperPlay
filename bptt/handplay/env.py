@@ -177,6 +177,11 @@ class HandPlay(Spec):
             dscale[L["base_act"][:3]] = cfg.d_lin
             dscale[L["base_act"][3:]] = cfg.d_rot
         dscale[[i for i, n in enumerate(L["names"]) if n.startswith("pad")]] = 0.0   # the Sharpa's inert pad servo
+        fabs = np.zeros(m.nu, bool)                    # finger_action = absolute: every servo but the arm's or base's
+        if cfg.finger_action == "absolute":            # and the pad's
+            fabs[:] = dscale > 0
+            fabs[L["base_act"]] = False
+            assert fabs.any() and np.all(hi[fabs] > lo[fabs]), "finger_action = absolute: a finger servo without a range"
         pose0 = scene.pose0(m, L)
         qlo, qhi = np.full(m.nq, -np.inf, np.float32), np.full(m.nq, np.inf, np.float32)
         for j in range(m.njnt):
@@ -209,7 +214,7 @@ class HandPlay(Spec):
                         kp_scaled=cfg.obj_kp_reward == "scaled",
                         cache={})
         models = None if self.sizes is None else scene.sized_models(m, self.sizes, cfg.mass, cfg.inertia != "fixed")
-        self._c = dict(L=L, site0=site0.astype(np.float32), palm_normal=site_mat, lo=lo, hi=hi, dscale=dscale,
+        self._c = dict(L=L, site0=site0.astype(np.float32), palm_normal=site_mat, lo=lo, hi=hi, dscale=dscale, fabs=fabs,
                        pose0=pose0, qlo=qlo, qhi=qhi, fingers=fingers, kp=kp, tips=tips, rest_z=rest_z,
                        home=home, read=L["read"], pair_tip=None, sizes=self.sizes, models=models, pool=pool)
         return self._c
@@ -337,6 +342,14 @@ class HandPlay(Spec):
                 aux["jctl"] = tgt
         return q, jnp.zeros((B, env.nv), F32), aux
 
+    @staticmethod
+    def _act_cost(c, action):
+        """Mean squared action. finger_action = absolute: a finger action is a position, not an effort, so only the
+        delta actions (arm or base) count, with the same divisor, which leaves their cost as it was."""
+        if not c["fabs"].any():
+            return jnp.mean(action ** 2, -1)
+        return jnp.sum(jnp.where(jnp.asarray(c["fabs"]), 0.0, action ** 2), -1) / action.shape[-1]
+
     def after(self, env, s2, tgt, tipc):
         """The bookkeeping part of the state after a step (no gradient): servo targets, fingertip contacts, the
         success counter (keypoints within cfg.tol for cfg.hold_steps steps in a row), lift and regrasp counts."""
@@ -454,7 +467,7 @@ class HandPlay(Spec):
         terms = {"reach": cfg.w_reach * (1.0 - jnp.tanh(d_reach / 0.08)), "lift": cfg.w_lift * lift,
                  "goal": cfg.w_goal * (1.0 - jnp.tanh(d_kp / 0.10)),
                  "bonus": cfg.w_bonus * jnp.exp(-(d_kp / 0.02) ** 2),
-                 "act": -cfg.w_act * jnp.mean(action ** 2, -1)}
+                 "act": -cfg.w_act * self._act_cost(c, action)}
         return sum(terms.values()), terms
 
     def terminated(self, env, s, F):
@@ -467,7 +480,9 @@ class HandPlay(Spec):
 
 class HandTask(EngineTask):
     """The engine task with relative actions: the servo targets move by dscale * clip(action, -1, 1) per control
-    step, inside the actuators' control ranges; the targets are part of the state (aux["tgt"])."""
+    step, inside the actuators' control ranges; the targets are part of the state (aux["tgt"]). With
+    task.finger_action = absolute the finger targets follow the action as a position in the control range instead
+    (Play2Perfect's hand action, upstream isaacsimenvs/tasks/play/utils/action_utils.py)."""
 
     def __init__(self, spec, **kw):
         self.P = spec.params()
@@ -498,8 +513,12 @@ class HandTask(EngineTask):
 
     def targets(self, state, action):
         c = self.spec.consts(self)
-        return jnp.clip(state.aux["tgt"] + jnp.asarray(c["dscale"]) * self.clamp(action), jnp.asarray(c["lo"]),
-                        jnp.asarray(c["hi"]))
+        a, tgt, lo, hi = self.clamp(action), state.aux["tgt"], jnp.asarray(c["lo"]), jnp.asarray(c["hi"])
+        delta = jnp.clip(tgt + jnp.asarray(c["dscale"]) * a, lo, hi)
+        if not c["fabs"].any():
+            return delta
+        k = self.spec.cfg.finger_ema                   # a convex mix of two points of the range: no clip, no flat part
+        return jnp.where(jnp.asarray(c["fabs"]), k * (lo + 0.5 * (a + 1.0) * (hi - lo)) + (1.0 - k) * tgt, delta)
 
     def tip_contacts(self, con):
         """(B, 5): 1 where the fingertip presses on the object in the step's last substep."""
