@@ -493,11 +493,13 @@ class HandPlay(Spec):
                     "p2p_obj_rot": self._obj_quat(L, s, oR)[:, [1, 2, 3, 0]],
                     "p2p_tips_palm": (self.tips(env, F) - palm[:, None, :]).reshape(-1, 15)}
         if c["pool"] is not None and self.cfg.obs_set == "p2p":   # exactly Play2Perfect's actor list (ObsCfg.obs_list)
+            vel = ({"object_vel": jnp.concatenate([s.qvel[:, ov:ov + 3], 0.1 * s.qvel[:, ov + 3:ov + 6]], -1)}
+                   if self.cfg.obs_objvel else {})
             return {"joint_pos": s.qpos[:, hq], "joint_vel": s.qvel[:, hv], "prev_action_targets": size["p2p_targets"],
                     "palm_pos": size["p2p_palm_pos"], "palm_rot": size["p2p_palm_rot"],
                     "object_rot": size["p2p_obj_rot"], "fingertip_pos_rel_palm": size["p2p_tips_palm"],
                     "keypoints_rel_palm": size["kp_obs_rel"], "keypoints_rel_goal": -size["kp_obs_err"],
-                    "object_scales": size["obj_scale"]}
+                    "object_scales": size["obj_scale"], **vel}
         return {"hand_q": s.qpos[:, hq], "hand_v": 0.1 * s.qvel[:, hv], "tgt_err": s.aux["tgt"] - held,
                 "obj_rel": op - palm, "obj_z": op[:, 2:3], "obj_R": oR[:, :, :2].reshape(-1, 6),
                 "obj_v": jnp.concatenate([s.qvel[:, ov:ov + 3], 0.1 * s.qvel[:, ov + 3:ov + 6]], -1),

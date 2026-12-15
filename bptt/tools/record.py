@@ -70,8 +70,9 @@ def rollout(a):
 
         def body(s, _):
             o, g = env.policy_obs(s)
-            act_ = act(actor, o, g)
-            s2 = env.batch_step(s, act_)
+            full = act(actor, o, g)                       # with task.memory: [command, new memory]
+            s2 = env.batch_step(s, full)
+            act_ = full[..., :env.action_dim]
             r, _ = env.reward(s, s2, act_)
             _, terms = tk.reward(s2.ts, act_, s.ts)       # the task's own terms (reach, lift, goal, ...)
             names[:] = sorted(terms)

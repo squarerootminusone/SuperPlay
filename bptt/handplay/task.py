@@ -3,6 +3,7 @@ evaluators (the deterministic policy in NablaEngine, and the same policy in MuJo
 import dataclasses
 from dataclasses import dataclass
 
+import jax.numpy as jnp
 import numpy as np
 from nablapo.config.schema import opt
 from nablapo.tasks.api import Built, ObsLayout, SamplerSpace, Segment, Term
@@ -203,7 +204,17 @@ class HandplayConfig(BenchConfig):
     obj_solref: str = opt("", "solref of every contact of the object (with priority 1, like obj_solimp), e.g. "
                           "'0.0134,1': time constant (s, at least 2 physics substeps) and damping ratio (empty: the "
                           "model's, 0.02 and 1)", bitwise=True)
+    memory: int = opt(0, "> 0: an LSTM of this many units in front of the actor's MLP (Play2Perfect: 1024); needs the "
+                         "learner copy with bptt/nablapo_patches/memory.patch", min=0, bitwise=True)
+    obs_objvel: bool = opt(False, "obs_set=p2p: the object's linear and angular velocity at the end of the observation "
+                                  "(actor and critic)", bitwise=True)
     calls: bool = opt(False, "one engine call per substep (as adapt and jump do), for their overhead", bitwise=True)
+
+
+def lstm_obs(o, units):
+    """The observation layout of a recurrent actor: the memory [h, c] takes the goal's place."""
+    mem = (Segment("memory", 2 * units, 1.0, 0.0, "the LSTM's hidden and cell state"),)
+    return ObsLayout(o.history, o.history_len, mem, 0, o.critic, actor_norm=o.actor_norm, current=o.current)
 
 
 class HandEnv(BenchEnv):
@@ -224,6 +235,43 @@ class HandEnv(BenchEnv):
             extra = (Segment("obj_vel", 6, 1.0, 0.0, "the object's linear and angular velocity (critic only)"),)
             self.obs = ObsLayout(o.history, o.history_len, o.goal, o.decoder_tail, o.critic + extra,
                                  actor_norm=o.actor_norm, current=o.current)
+        self.mem_dim = 2 * cfg.memory
+        if cfg.memory:
+            self.obs = lstm_obs(self.obs, cfg.memory)
+
+    # ---- task.memory: the actor's LSTM state travels with the environment's state (aux["mem"], zero at an episode's
+    # start), so windows, replay and evaluators carry it like any other state; the policy's action is [command, new
+    # memory] and the simulator sees the command only
+    def batch_reset(self, key, n):
+        s = super().batch_reset(key, n)
+        return self._with_mem(s, jnp.zeros((n, self.mem_dim))) if self.mem_dim else s
+
+    def _with_mem(self, s, mem):
+        ts = s.ts._replace(aux={**s.ts.aux, "mem": mem})
+        return s._replace(ts=self.task._attach(ts, s.ts) if getattr(s.ts, "_frames", None) is not None else ts)
+
+    def policy_obs(self, state, key=None):
+        o, g = super().policy_obs(state, key)
+        return (o, state.ts.aux["mem"]) if self.mem_dim else (o, g)
+
+    def applied(self, action):
+        return super().applied(action[..., :self.action_dim])
+
+    def batch_step(self, state, action):
+        if not self.mem_dim:
+            return super().batch_step(state, action)
+        bare = state._replace(ts=state.ts._replace(aux={k: v for k, v in state.ts.aux.items() if k != "mem"}))
+        return self._with_mem(super().batch_step(bare, action), action[..., self.action_dim:])
+
+    def compact(self, state):
+        row = super().compact(state)
+        if self.mem_dim:                               # half precision in the replay
+            row = {**row, "aux": {**row["aux"], "mem": row["aux"]["mem"].astype(jnp.bfloat16)}}
+        return row
+
+    def restore(self, row):
+        s = super().restore(row)
+        return self._with_mem(s, s.ts.aux["mem"].astype(jnp.float32)) if self.mem_dim else s
 
     def critic_obs(self, state):
         import jax.numpy as jnp
@@ -281,7 +329,7 @@ class HandEnv(BenchEnv):
 class HandplayTask(BenchTask):
     name = "handplay"
     Config = HandplayConfig
-    actor_family = "mlp"
+    actor_family = property(lambda self: "lstm" if self.cfg.memory else "mlp")
     reward_terms = (Term("reach"), Term("lift"), Term("goal"), Term("bonus"), Term("act"))
     termination_terms = (Term("terminated", help="the cube left the workspace"),)
     dr_terms = ()
@@ -317,6 +365,7 @@ class HandplayTask(BenchTask):
         if str(protocol.get("scenario", "")).startswith("p2p_chain"):
             return ChainEvaluator(self, env, protocol, ctx["actor_spec"])
         if protocol.get("physics", "engine") == "mujoco":
+            assert not self.cfg.memory, "the MuJoCo evaluator does not carry the LSTM's memory"
             return MujocoEvaluator(self, env, protocol, ctx["actor_spec"])
         return EngineEvaluator(self, env, protocol, ctx["actor_spec"])
 
