@@ -38,8 +38,15 @@ def main():
     emit("build", finger_action=cfg.finger_action, finger_ema=cfg.finger_ema, nu=tk.nu, fingers=int(fing.sum()),
          absolute=int(fabs.sum()), arm=int(arm.sum()))
     assert (fabs == fing).all() if cfg.finger_action == "absolute" else not fabs.any()
+    m, ai = tk.original, c["L"]["base_act"]
+    emit("arm_servo", arm_servo=cfg.arm_servo, kp=np.round(m.actuator_gainprm[ai, 0], 2).tolist(),
+         kd=np.round(-m.actuator_biasprm[ai, 2], 2).tolist(), forcelimited=m.actuator_forcelimited[ai].tolist(),
+         forcerange=m.actuator_forcerange[ai].tolist(), d_arm=cfg.d_arm)
     s = env.batch_reset(jax.random.PRNGKey(0), 64)
     tgt0 = np.asarray(s.ts.aux["tgt"])
+    o, _ = env.policy_obs(s)
+    emit("obs", actor=int(o.shape[1]), critic=int(env.critic_obs(s).shape[1]), critic_layout=int(env.obs.critic_dim),
+         critic_extra=cfg.critic_extra, quat_sign=cfg.quat_sign)
     step = jax.jit(lambda ts, u: tk.targets(ts, env.applied(u)))
     jac = jax.jit(lambda ts, u: jax.grad(lambda x: jnp.sum(tk.targets(ts, env.applied(x))))(u))
     rows = []
@@ -72,12 +79,32 @@ def main():
     def body(st, u):
         s2 = env.batch_step(st, u)
         r, terms = tk.reward(s2.ts, env.applied(u), st.ts)
-        return s2, (r, terms["act"])
+        return s2, (r, terms["act"], s2.ts.qvel)
 
     A = 0.7 * jax.random.normal(jax.random.PRNGKey(1), (50, 64, tk.nu))
-    s2, (r, act) = jax.jit(lambda st, A: jax.lax.scan(body, st, A))(s, A)
+    s2, (r, act, qv) = jax.jit(lambda st, A: jax.lax.scan(body, st, A))(s, A)
     cl = np.asarray(env.applied(A)) ** 2              # the cost is on the action as the policy gave it
     want = -cfg.w_act * (np.where(fabs, 0.0, cl).sum(-1) / tk.nu if fabs.any() else cl.mean(-1))
+    speed = 0.0
+    if c["arm_v"] is not None:
+        sab = lambda v: np.sqrt(v * v + 0.05 ** 2) - 0.05
+        qv = np.asarray(qv)
+        speed = cfg.w_vel_arm * sab(qv[..., c["arm_v"]]).sum(-1) + cfg.w_vel_hand * sab(qv[..., c["fing_v"]]).sum(-1)
+        emit("speed_cost", w_vel_arm=cfg.w_vel_arm, w_vel_hand=cfg.w_vel_hand, mean=float(np.mean(speed)),
+             arm_speed_mean=float(np.abs(qv[..., c["arm_v"]]).mean()),
+             finger_speed_mean=float(np.abs(qv[..., c["fing_v"]]).mean()))
+    want = want - speed
+    # quaternions the policy sees after the rollout: the same rotations as the w >= 0 form, and how many differ in sign
+    from handplay.env import mat2quat
+    sp, L = tk.spec, c["L"]
+    F = tk.frames(s2.ts)
+    oR, pR = F.xmat[:, L["obj_body"]], F.site_xmat(L["palm_site"])
+    qo, qp = np.asarray(sp._obj_quat(L, s2.ts, oR)), np.asarray(sp._palm_quat(c, pR))
+    ro, rp = np.asarray(mat2quat(oR)), np.asarray(mat2quat(pR))
+    emit("quat", obj_same_rotation_err=float(np.abs(np.abs((qo * ro).sum(-1)) - 1).max()),
+         palm_same_rotation_err=float(np.abs(np.abs((qp * rp).sum(-1)) - 1).max()),
+         obj_sign_differs=float(((qo * ro).sum(-1) < 0).mean()), palm_sign_differs=float(((qp * rp).sum(-1) < 0).mean()),
+         obj_w_negative=float((qo[:, 0] < 0).mean()), palm_w_negative=float((qp[:, 0] < 0).mean()))
     emit("rollout", finite=bool(np.isfinite(np.asarray(s2.ts.qpos)).all() and np.isfinite(np.asarray(r)).all()),
          reward_mean=float(np.asarray(r).mean()), act_cost_mean=float(np.asarray(act).mean()),
          act_cost_err=float(np.abs(np.asarray(act) - want).max()),

@@ -116,7 +116,7 @@ class HandPlay(Spec):
                                arm=cfg.arm, arm_x=cfg.arm_x, arm_z=cfg.arm_z, cone=cfg.cone,
                                obj_solimp=cfg.obj_solimp + (";" + cfg.obj_solref if cfg.obj_solref else ""), hand=cfg.hand, arm_table=cfg.arm_table,
                                nativeccd=cfg.nativeccd, **box)
-        self.xml = scene.compose(**self.compose_kw)
+        self.xml = self._servo(scene.compose(**self.compose_kw))
         if cfg.ccd_tol > 0 or cfg.ccd_iters > 0:      # the convex collision's tolerance / iterations (both simulators)
             import re as _re
             extra = ((f' ccd_tolerance="{cfg.ccd_tol:g}"' if cfg.ccd_tol > 0 else "")
@@ -150,7 +150,13 @@ class HandPlay(Spec):
 
     def visual_xml(self):
         """The same scene with visual meshes (the Sharpa's and the arm's), for drawing only."""
-        return scene.compose(**self.compose_kw, visual=True)
+        return self._servo(scene.compose(**self.compose_kw, visual=True))
+
+    def _servo(self, xml):
+        if self.cfg.arm_servo == "menagerie":
+            return xml
+        assert self.cfg.arm, "task.arm_servo: needs task.arm"
+        return scene.p2p_arm_servo(xml)
 
     def notes(self, task):
         hand = (["Shadow hand with capsule fingertips; forearm, wrist and knuckle hubs do not collide"]
@@ -177,6 +183,13 @@ class HandPlay(Spec):
             dscale[L["base_act"][:3]] = cfg.d_lin
             dscale[L["base_act"][3:]] = cfg.d_rot
         dscale[[i for i, n in enumerate(L["names"]) if n.startswith("pad")]] = 0.0   # the Sharpa's inert pad servo
+        arm_v = fing_v = None                          # joint-speed penalty: the arm's and the fingers' velocity entries
+        if cfg.w_vel_arm > 0 or cfg.w_vel_hand > 0:
+            assert L["arm"], "task.w_vel_arm, w_vel_hand: need task.arm"
+            arm_v = np.array([m.jnt_dofadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n)]
+                              for n in scene.ARM_JOINTS], np.int32)
+            fing_v = np.array([a for a in L["hand_v"] if a not in set(arm_v.tolist())], np.int32)
+            assert len(arm_v) == 7 and len(fing_v) == len(L["hand_v"]) - 7
         fabs = np.zeros(m.nu, bool)                    # finger_action = absolute: every servo but the arm's or base's
         if cfg.finger_action == "absolute":            # and the pad's
             fabs[:] = dscale > 0
@@ -214,7 +227,7 @@ class HandPlay(Spec):
                         kp_scaled=cfg.obj_kp_reward == "scaled",
                         cache={})
         models = None if self.sizes is None else scene.sized_models(m, self.sizes, cfg.mass, cfg.inertia != "fixed")
-        self._c = dict(L=L, site0=site0.astype(np.float32), palm_normal=site_mat, lo=lo, hi=hi, dscale=dscale, fabs=fabs,
+        self._c = dict(L=L, site0=site0.astype(np.float32), palm_normal=site_mat, lo=lo, hi=hi, dscale=dscale, fabs=fabs, arm_v=arm_v, fing_v=fing_v,
                        pose0=pose0, qlo=qlo, qhi=qhi, fingers=fingers, kp=kp, tips=tips, rest_z=rest_z,
                        home=home, read=L["read"], pair_tip=None, sizes=self.sizes, models=models, pool=pool)
         return self._c
@@ -350,6 +363,15 @@ class HandPlay(Spec):
             return jnp.mean(action ** 2, -1)
         return jnp.sum(jnp.where(jnp.asarray(c["fabs"]), 0.0, action ** 2), -1) / action.shape[-1]
 
+    def _speed_cost(self, c, s2):
+        """Play2Perfect's joint-speed penalty (its reward_utils.action_penalty: an L1 norm of the joint velocities),
+        with the corner at zero rounded (quadratic below 0.05 rad/s) so that its slope is defined at rest."""
+        if c["arm_v"] is None:
+            return 0.0
+        sab = lambda v: jnp.sqrt(v * v + 0.05 ** 2) - 0.05
+        return (self.cfg.w_vel_arm * jnp.sum(sab(s2.qvel[:, jnp.asarray(c["arm_v"])]), -1)
+                + self.cfg.w_vel_hand * jnp.sum(sab(s2.qvel[:, jnp.asarray(c["fing_v"])]), -1))
+
     def after(self, env, s2, tgt, tipc):
         """The bookkeeping part of the state after a step (no gradient): servo targets, fingertip contacts, the
         success counter (keypoints within cfg.tol for cfg.hold_steps steps in a row), lift and regrasp counts."""
@@ -418,6 +440,23 @@ class HandPlay(Spec):
                 "lifted": jnp.maximum(a["lifted"], (z > a["rest_z"] + 0.03).astype(F32)),
                 "regrasp": a["regrasp"] + up * jnp.sum(jnp.maximum(tipc - a["tipc"], 0.0), -1)}
 
+    def _palm_quat(self, c, R):
+        """The palm's quaternion (w x y z). quat_sign = continuous: on the side of its start orientation (the palm
+        does not get 180 degrees away from it), in place of w >= 0."""
+        q = mat2quat(R)
+        if self.cfg.quat_sign == "positive":
+            return q
+        ref = mat2quat(jnp.asarray(c["palm_normal"], F32).reshape(1, 3, 3))
+        return q * jnp.where(jnp.sum(q * ref, -1, keepdims=True) < 0, -1.0, 1.0)
+
+    def _obj_quat(self, L, s, oR):
+        """The object's quaternion (w x y z). quat_sign = continuous: the free joint's own, which the simulator
+        integrates without a sign rule (Play2Perfect passes its simulator's on the same way)."""
+        if self.cfg.quat_sign == "positive":
+            return mat2quat(oR)
+        q = s.qpos[:, L["obj_q"] + 3:L["obj_q"] + 7]
+        return q / jnp.linalg.norm(q, axis=-1, keepdims=True)
+
     def obs(self, env, s, F):
         c = self.consts(env)
         L = c["L"]
@@ -440,8 +479,8 @@ class HandPlay(Spec):
                     # Play2Perfect's actor fields in its own forms (ObsCfg.obs_list): prev_action_targets, palm_pos,
                     # palm_rot, object_rot (quaternions x y z w, as P2P's), fingertip_pos_rel_palm
                     "p2p_targets": s.aux["tgt"], "p2p_palm_pos": palm,
-                    "p2p_palm_rot": mat2quat(F.site_xmat(L["palm_site"]))[:, [1, 2, 3, 0]],   # x y z w, as P2P
-                    "p2p_obj_rot": mat2quat(oR)[:, [1, 2, 3, 0]],
+                    "p2p_palm_rot": self._palm_quat(c, F.site_xmat(L["palm_site"]))[:, [1, 2, 3, 0]],   # x y z w, as P2P
+                    "p2p_obj_rot": self._obj_quat(L, s, oR)[:, [1, 2, 3, 0]],
                     "p2p_tips_palm": (self.tips(env, F) - palm[:, None, :]).reshape(-1, 15)}
         if c["pool"] is not None and self.cfg.obs_set == "p2p":   # exactly Play2Perfect's actor list (ObsCfg.obs_list)
             return {"joint_pos": s.qpos[:, hq], "joint_vel": s.qvel[:, hv], "prev_action_targets": size["p2p_targets"],
@@ -467,7 +506,7 @@ class HandPlay(Spec):
         terms = {"reach": cfg.w_reach * (1.0 - jnp.tanh(d_reach / 0.08)), "lift": cfg.w_lift * lift,
                  "goal": cfg.w_goal * (1.0 - jnp.tanh(d_kp / 0.10)),
                  "bonus": cfg.w_bonus * jnp.exp(-(d_kp / 0.02) ** 2),
-                 "act": -cfg.w_act * self._act_cost(c, action)}
+                 "act": -cfg.w_act * self._act_cost(c, action) - self._speed_cost(c, s2)}
         return sum(terms.values()), terms
 
     def terminated(self, env, s, F):

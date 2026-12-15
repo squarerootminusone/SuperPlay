@@ -263,6 +263,26 @@ def add_arm(root, hand, arm_x, arm_z, mount=(FLANGE, "1 0 0 0"), arm_table=False
     return base
 
 
+# Play2Perfect's arm drive (isaacsimenvs/tasks/play/robots.py arm_stiffness, arm_damping; torque limit: its URDF)
+P2P_ARM_KP = (600.0, 600.0, 500.0, 400.0, 200.0, 200.0, 200.0)
+P2P_ARM_KD = (27.027026473513512, 27.027026473513512, 24.672186769721083, 22.067474708266914, 9.752538131173853,
+              9.147747263670984, 9.147747263670984)
+P2P_ARM_EFFORT = 300.0
+
+
+def p2p_arm_servo(xml):
+    """The scene's MJCF text with Play2Perfect's arm servos in place of the published model's."""
+    root = ET.fromstring(xml)
+    acts = {a.get("name"): a for a in root.find("actuator")}
+    for n, kp, kd in zip(ARM_ACTS, P2P_ARM_KP, P2P_ARM_KD):
+        a = acts[n]
+        a.set("gainprm", f"{kp}")
+        a.set("biasprm", f"0 {-kp} {-kd}")
+        a.set("forcelimited", "true")
+        a.set("forcerange", f"{-P2P_ARM_EFFORT} {P2P_ARM_EFFORT}")
+    return ET.tostring(root, encoding="unicode")
+
+
 def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_collide=False, kp_lin=20000.0,
             kv_lin=800.0, kp_rot=400.0, kv_rot=20.0, lin_range=(0.35, 0.35, 0.5), rot_range=(0.8, 0.8, 1.6),
             obj_first=False, shape="box", half_y=0.0, half_z=0.0, arm="", arm_x=-1.1, arm_z=0.0, cone="elliptic",

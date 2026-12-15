@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from nablapo.config.schema import opt
-from nablapo.tasks.api import Built, SamplerSpace, Term
+from nablapo.tasks.api import Built, ObsLayout, SamplerSpace, Segment, Term
 from nablapo.tasks.bench.config import BenchConfig
 from nablapo.tasks.bench.env import BenchEnv
 from nablapo.tasks.bench.task import BenchTask
@@ -64,6 +64,27 @@ class HandplayConfig(BenchConfig):
     arm_z: float = opt(0.0, "arm base height above the table, m", bitwise=True)
     d_arm: float = opt(0.02, "arm joint target change per step at action 1, rad", bitwise=True)
     reset_arm_noise: float = opt(0.05, "start: arm joint noise, rad", bitwise=True)
+    arm_servo: str = opt("menagerie", "the arm's position servos. menagerie: the published iiwa 14 model's (gain 2000 "
+                         "N m/rad, damping 200 N m s/rad on every joint, no torque limit). p2p: Play2Perfect's "
+                         "(robots.py: gains 600, 600, 500, 400, 200, 200, 200, dampings 27.0, 27.0, 24.7, 22.1, 9.75, "
+                         "9.15, 9.15, and its URDF's torque limit of 300 N m)", choices=("menagerie", "p2p"),
+                         bitwise=True)
+    w_vel_arm: float = opt(0.0, "penalty weight on the arm's joint speeds, per rad/s and joint and control step (a "
+                           "smoothed absolute value, quadratic below 0.05 rad/s). Play2Perfect: 0.03 (its 'action "
+                           "penalty' is this speed penalty). Counted in the reward term act", min=0.0, bitwise=True)
+    w_vel_hand: float = opt(0.0, "the same for the finger joints. Play2Perfect: 0.003", min=0.0, bitwise=True)
+    quat_sign: str = opt("positive", "sign of the palm's and the object's quaternions in the policy's input "
+                         "(obs_set = p2p). positive: w >= 0, so all four numbers change sign when the rotation "
+                         "passes 180 degrees. continuous: the object's as the simulator integrates it (as "
+                         "Play2Perfect), the palm's on the side of its start orientation; no jump",
+                         choices=("positive", "continuous"), bitwise=True)
+    value_grad: float = opt(1.0, "weight of the critic's value in the actor's gradient: the gradient that reaches the "
+                            "window's actions through the critic (at the window end and at truncations) is scaled by "
+                            "this; the values themselves, and so the critic's targets, are unchanged (1: the learner "
+                            "as it is). Ported from the grab-play branch, where 0.1 won", min=0.0, bitwise=True)
+    critic_extra: str = opt("none", "what the critic sees beyond the policy's input. objvel: the object's linear "
+                            "(m/s) and angular (0.1 rad/s) velocity, which Play2Perfect's critic also gets",
+                            choices=("none", "objvel"), bitwise=True)
     mass: float = opt(0.1, "cube mass, kg", bitwise=True)
     mu: float = opt(1.0, "sliding friction of table and cube", bitwise=True)
     self_collide: bool = opt(False, "hand parts collide with each other", bitwise=True)
@@ -179,6 +200,22 @@ class HandEnv(BenchEnv):
 
     wm_ctx_dim = 8
 
+    def __init__(self, task, cfg):
+        super().__init__(task, cfg)
+        if cfg.critic_extra == "objvel":
+            o = self.obs
+            extra = (Segment("obj_vel", 6, 1.0, 0.0, "the object's linear and angular velocity (critic only)"),)
+            self.obs = ObsLayout(o.history, o.history_len, o.goal, o.decoder_tail, o.critic + extra,
+                                 actor_norm=o.actor_norm, current=o.current)
+
+    def critic_obs(self, state):
+        import jax.numpy as jnp
+        o = self.task.obs(state.ts)
+        if self.cfg.critic_extra == "none":
+            return o
+        ov, v = self.task.spec.consts(self.task)["L"]["obj_v"], state.ts.qvel
+        return jnp.concatenate([o, v[:, ov:ov + 3], 0.1 * v[:, ov + 3:ov + 6]], -1)
+
     def wm_ctx(self, state):
         """The cube's horizontal position and the first two columns of its rotation, in the world frame. The
         library's model takes a free root's height and yaw-free orientation only (right for a robot whose joints are
@@ -242,6 +279,8 @@ class HandplayTask(BenchTask):
         return self._task
 
     def build(self, ctx):
+        if self.cfg.value_grad != 1.0:
+            install_value_grad(float(self.cfg.value_grad))
         task = self.make_task()
         env = HandEnv(task, self.cfg)
         info = task.info if isinstance(task.info, dict) else {}
@@ -263,6 +302,24 @@ class HandplayTask(BenchTask):
         if protocol.get("physics", "engine") == "mujoco":
             return MujocoEvaluator(self, env, protocol, ctx["actor_spec"])
         return EngineEvaluator(self, env, protocol, ctx["actor_spec"])
+
+
+def install_value_grad(w):
+    """Scale the gradient that the trainer's window takes through the critic by w (task.value_grad). The trainer
+    builds its window with nablapo.core.trainer.make_window; the critic it is handed is wrapped so that its output
+    keeps its value and passes w times its gradient."""
+    import jax
+    from nablapo.core import trainer
+    orig = getattr(trainer.make_window, "_orig", trainer.make_window)
+
+    def make_window(env, cfg, gamma, actor_fns, critic_apply, *args, **kw):
+        def scaled(critic, x):
+            v = critic_apply(critic, x)
+            return w * v + (1.0 - w) * jax.lax.stop_gradient(v)
+        print(f"handplay: critic gradient in the actor's window scaled by {w}", flush=True)
+        return orig(env, cfg, gamma, actor_fns, scaled, *args, **kw)
+    make_window._orig = orig
+    trainer.make_window = make_window
 
 
 def _actor(actor_spec, protocol):
