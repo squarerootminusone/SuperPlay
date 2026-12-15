@@ -28,7 +28,8 @@ nm 0 $R2/runs/both10h/tools_10h_s0 $R2/runs/both10h/tools_10h_s1 > $RUN/nm_tools
 A=$!
 nm 1 $R2/runs/mix10h/mix_10h_s0 $R2/runs/mix10h/mix_10h_s1 > $RUN/nm_mix.out 2>&1 &
 B=$!
-ARMS="$(cat $SNAP/chaineval_is.txt)" CLUSTER=clariden ROOT=$R P2P_ROOT=/iopsstor/scratch/cscs/paulmist/p2p-20261209 RUN=$RUN \
+[ "${SKIP_ISAAC:-0}" = 1 ] && ISAAC_ARMS="" || ISAAC_ARMS="$(cat $SNAP/chaineval_is.txt)"   # SKIP_ISAAC=1: NablaMimic only
+ARMS="$ISAAC_ARMS" CLUSTER=clariden ROOT=$R P2P_ROOT=/iopsstor/scratch/cscs/paulmist/p2p-20261209 RUN=$RUN \
   NSYS=none PLAY_EPOCHS=100000000 P2P_LOG_SHARES=1 bash $SNAP/isaac_runs.sh > $RUN/isaac.out 2>&1 &
 C=$!
 wait $A; echo "nm tools rc=$? $(date +%T)"
