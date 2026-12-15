@@ -203,6 +203,10 @@ class HandEnv(BenchEnv):
     def __init__(self, task, cfg):
         super().__init__(task, cfg)
         if cfg.critic_extra == "objvel":
+            # nablapo's trainer copies the critic's normaliser into the mlp actor (trainer.py: "the mlp actor reads
+            # the critic normaliser's statistics"), so a critic input wider than the actor's fails there (job 4197271)
+            raise NotImplementedError("task.critic_extra=objvel: needs a learner that keeps the actor's and the "
+                                      "critic's normalisers apart; nablapo e5ff5c1 shares them")
             o = self.obs
             extra = (Segment("obj_vel", 6, 1.0, 0.0, "the object's linear and angular velocity (critic only)"),)
             self.obs = ObsLayout(o.history, o.history_len, o.goal, o.decoder_tail, o.critic + extra,

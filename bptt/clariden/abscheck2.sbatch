@@ -11,7 +11,7 @@ set -uo pipefail
 R2=/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214
 O=$R2/runs/abscheck2; mkdir -p $O
 T="task.arm=iiwa14 task.hand=sharpa task.arm_x=-0.9 task.arm_table=true task.objects=p2p task.invweight=per_world task.cone=pyramidal task.goal_angle_min=0 task.goal_angle_max=180 task.timestep=0.006666666666666667"
-ALL="task.finger_action=absolute task.d_arm=0.003 task.arm_servo=p2p task.w_vel_arm=0.03 task.w_vel_hand=0.003 task.quat_sign=continuous task.critic_extra=objvel task.value_grad=0.1"
+ALL="task.finger_action=absolute task.d_arm=0.003 task.arm_servo=p2p task.w_vel_arm=0.03 task.w_vel_hand=0.003 task.quat_sign=continuous task.value_grad=0.1"
 echo "job $SLURM_JOB_ID $(hostname) $(date +%T) code=$(cat $R2/code-abs/COMMIT)"
 run() {  # run GPU NAME command...
   local g=$1 n=$2; shift 2
