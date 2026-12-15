@@ -1,0 +1,8 @@
+name = "p2pchain_1cm"
+help = "Play2Perfect's play protocol (handplay.task.ChainEvaluator): chained goals, 10 s timer restarted on each goal, up to 50; success tolerance pinned at 1 cm (keypoints within 1.5 x 1 cm for 10 steps); run with --set task.obj_kp_reward=fixed"
+family = "handplay"
+physics = "engine"
+goals = "p2p_chain"
+tolerance = 0.01
+envs = 256
+seed = 1

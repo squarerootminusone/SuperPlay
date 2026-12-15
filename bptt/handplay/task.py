@@ -226,6 +226,8 @@ class HandplayTask(BenchTask):
 
     def evaluator(self, protocol, ctx):
         env = ctx.get("env") or self.make_env()
+        if protocol.get("goals") == "p2p_chain":
+            return ChainEvaluator(self, env, protocol, ctx["actor_spec"])
         if protocol.get("physics", "engine") == "mujoco":
             return MujocoEvaluator(self, env, protocol, ctx["actor_spec"])
         return EngineEvaluator(self, env, protocol, ctx["actor_spec"])
@@ -401,3 +403,118 @@ class MujocoEvaluator:
                             rot_end=rot, z_end=z, z_lift=a["rest_z"] + 0.03, ret=ret,
                             alive=alive.astype(np.float32), tips_mean=tsum / env.time_limit,
                             **({"oid": a["oid"]} if "oid" in a else {})), c["pool"])
+
+
+class ChainEvaluator:
+    """Play2Perfect's play protocol in NablaEngine (upstream isaacsimenvs/tasks/play: reset_utils._reset_goal_pose,
+    goal_sampling, obs_utils, termination_utils), for policies of either learner to be scored alike:
+      - the first goal anywhere in P2P's target volume with a uniformly random orientation ("absolute");
+      - on each goal reached, the next one 10 cm per axis at most from the last (clamped to the volume) and turned by
+        up to 90 deg about a random axis ("delta");
+      - a goal is reached once the farthest of P2P's fixed-size keypoints (run with task.obj_kp_reward=fixed) has
+        been within keypoint_scale (1.5) x the tolerance of its goal for 10 control steps, counted in total, not in a
+        row (force_consecutive_near_goal_steps = False); the tolerance is pinned (P2P's eval_success_tolerance);
+      - the episode ends 10 s after the last goal reached (the timer restarts on each), at 50 goals, or when the
+        object leaves the workspace (P2P: falls below the table).
+    P2P's volume, x +-0.35, y +-0.2, z 0.6-0.95 in a frame with the robot at +y and the table top at z 0.53, becomes
+    x +-0.2 (towards the arm), y +-0.35, z 0.07-0.42 above the table top here. Starts are this task's (on the table),
+    not P2P's (dropped from 10 cm with a random orientation). One episode per world, run until all have ended."""
+
+    def __init__(self, task, env, protocol, actor_spec):
+        import math
+        import jax
+        import jax.numpy as jnp
+        from .env import norm, rodrigues
+        self.env, self.n = env, int(protocol.get("envs", 256))
+        self.key = jax.random.PRNGKey(int(protocol.get("seed", 1)))
+        act = _actor(actor_spec, protocol)
+        sp, tk, n, cfg = env.task.spec, env.task, self.n, task.cfg
+        assert not (sp.consts(tk)["pool"] or {}).get("kp_scaled", False), "run with --set task.obj_kp_reward=fixed"
+        dt = cfg.episode_s / env.time_limit
+        self.dt = dt
+        T = int(round(float(protocol.get("timeout_s", 10.0)) / dt))
+        K = int(protocol.get("max_goals", 50))
+        need = int(protocol.get("success_steps", 10))
+        tol = float(protocol["tolerance"]) * float(protocol.get("keypoint_scale", 1.5))
+        cap = int(protocol.get("max_steps", K * T))
+        lo = jnp.asarray(protocol.get("volume_lo", [-0.2, -0.35, 0.07]), jnp.float32)
+        hi = jnp.asarray(protocol.get("volume_hi", [0.2, 0.35, 0.42]), jnp.float32)
+        dd, drot = float(protocol.get("delta_m", 0.1)), math.radians(float(protocol.get("delta_deg", 90.0)))
+
+        def quat_mat(q):                               # unit quaternions (w x y z) to rotation matrices
+            q = q / norm(q)[:, None]
+            w, x, y, z = q[:, 0], q[:, 1], q[:, 2], q[:, 3]
+            return jnp.stack([jnp.stack([1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)], -1),
+                              jnp.stack([2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)], -1),
+                              jnp.stack([2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)], -1)], -2)
+
+        def with_goal(a, gpos, Rg):
+            ko = sp.kp_world(tk, a["oid"]) if "oid" in a else None
+            gkp = (gpos[:, None, :] + jnp.einsum("bij,bkj->bki", Rg, ko) if ko is not None
+                   else gpos[:, None, :] + jnp.einsum("bij,kj->bki", Rg, jnp.asarray(sp.consts(tk)["kp"])))
+            return {**a, "goal_pos": gpos, "goal_R": Rg.reshape(-1, 9), "goal_kp": gkp.reshape(-1, 12)}
+
+        def set_aux(s, a):
+            return s._replace(ts=s.ts._replace(aux=a))
+
+        @jax.jit
+        def run(actor, key):
+            k0, k1, k2, key = jax.random.split(key, 4)
+            s = env.batch_reset(k0, n)
+            s = set_aux(s, with_goal(s.ts.aux, lo + (hi - lo) * jax.random.uniform(k1, (n, 3)),
+                                     quat_mat(jax.random.normal(k2, (n, 4)))))
+            z = jnp.zeros(n)
+            c0 = (s, key, z, z, z, jnp.zeros(n, bool), z - 1.0, z, jnp.int32(0))
+
+            def cond(c):
+                return (c[-1] < cap) & ~jnp.all(c[5])
+
+            def body(c):
+                s, key, goals, near, timer, done, t1, length, i = c
+                o, g = env.policy_obs(s)
+                s2 = env.batch_step(s, act(actor, o, g))
+                F = tk.frames(s2.ts)
+                _, dmax, _, _ = sp.errors(tk, s2.ts, F)
+                live = ~done
+                near = near + (dmax <= tol)
+                hit = (near >= need) & live
+                goals = goals + hit
+                t1 = jnp.where((t1 < 0) & hit, (i + 1) * dt, t1)
+                timer = jnp.where(hit, 0.0, timer + 1.0)
+                near = jnp.where(hit, 0.0, near)
+                key, ka, kb, kc = jax.random.split(key, 4)
+                a = s2.ts.aux
+                Rp = a["goal_R"].reshape(-1, 3, 3)
+                npos = jnp.clip(a["goal_pos"] + jax.random.uniform(ka, (n, 3), minval=-dd, maxval=dd), lo, hi)
+                ax = jax.random.normal(kb, (n, 3))
+                nR = rodrigues(ax / norm(ax)[:, None], jax.random.uniform(kc, (n,), minval=-drot, maxval=drot)) @ Rp
+                s2 = set_aux(s2, with_goal(a, jnp.where(hit[:, None], npos, a["goal_pos"]),
+                                           jnp.where(hit[:, None, None], nR, Rp)))
+                end = live & (env.terminated(s2) | (timer >= T) | (goals >= K))
+                length = jnp.where(live, (i + 1) * dt, length)
+                return (s2, key, goals, near, timer, done | end, t1, length, i + 1)
+
+            s, _, goals, _, _, done, t1, length, i = jax.lax.while_loop(cond, body, c0)
+            a = s.ts.aux
+            return dict(goals=goals, ended=done.astype(jnp.float32), t_first=t1, length=length,
+                        lifted=a["lifted"], steps=i, **({"oid": a["oid"]} if "oid" in a else {}))
+        self.fn = run
+
+    def evaluate(self, actor):
+        import jax
+        m = {k: np.asarray(v) for k, v in jax.device_get(self.fn(actor, self.key)).items()}
+        g = m["goals"]
+        f = lambda x: float(np.mean(x))
+        out = {"goals_per_episode": f(g), "goals_median": float(np.median(g)), "goals_max": float(np.max(g)),
+               "share_1_goal": f(g >= 1), "share_5_goals": f(g >= 5), "share_50_goals": f(g >= 50),
+               "first_goal_s": f(m["t_first"][g >= 1]) if (g >= 1).any() else None,
+               "episode_s": f(m["length"]), "lifted": f(m["lifted"] > 0), "ended": f(m["ended"]),
+               "steps": int(m["steps"]), "episodes": len(g), "goals_hist": np.bincount(g.astype(int)).tolist()}
+        pool = self.env.task.spec.consts(self.env.task)["pool"]
+        if pool is not None and "oid" in m:
+            from handplay import p2p_objects
+            typ = pool["P"]["type"][m["oid"].astype(int)]
+            for k, t in enumerate(p2p_objects.TYPES):
+                if (typ == k).any():
+                    out[f"goals_{t}"] = f(g[typ == k])
+        return out
