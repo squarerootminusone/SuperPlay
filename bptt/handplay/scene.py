@@ -270,11 +270,41 @@ P2P_ARM_KD = (27.027026473513512, 27.027026473513512, 24.672186769721083, 22.067
 P2P_ARM_EFFORT = 300.0
 
 
-def p2p_arm_servo(xml):
-    """The scene's MJCF text with Play2Perfect's arm servos in place of the published model's."""
+def arm_inertia(xml, hand_z):
+    """The arm's block (7, 7) of the mass matrix at the start pose (palm down, hand_z above the table centre), and
+    that pose's joint angles."""
+    import mujoco
+    m = mujoco.MjModel.from_xml_string(xml)
+    L = layout(m)
+    q0 = pose0(m, L)
+    q, ep, er = arm_home(m, L, q0, np.array([0.0, 0.0, hand_z]), palm_down())
+    assert ep < 2e-3 and er < 2e-2, (ep, er)
+    q0[L["base_q"]] = q
+    d = mujoco.MjData(m)
+    d.qpos[:] = q0
+    mujoco.mj_forward(m, d)
+    M = np.zeros((m.nv, m.nv))
+    mujoco.mj_fullM(m, M, d.qM)
+    v = [m.jnt_dofadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n)] for n in ARM_JOINTS]
+    return M[np.ix_(v, v)], q
+
+
+def arm_modes(M, kp, kd):
+    """Damping ratio and natural frequency (rad/s) of each oscillating mode of the arm on its servos (M x'' + D x' +
+    K x = 0, all joints together), and the time constants (s) of the modes that do not oscillate."""
+    n = len(M)
+    Mi = np.linalg.inv(M)
+    w = np.linalg.eigvals(np.block([[np.zeros((n, n)), np.eye(n)], [-Mi @ np.diag(kp), -Mi @ np.diag(kd)]]))
+    osc = w[w.imag > 1e-9]
+    return sorted((float(-x.real / abs(x)), float(abs(x))) for x in osc), sorted(float(-1 / x.real) for x in w if abs(x.imag) <= 1e-9)
+
+
+def p2p_arm_servo(xml, kd_set=None):
+    """The scene's MJCF text with Play2Perfect's arm servos in place of the published model's (kd_set: other
+    dampings)."""
     root = ET.fromstring(xml)
     acts = {a.get("name"): a for a in root.find("actuator")}
-    for n, kp, kd in zip(ARM_ACTS, P2P_ARM_KP, P2P_ARM_KD):
+    for n, kp, kd in zip(ARM_ACTS, P2P_ARM_KP, kd_set or P2P_ARM_KD):
         a = acts[n]
         a.set("gainprm", f"{kp}")
         a.set("biasprm", f"0 {-kp} {-kd}")

@@ -12,7 +12,7 @@ R2=/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214
 RUN=$R2/runs/absabl; REC=$R2/runs/absabl_rec; mkdir -p $RUN $REC
 echo "job $SLURM_JOB_ID $(hostname) $(date +%T) arms=$ARMS_FILE code=$(cat $R2/code-abs/COMMIT)"
 # gate: the all-options check (clariden/abscheck2.sbatch) must have passed
-C=$R2/runs/abscheck2
+C=$R2/runs/abscheck2            # (round 2, absabl_c.txt: submitted with --dependency=afterok on abscheck3.sbatch)
 if ! { [ -e $C/smoke_all/DONE ] && grep -q '"check": "rollout", "finite": true' $C/check_all.log; }; then
   echo "GATE: the all-options check has not passed ($C); nothing trained"; exit 1
 fi
@@ -22,7 +22,7 @@ echo "$ARMS" | awk '{print "arm", $1, $2}'
 UE="uenv --repo /iopsstor/scratch/cscs/wkim/.uenv-images run pytorch/v2.9.1:v2 --view=default --"
 if [ -n "$ARMS" ]; then
   srun --overlap --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c \
-    "source $R2/env-abs.sh && export DK_FP64=0 && cd \$HP_CODE && ARMS='$ARMS' TASK_OVERRIDE='task.arm=iiwa14 task.hand=sharpa task.arm_x=-0.9 task.arm_table=true' PREBUILD_SCENES=none RUN=$RUN bash $SNAP/nabla_runs.sh" < /dev/null 2>&1 | grep -v skybox
+    "source $R2/env-abs.sh && export DK_FP64=0 && cd \$HP_CODE && CONFIG=${CONFIG:-configs/bptt.toml} ARMS='$ARMS' TASK_OVERRIDE='task.arm=iiwa14 task.hand=sharpa task.arm_x=-0.9 task.arm_table=true' PREBUILD_SCENES=none RUN=$RUN bash $SNAP/nabla_runs.sh" < /dev/null 2>&1 | grep -v skybox
 fi
 echo "TRAIN_DONE $(date +%T)"
 for line in $(grep -v '^#' $ARMS_FILE | awk '{print $1 ":" $2}'); do

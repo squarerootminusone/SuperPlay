@@ -52,6 +52,8 @@ class HandplayConfig(BenchConfig):
     obj_cyl: bool = opt(True, "objects: keep the cylinder-handle objects (else only cuboid handles)", bitwise=True)
     obj_cuboids: bool = opt(False, "objects: add a 13th distribution of plain cuboids (not Play2Perfect's): full lengths "
                             "30-80 mm, no head, 0.1 kg each, obj_per_type of them", bitwise=True)
+    obj_mass_scale: float = opt(1.0, "objects: every object's mass and moments of inertia times this", min=1e-3,
+                                bitwise=True)
     kp_len: float = opt(0.0, "keypoint distance from the object centre along each axis, m (0: half * kp_scale)",
                         bitwise=True)
     arm: str = opt("", "arm under the hand in place of the six-joint servo base", choices=("", "iiwa14"),
@@ -69,6 +71,10 @@ class HandplayConfig(BenchConfig):
                          "(robots.py: gains 600, 600, 500, 400, 200, 200, 200, dampings 27.0, 27.0, 24.7, 22.1, 9.75, "
                          "9.15, 9.15, and its URDF's torque limit of 300 N m)", choices=("menagerie", "p2p"),
                          bitwise=True)
+    arm_damping_ratio: float = opt(0.0, "arm_servo = p2p: dampings 2 x this x sqrt(gain x inertia) in place of "
+                                   "Play2Perfect's; inertia: the joint's diagonal entry of the mass matrix at the "
+                                   "start pose, hand included, the other joints held (0: Play2Perfect's dampings)",
+                                   min=0.0, bitwise=True)
     w_vel_arm: float = opt(0.0, "penalty weight on the arm's joint speeds, per rad/s and joint and control step (a "
                            "smoothed absolute value, quadratic below 0.05 rad/s). Play2Perfect: 0.03 (its 'action "
                            "penalty' is this speed penalty). Counted in the reward term act", min=0.0, bitwise=True)

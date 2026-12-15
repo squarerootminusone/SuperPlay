@@ -1,0 +1,6 @@
+# 2 h on the 1,200 tools, round 2 of the audit (15 Dec). CONFIG=configs/p2p_tools.toml; the last two are round 1's absarm
+# (critic weight 1, quaternion sign w >= 0) with one change each
+0 damp08_s0 nm learner.num_envs=1024|eval.every=25|task.arm_damping_ratio=0.8|run.seed=0 bench 120
+1 mass2_s0 nm learner.num_envs=1024|eval.every=25|task.obj_mass_scale=2.0|run.seed=0 bench 120
+2 absarm_vg02_s0 nm learner.num_envs=1024|eval.every=25|task.quat_sign=positive|task.value_grad=0.2|run.seed=0 bench 120
+3 absarm_delta_s0 nm learner.num_envs=1024|eval.every=25|task.quat_sign=positive|task.value_grad=1.0|task.finger_action=delta|run.seed=0 bench 120

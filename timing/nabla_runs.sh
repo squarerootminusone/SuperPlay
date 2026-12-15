@@ -1,7 +1,7 @@
 #!/bin/bash
 # nabla_runs.sh: short timed runs of the Play2Perfect play task on NablaEngine (Sharpa hand on the KUKA arm, arm links
 # touching the table, 180 deg goals), one chain per GPU. Source the cluster's nabla_env.sh first; cwd = $HP_CODE.
-#   RUN   output folder; NSYS nsys binary
+#   RUN   output folder; NSYS nsys binary; CONFIG config file (default configs/bptt.toml)
 #   ARMS  lines "<gpu> <name> <learner nm|ref> <changes or -> <mode nsys|timers|plain> <minutes>"
 #         learner nm  = NablaMimic's recipe (round-1 arm "nablamimic"): 2,048 windows of 32 steps (64 in the recipe;
 #                       32 is the default since 14 Dec 2026), replay collector
@@ -63,7 +63,7 @@ arm() {  # arm GPU NAME LEARNER CHANGES MODE MIN
   rm -rf $out
   echo "arm $nm gpu $g start $(date +%T) learner=$lr changes=[$ch] mode=$mode min=$min"
   env "${unsets[@]}" CUDA_VISIBLE_DEVICES=$g "${envs[@]}" timeout --kill-after=30 $(python -c "print(int($min * 60 + 900))") \
-    "${pre[@]}" nablapo-train configs/bptt.toml --out $out \
+    "${pre[@]}" nablapo-train ${CONFIG:-configs/bptt.toml} --out $out \
     --set run.hours=$(python -c "print($min / 60)") $TASK $COMMON "${sets[@]}" > $out.log 2>&1 < /dev/null
   echo "arm $nm gpu $g rc=$? $((SECONDS - t0)) s $(date +%T) $(grep -m1 'compiled the update' $out.log)"
   grep -m2 -E "Traceback|Error|error:" $out.log | cut -c1-300

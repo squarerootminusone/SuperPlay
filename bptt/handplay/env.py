@@ -103,6 +103,9 @@ class HandPlay(Spec):
                 "weights come from the build body's placeholder inertial")
             self.pool = p2p_objects.pool(per_type=cfg.obj_per_type, cylinders=cfg.obj_cyl,
                                          types=p2p_objects.TYPES if cfg.obj_cuboids else p2p_objects.P2P_TYPES)
+            if cfg.obj_mass_scale != 1.0:
+                for k in ("mass", "inertia"):
+                    self.pool[k] = self.pool[k] * cfg.obj_mass_scale
             self.p2p_b = scene.p2p_bounds(self.pool)
             self.p2p_g = scene.p2p_geoms(self.p2p_b)
             box = dict(half=cfg.half, shape="p2p", p2p=self.p2p_b)
@@ -116,6 +119,7 @@ class HandPlay(Spec):
                                arm=cfg.arm, arm_x=cfg.arm_x, arm_z=cfg.arm_z, cone=cfg.cone,
                                obj_solimp=cfg.obj_solimp + (";" + cfg.obj_solref if cfg.obj_solref else ""), hand=cfg.hand, arm_table=cfg.arm_table,
                                nativeccd=cfg.nativeccd, **box)
+        self._kd = None                                # the arm's dampings where task.arm_damping_ratio sets them
         self.xml = self._servo(scene.compose(**self.compose_kw))
         if cfg.ccd_tol > 0 or cfg.ccd_iters > 0:      # the convex collision's tolerance / iterations (both simulators)
             import re as _re
@@ -153,10 +157,15 @@ class HandPlay(Spec):
         return self._servo(scene.compose(**self.compose_kw, visual=True))
 
     def _servo(self, xml):
+        ratio = self.cfg.arm_damping_ratio
         if self.cfg.arm_servo == "menagerie":
+            assert ratio == 0, "task.arm_damping_ratio: needs task.arm_servo=p2p"
             return xml
         assert self.cfg.arm, "task.arm_servo: needs task.arm"
-        return scene.p2p_arm_servo(xml)
+        if ratio > 0 and self._kd is None:
+            I = scene.arm_inertia(xml, 0.5 * (self.cfg.hand_z_lo + self.cfg.hand_z_hi))[0]
+            self._kd = [round(float(2 * ratio * np.sqrt(k * i)), 4) for k, i in zip(scene.P2P_ARM_KP, np.diag(I))]
+        return scene.p2p_arm_servo(xml, self._kd)
 
     def notes(self, task):
         hand = (["Shadow hand with capsule fingertips; forearm, wrist and knuckle hubs do not collide"]

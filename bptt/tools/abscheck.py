@@ -42,6 +42,18 @@ def main():
     emit("arm_servo", arm_servo=cfg.arm_servo, kp=np.round(m.actuator_gainprm[ai, 0], 2).tolist(),
          kd=np.round(-m.actuator_biasprm[ai, 2], 2).tolist(), forcelimited=m.actuator_forcelimited[ai].tolist(),
          forcerange=m.actuator_forcerange[ai].tolist(), d_arm=cfg.d_arm)
+    if cfg.arm:
+        from handplay import scene
+        M, q = scene.arm_inertia(tk.spec.xml, 0.5 * (cfg.hand_z_lo + cfg.hand_z_hi))
+        kp, kd = m.actuator_gainprm[ai, 0], -m.actuator_biasprm[ai, 2]
+        z = lambda p, d: np.round(d / (2 * np.sqrt(p * np.diag(M))), 3).tolist()
+        emit("arm_damping", inertia=np.round(np.diag(M), 4).tolist(), ratio=z(kp, kd),
+             ratio_p2p=z(np.array(scene.P2P_ARM_KP), np.array(scene.P2P_ARM_KD)), ratio_old=z(np.full(7, 2000.0), np.full(7, 200.0)),
+             modes=scene.arm_modes(M, kp, kd), modes_p2p=scene.arm_modes(M, scene.P2P_ARM_KP, scene.P2P_ARM_KD),
+             modes_old=scene.arm_modes(M, np.full(7, 2000.0), np.full(7, 200.0)))
+    if tk.spec.pool is not None:
+        g = 1e3 * tk.spec.pool["mass"]
+        emit("objects", mass_scale=cfg.obj_mass_scale, mass_g=[float(g.min()), float(np.median(g)), float(g.max())])
     s = env.batch_reset(jax.random.PRNGKey(0), 64)
     tgt0 = np.asarray(s.ts.aux["tgt"])
     o, _ = env.policy_obs(s)

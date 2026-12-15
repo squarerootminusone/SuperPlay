@@ -1,0 +1,112 @@
+# The default of the Play2Perfect port since 15 Dec 2026: the 1,200 tools, Sharpa hand on the iiwa 14, goals 0-180 deg,
+# NablaMimic's learner, with the changes of the port audit that won its 2 h round (run "all", 76-77%):
+# absolute finger targets, slow arm, Play2Perfect's arm servo, joint-speed penalty, continuous quaternion sign, critic
+# weight 0.1. bptt.toml plus timing/nabla_runs.sh's settings. Before: delta, 0.02, menagerie, 0, 0, positive, 1.0.
+techniques = []
+
+[task]
+family = "handplay"
+env = "cube"
+squash = "clip"
+clamp_grad = "ste"
+iterations = 10
+arm = "iiwa14"
+hand = "sharpa"
+arm_x = -0.9
+arm_table = true
+timestep = 0.006666666666666667
+cone = "pyramidal"
+goal_angle_min = 0
+goal_angle_max = 180
+objects = "p2p"
+invweight = "per_world"
+finger_action = "absolute"
+d_arm = 0.003
+arm_servo = "p2p"
+w_vel_arm = 0.03
+w_vel_hand = 0.003
+quat_sign = "continuous"
+value_grad = 0.1
+
+[learner]
+num_envs = 1024
+gamma = 0.99
+
+[learner.window]
+horizon = 32
+act_noise = 0.1
+cot_clip = 3.0
+restart_value = false
+max_episode_steps = 200
+remat = false
+
+[learner.targets]
+enabled = true
+steps = 8
+windows = 1
+step_rms = 0.03
+step_floor = 0.3
+lr = 0.0006
+batch = 16384
+clip = 3.0
+action_bound = 1.0
+
+[learner.critic]
+hidden = [1024, 1024, 512, 512]
+lam = 0.95
+epochs = 5
+minibatches = 4
+state = "pre"
+init = "mup"
+activation = "silu"
+out_scale = 0.0
+norm_kind = "count"
+norm_eps = 1e-08
+norm_source = "pre"
+grad_clip = 1.0
+norm = "ln1p"
+
+[learner.optim]
+lr = 0.0002
+b1 = 0.9
+b2 = 0.95
+global_clip = 0.0
+elem_clip = 0.0
+muon_rms = 0.1
+mup_scale = true
+
+[learner.schedule]
+warmup_steps = 100
+decay_steps = 4000
+decay_to = 0.1
+
+[learner.ema]
+decay = 0.999
+warmup = true
+
+[learner.actor]
+hidden = [1024, 1024, 512, 512]
+activation = "silu"
+init = "mup"
+out_scale = 0.0
+input_norm = true
+precision = "bf16x"
+norm = "ln1p"
+
+[learner.collector]
+replay_steps = 1000
+envs = 4096
+noise = 0.1
+
+[sampler]
+start = "uniform"
+env_reset_every = 16
+
+[run]
+updates = 1000000
+ckpt_every = 1000000
+log_every = 10
+
+[eval]
+protocol = "configs/eval_engine.toml"
+every = 25
