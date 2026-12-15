@@ -283,8 +283,9 @@ def arm_inertia(xml, hand_z):
     d = mujoco.MjData(m)
     d.qpos[:] = q0
     mujoco.mj_forward(m, d)
-    M = np.zeros((m.nv, m.nv))
-    mujoco.mj_fullM(m, M, d.qM)
+    M = np.zeros((m.nv, m.nv))                         # column by column: mj_fullM's arguments differ between versions
+    for i, e in enumerate(np.eye(m.nv)):
+        mujoco.mj_mulM(m, d, M[i], e)
     v = [m.jnt_dofadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n)] for n in ARM_JOINTS]
     return M[np.ix_(v, v)], q
 
