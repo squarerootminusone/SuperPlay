@@ -29,6 +29,7 @@ xla_preset() {  # named XLA flag sets (a token "%XLA=<name>")
     nocb) echo "--xla_gpu_enable_command_buffer=";;
     lhs) echo "--xla_gpu_enable_latency_hiding_scheduler=true";;
     opt) echo "--xla_gpu_autotune_level=4 --xla_gpu_enable_latency_hiding_scheduler=true --xla_gpu_enable_while_loop_double_buffering=true";;
+    cbw) echo "--xla_gpu_enable_command_buffer=+WHILE,+CONDITIONAL,+DYNAMIC_SLICE_FUSION,+CUSTOM_CALL,+CUBLAS,+CUBLASLT --xla_gpu_graph_min_graph_size=1";;  # CUDA graphs over loops too
     *) echo "";;
   esac
 }
