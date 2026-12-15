@@ -56,6 +56,12 @@ arm() {  # arm GPU NAME LEARNER CHANGES MODE MIN
           pre=($NSYS profile -o $RUN/$nm --force-overwrite=true --trace=cuda,nvtx --sample=none --cpuctxsw=none
                --cuda-graph-trace=node --capture-range=nvtx --nvtx-capture=PROFILE --capture-range-end=stop-shutdown
                --env-var=NSYS_NVTX_PROFILER_REGISTER_ONLY=0);;
+    ncu_*) # Nsight Compute of one launch of k_adjoint (ncu_adj) or k_pre (ncu_pre) after NCU_SKIP launches of it, with
+           # source lines (-lineinfo: its own engine build) and per-line stall sampling
+           local kn=${mode#ncu_}; [ $kn = adj ] && kn=k_adjoint || kn=k_$kn
+           envs+=(DK_NVCC_EXTRA=-lineinfo)
+           pre=(ncu --target-processes all --kernel-name-base function -k "regex:^${kn}\$" --launch-skip ${NCU_SKIP:-400}
+                --launch-count 1 --set full --import-source yes --graph-profiling node -o $RUN/$nm -f);;
     timers) envs+=(NABLAPO_STAGE_TIMERS=1);;
     plain) case $lr in *nm) sets+=(eval.every=50);; *) sets+=(eval.every=200);; esac;;  # success curve (eval time is
   esac                                                                                   # not training time)
