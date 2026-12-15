@@ -11,6 +11,11 @@ set -uo pipefail
 R2=/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214
 RUN=$R2/runs/absabl; REC=$R2/runs/absabl_rec; mkdir -p $RUN $REC
 echo "job $SLURM_JOB_ID $(hostname) $(date +%T) arms=$ARMS_FILE code=$(cat $R2/code-abs/COMMIT)"
+# gate: the all-options check (clariden/abscheck2.sbatch) must have passed
+C=$R2/runs/abscheck2
+if ! { [ -e $C/smoke_all/DONE ] && grep -q '"check": "rollout", "finite": true' $C/check_all.log; }; then
+  echo "GATE: the all-options check has not passed ($C); nothing trained"; exit 1
+fi
 SNAP=$RUN/scripts-$SLURM_JOB_ID; mkdir -p $SNAP; cp $R2/code-abs/timing/nabla_runs.sh $ARMS_FILE $SNAP/
 ARMS=$(grep -v '^#' $ARMS_FILE | while read -r g n rest; do [ -e $RUN/$n/DONE ] || echo "$g $n $rest"; done)
 echo "$ARMS" | awk '{print "arm", $1, $2}'
