@@ -11,6 +11,11 @@ run on the GH200 (no RT cores: librtx.scenedb crashes), so the drawing is done i
 (bptt/tools/p2prender.py). Writes OUT/clips.npz and OUT/clips.json. Inside the Isaac Lab image, cwd = the repo:
 
     /isaac-sim/python.sh -u <this file> --out DIR [--num-envs 128] [--steps 1800] [--clips 6] [--seconds 6]
+
+--mode episodes instead records whole episodes from the first reset: for each env the steps until its first fall or
+timeout (at most SECONDS), the CLIPS // 2 envs with the most goals in that time and the rest from the envs with none
+(falls and timeouts alternating). --tol pins the goal tolerance (success_tolerance = target_success_tolerance), so the
+curriculum cannot move it. The goals reached so far are exported per frame (c<k>_succ).
 """
 import argparse
 import json
@@ -27,6 +32,8 @@ p.add_argument("--clips", type=int, default=6)
 p.add_argument("--seconds", type=float, default=6.0)
 p.add_argument("--assets-per-type", type=int, default=8)
 p.add_argument("--checkpoint", default="pretrained_policy/model.pth")
+p.add_argument("--mode", choices=("failures", "episodes"), default="failures")
+p.add_argument("--tol", type=float, default=0.0, help="pin the goal tolerance (m); 0 keeps the config's")
 args = p.parse_args()
 sys.path.insert(0, str(Path.cwd()))
 os.environ.setdefault("OMNI_KIT_ACCEPT_EULA", "YES")
@@ -61,6 +68,9 @@ cfg.sim.device = "cuda:0"
 for k, v in EVAL_DR_OFF_OVERRIDES.items():
     _set_attr_path(cfg, k, v)
 cfg.assets.num_assets_per_type = args.assets_per_type
+if args.tol > 0:
+    _set_attr_path(cfg, "termination.success_tolerance", args.tol)
+    _set_attr_path(cfg, "termination.target_success_tolerance", args.tol)
 mod, cls = gym.spec(TASK).entry_point.split(":")
 env = getattr(importlib.import_module(mod), cls)(cfg=cfg)
 agent_cfg = _configure_agent(TASK, AGENT, rl_device="cuda:0", num_envs=n, deterministic=True, games=10 ** 9,
@@ -122,6 +132,31 @@ for kind, arr in (("fall", fall), ("timeout", tout)):
         events.append(dict(kind=kind, env=int(e), end=int(k - 1), start=max(start, int(k - 1 - L)),
                            attempt_s=round((k - 1 - start) * dt, 2), goals_before=int(s[-1])))
 picked, used = [], set()
+if args.mode == "episodes":
+    events = []
+    S = rec["succ"].numpy()
+    for e in range(n):
+        ends = np.nonzero(fall[:, e] | tout[:, e])[0]
+        end = int(min(ends[0] - 1 if len(ends) else args.steps - 1, L))
+        kind = ("fall" if fall[end + 1, e] else "timeout") if end + 1 < args.steps and (fall[end + 1, e] or tout[end + 1, e]) else "running"
+        events.append(dict(kind=kind, env=e, end=end, start=0, attempt_s=round(end * dt, 2), goals_before=0,
+                           goals=int(S[end, e])))
+    best = sorted([ev for ev in events if ev["goals"] > 0], key=lambda ev: -ev["goals"])[:args.clips // 2]
+    picked = list(best)
+    used = {ev["env"] for ev in picked}
+    rest = [ev for ev in events if ev["goals"] == 0]
+    for kind in ("fall", "timeout", "running") * args.clips:
+        if len(picked) >= args.clips:
+            break
+        for ev in rest:
+            if ev["kind"] == kind and ev["env"] not in used:
+                picked.append(ev); used.add(ev["env"]); break
+    for ev in events:                                  # (fill up if some kinds are missing)
+        if len(picked) >= args.clips:
+            break
+        if ev["env"] not in used:
+            picked.append(ev); used.add(ev["env"])
+    events = []
 for kind in ("fall", "timeout") * args.clips:
     for ev in events:
         if ev["kind"] == kind and ev["env"] not in used:
@@ -190,7 +225,7 @@ rp = torch.cat([env.robot.data.root_pos_w, env.robot.data.root_quat_w], -1).cpu(
 for c, ev in enumerate(picked):
     e = ev["env"]
     fr = np.arange(ev["start"], ev["end"] + 1, 2)
-    for key in ("q", "op", "gp", "tp", "bp"):
+    for key in ("q", "op", "gp", "tp", "bp", "succ"):
         arrays[f"c{c}_{key}"] = rec[key][fr, e].numpy()
     arrays[f"c{c}_root"] = rp[e].numpy()
     msh = {}
@@ -206,7 +241,8 @@ for c, ev in enumerate(picked):
     print(f"CLIP {c} {ev['kind']} env {e} frames {len(fr)} shapes " + json.dumps({k: [len(v["shapes"]), v["types"]] for k, v in msh.items()}), flush=True)
 np.savez_compressed(out / "clips.npz", **arrays)
 (out / "clips.json").write_text(json.dumps(dict(control_dt=dt, episode_per_goal_s=float(cfg.episode_length_s), envs=n,
-                                                steps=args.steps, falls=int(fall.sum()), timeouts=int(tout.sum()),
+                                                steps=args.steps, falls=int(fall.sum()), timeouts=int(tout.sum()), mode=args.mode,
+                                                tol=args.tol, checkpoint=args.checkpoint,
                                                 joint_names=names, body_names=bnames, aligned_bodies=[bnames[i] for i in BL], clips=meta), indent=1))
 print(f"ALL_DONE {time.time() - t0:.0f} s", flush=True)
 sys.stdout.flush()
