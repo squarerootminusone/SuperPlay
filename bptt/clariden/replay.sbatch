@@ -8,7 +8,8 @@
 # and 3 failures of 256 starts, seed 1, one per object kind where possible): tools s0/s1 on GPU 0, mix s0/s1 on GPU 1.
 # Isaac Lab (play2perfect-repro tools/p2pclips.py --mode episodes, tolerance pinned at 2 cm, 128 envs, 8 objects per
 # kind; then tools/p2prender.py --replay --no-video): the 10 h tools run seed 42 and the authors' released policy on
-# GPU 2. Outputs R2/runs/replay/<name>/replay (NablaMimic) and R2/runs/replay/isaac_<name>/replay.
+# GPU 2 (ISAAC_ONLY=1 IG=0: only these, on GPU 0; a Vulkan DEVICE_LOST hit GPU 2 of nid006672 while the
+# NablaMimic recordings ran). Outputs R2/runs/replay/<name>/replay (NablaMimic) and R2/runs/replay/isaac_<name>/replay.
 set -uo pipefail
 R2=/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214
 P2P=/iopsstor/scratch/cscs/paulmist/p2p-20261209
@@ -25,18 +26,18 @@ rec() {  # rec RUN NAME
   echo "python tools/record.py rollout $1 $O/$2 --episodes 3 --fail 3 --envs 256 --seed 1 > $O/$2.log 2>&1;
         python tools/record.py export $O/$2 >> $O/$2.log 2>&1; echo \"REC $2 rc=\$? \$(grep -a EXPORT_OK $O/$2.log)\";"
 }
-uv 0 "$(rec $R2/runs/both10h/tools_10h_s0 tools_s0) $(rec $R2/runs/both10h/tools_10h_s1 tools_s1)" > $O/nm0.out 2>&1 &
+[ "${ISAAC_ONLY:-0}" = 1 ] || uv 0 "$(rec $R2/runs/both10h/tools_10h_s0 tools_s0) $(rec $R2/runs/both10h/tools_10h_s1 tools_s1)" > $O/nm0.out 2>&1 &
 A=$!
-uv 1 "$(rec $R2/runs/mix10h/mix_10h_s0 mix_s0) $(rec $R2/runs/mix10h/mix_10h_s1 mix_s1)" > $O/nm1.out 2>&1 &
+[ "${ISAAC_ONLY:-0}" = 1 ] || uv 1 "$(rec $R2/runs/mix10h/mix_10h_s0 mix_s0) $(rec $R2/runs/mix10h/mix_10h_s1 mix_s1)" > $O/nm1.out 2>&1 &
 B=$!
 isaac() {  # isaac NAME CHECKPOINT
   mkdir -p $O/isaac_$1
-  srun --overlap --ntasks=1 --cpus-per-task=288 --cpu-bind=none --environment=$EDF taskset -c 144-215 \
-    env CUDA_VISIBLE_DEVICES=2 timeout -s KILL 600 /isaac-sim/python.sh -u $P2P/repro/tools/p2pclips.py \
+  srun --overlap --ntasks=1 --cpus-per-task=288 --cpu-bind=none --environment=$EDF taskset -c $((72 * ${IG:-2}))-$((72 * ${IG:-2} + 71)) \
+    env CUDA_VISIBLE_DEVICES=${IG:-2} timeout -s KILL 600 /isaac-sim/python.sh -u $P2P/repro/tools/p2pclips.py \
     --out $O/isaac_$1 --mode episodes --tol 0.02 --num-envs 128 --steps 1300 --seconds 20 --clips 6 \
     --assets-per-type 8 --checkpoint $2 > $O/isaac_$1/clips.log 2>&1 < /dev/null
   echo "ISAAC $1 rc=$? $(grep -a 'ROLLOUT\|ALL_DONE' $O/isaac_$1/clips.log | tr '\n' ' ')"
-  uv 2 "python tools/p2prender.py $O/isaac_$1 $R2/runs/both10h/tools_10h_s0 $O/isaac_$1 --replay $O/isaac_$1/replay --no-video \
+  uv ${IG:-2} "python tools/p2prender.py $O/isaac_$1 $R2/runs/both10h/tools_10h_s0 $O/isaac_$1 --replay $O/isaac_$1/replay --no-video \
     > $O/isaac_$1/render.log 2>&1; echo \"RENDER $1 rc=\$? \$(grep -a P2P_RENDER_OK $O/isaac_$1/render.log)\""
 }
 (
