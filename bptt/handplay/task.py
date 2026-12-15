@@ -226,7 +226,7 @@ class HandplayTask(BenchTask):
 
     def evaluator(self, protocol, ctx):
         env = ctx.get("env") or self.make_env()
-        if protocol.get("goals") == "p2p_chain":
+        if str(protocol.get("scenario", "")).startswith("p2p_chain"):
             return ChainEvaluator(self, env, protocol, ctx["actor_spec"])
         if protocol.get("physics", "engine") == "mujoco":
             return MujocoEvaluator(self, env, protocol, ctx["actor_spec"])
@@ -432,14 +432,13 @@ class ChainEvaluator:
         assert not (sp.consts(tk)["pool"] or {}).get("kp_scaled", False), "run with --set task.obj_kp_reward=fixed"
         dt = cfg.episode_s / env.time_limit
         self.dt = dt
-        T = int(round(float(protocol.get("timeout_s", 10.0)) / dt))
-        K = int(protocol.get("max_goals", 50))
-        need = int(protocol.get("success_steps", 10))
-        tol = float(protocol["tolerance"]) * float(protocol.get("keypoint_scale", 1.5))
-        cap = int(protocol.get("max_steps", K * T))
-        lo = jnp.asarray(protocol.get("volume_lo", [-0.2, -0.35, 0.07]), jnp.float32)
-        hi = jnp.asarray(protocol.get("volume_hi", [0.2, 0.35, 0.42]), jnp.float32)
-        dd, drot = float(protocol.get("delta_m", 0.1)), math.radians(float(protocol.get("delta_deg", 90.0)))
+        T = int(round(10.0 / dt))                      # P2P: 600 steps of 16.7 ms
+        K, need = 50, 10                               # max_consecutive_successes, success_steps
+        tol = float(protocol["scenario"].split(":")[1]) * 1.5      # scenario "p2p_chain:<tolerance m>"; keypoint_scale
+        cap = K * T
+        lo = jnp.asarray([-0.2, -0.35, 0.07], jnp.float32)
+        hi = jnp.asarray([0.2, 0.35, 0.42], jnp.float32)
+        dd, drot = 0.1, math.radians(90.0)
 
         def quat_mat(q):                               # unit quaternions (w x y z) to rotation matrices
             q = q / norm(q)[:, None]
