@@ -16,10 +16,11 @@ echo "job $SLURM_JOB_ID $(hostname) $(date +%T) tag=$TAG code=$(cat $R2/code/COM
 MON=$!; trap 'kill $MON 2>/dev/null' EXIT
 SNAP=$RUN/scripts-$SLURM_JOB_ID; mkdir -p $SNAP
 cp $R2/code/timing/nabla_runs.sh $R/repro/timing/isaac_runs.sh $NM_ARMS $IS_ARMS $SNAP/
+NSYS=/iopsstor/scratch/cscs/paulmist/nsight/ext/opt/nvidia/nsight-systems/2026.3.2/target-linux-sbsa-armv8/nsys
 TO=${TASK_OVERRIDE:-task.arm=iiwa14 task.hand=sharpa task.arm_x=-0.9 task.arm_table=true}
 ARMS="$(cat $NM_ARMS)" srun --overlap --nodes=1 --ntasks=1 --cpu-bind=none \
   uenv --repo /iopsstor/scratch/cscs/wkim/.uenv-images run pytorch/v2.9.1:v2 --view=default -- bash -c \
-  "source $R2/env.sh && export DK_FP64=0 && cd \$HP_CODE && TASK_OVERRIDE='$TO' PREBUILD_SCENES=none RUN=$RUN bash $SNAP/nabla_runs.sh" \
+  "source $R2/env.sh && export DK_FP64=0 && cd \$HP_CODE && TASK_OVERRIDE='$TO' PREBUILD_SCENES=none RUN=$RUN NSYS=$NSYS bash $SNAP/nabla_runs.sh" \
   > $RUN/nabla.out 2>&1 &
 NMP=$!
 sleep 20
