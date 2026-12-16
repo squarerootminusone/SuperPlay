@@ -39,6 +39,7 @@ KP_P2P = np.array([[1, 1, 1], [1, 1, -1], [-1, -1, 1], [-1, -1, -1]], np.float32
 # +y and the table top at 0.53), turned to this scene (the arm along -x) and measured from the table top
 P2P_VOL_LO, P2P_VOL_HI = (-0.2, -0.35, 0.07), (0.2, 0.35, 0.42)
 P2P_DELTA_M, P2P_DELTA_DEG, P2P_MAX_GOALS = 0.1, 90.0, 50
+P2P_FALL = 0.43                                        # task.table = p2p: the episode ends this far below the table top (P2P: object z < 0.1, top at 0.53)
 P2P_BOX_Y = 0.6                                        # goals = p2p: the workspace's half width in y (goals reach 0.35)
 
 
@@ -121,7 +122,7 @@ class HandPlay(Spec):
                                obj_solimp=cfg.obj_solimp + (";" + cfg.obj_solref if cfg.obj_solref else ""), hand=cfg.hand, arm_table=cfg.arm_table,
                                nativeccd=cfg.nativeccd, **box)
         self._kd = None                                # the arm's dampings where task.arm_damping_ratio sets them
-        self.xml = self._servo(scene.compose(**self.compose_kw))
+        self.xml = self._servo(self._table(scene.compose(**self.compose_kw)))
         if cfg.ccd_tol > 0 or cfg.ccd_iters > 0:      # the convex collision's tolerance / iterations (both simulators)
             import re as _re
             extra = ((f' ccd_tolerance="{cfg.ccd_tol:g}"' if cfg.ccd_tol > 0 else "")
@@ -155,12 +156,21 @@ class HandPlay(Spec):
 
     def visual_xml(self):
         """The same scene with visual meshes (the Sharpa's and the arm's), for drawing only."""
-        return self._servo(scene.compose(**self.compose_kw, visual=True))
+        return self._servo(self._table(scene.compose(**self.compose_kw, visual=True)))
+
+    def _table(self, xml):
+        return scene.p2p_table(xml) if self.cfg.table == "p2p" else xml
+
+    def _out(self, p):
+        """(B,) 1 where the object at p (B, 3) has left the workspace."""
+        y = P2P_BOX_Y if self.cfg.goals == "p2p" else 0.4
+        low = P2P_FALL if self.cfg.table == "p2p" else 0.05
+        return (jnp.abs(p[:, 0]) > 0.4) | (jnp.abs(p[:, 1]) > y) | (p[:, 2] > 0.7) | (p[:, 2] < -low)
 
     def _servo(self, xml):
         ratio = self.cfg.arm_damping_ratio
         if self.cfg.arm_servo == "menagerie":
-            assert ratio == 0, "task.arm_damping_ratio: needs task.arm_servo=p2p"
+            assert ratio == 0 and self.cfg.arm_torque == "p2p", "task.arm_damping_ratio, arm_torque: need task.arm_servo=p2p"
             return xml
         assert self.cfg.arm, "task.arm_servo: needs task.arm"
         if ratio > 0 and self._kd is None:
@@ -169,7 +179,7 @@ class HandPlay(Spec):
             n = self.cfg.arm_damping_joints
             assert n <= 7, "task.arm_damping_joints: the arm has 7 joints"
             self._kd[n:] = scene.P2P_ARM_KD[n:]
-        return scene.p2p_arm_servo(xml, self._kd)
+        return scene.p2p_arm_servo(xml, self._kd, scene.REAL_ARM_EFFORT if self.cfg.arm_torque == "real" else None)
 
     def notes(self, task):
         hand = (["Shadow hand with capsule fingertips; forearm, wrist and knuckle hubs do not collide"]
@@ -433,7 +443,7 @@ class HandPlay(Spec):
                else gpos[:, None, :] + jnp.einsum("bij,kj->bki", Rg, jnp.asarray(self.consts(env)["kp"])))
         # the curriculum: episodes that end now (10 s since the last goal, 50 goals, the object out of the workspace)
         p = self.obj_pose(env, env.frames(s2))[0]
-        out = (jnp.abs(p[:, 0]) > 0.4) | (jnp.abs(p[:, 1]) > P2P_BOX_Y) | (p[:, 2] > 0.7) | (p[:, 2] < -0.05)
+        out = self._out(p)
         end = (since >= round(10.0 / cfg.control_dt)) | (goals >= P2P_MAX_GOALS) | jax.lax.stop_gradient(out)
         nend = jnp.sum(end)
         g_known = a["gema"] >= 0
@@ -534,7 +544,7 @@ class HandPlay(Spec):
 
     def terminated(self, env, s, F):
         p, _ = self.obj_pose(env, F)
-        out = (jnp.abs(p[:, 0]) > 0.4) | (jnp.abs(p[:, 1]) > (P2P_BOX_Y if self.cfg.goals == "p2p" else 0.4)) | (p[:, 2] > 0.7) | (p[:, 2] < -0.05)
+        out = self._out(p)
         if self.cfg.goals == "p2p":                    # Play2Perfect ends the episode at max_consecutive_successes
             out = out | (s.aux["goals"] >= P2P_MAX_GOALS)
         return out

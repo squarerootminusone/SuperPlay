@@ -268,6 +268,10 @@ P2P_ARM_KP = (600.0, 600.0, 500.0, 400.0, 200.0, 200.0, 200.0)
 P2P_ARM_KD = (27.027026473513512, 27.027026473513512, 24.672186769721083, 22.067474708266914, 9.752538131173853,
               9.147747263670984, 9.147747263670984)
 P2P_ARM_EFFORT = 300.0
+REAL_ARM_EFFORT = (320.0, 320.0, 176.0, 176.0, 110.0, 40.0, 40.0)   # the iiwa 14's rated joint torques, N m
+# Play2Perfect's table (assets/urdf/table_narrow.urdf: 0.475 x 0.4 x 0.3 m, the 0.4 m side towards the robot), turned to
+# this scene (the arm along -x): half extents, the top at z = 0
+P2P_TABLE = (0.2, 0.2375, 0.15)
 
 
 def arm_inertia(xml, hand_z):
@@ -300,17 +304,28 @@ def arm_modes(M, kp, kd):
     return sorted((float(-x.real / abs(x)), float(abs(x))) for x in osc), sorted(float(-1 / x.real) for x in w if abs(x.imag) <= 1e-9)
 
 
-def p2p_arm_servo(xml, kd_set=None):
+def p2p_arm_servo(xml, kd_set=None, effort=None):
     """The scene's MJCF text with Play2Perfect's arm servos in place of the published model's (kd_set: other
-    dampings)."""
+    dampings; effort: torque limits per joint in place of its 300 N m)."""
     root = ET.fromstring(xml)
     acts = {a.get("name"): a for a in root.find("actuator")}
-    for n, kp, kd in zip(ARM_ACTS, P2P_ARM_KP, kd_set or P2P_ARM_KD):
+    for n, kp, kd, f in zip(ARM_ACTS, P2P_ARM_KP, kd_set or P2P_ARM_KD, effort or (P2P_ARM_EFFORT,) * 7):
         a = acts[n]
         a.set("gainprm", f"{kp}")
         a.set("biasprm", f"0 {-kp} {-kd}")
         a.set("forcelimited", "true")
-        a.set("forcerange", f"{-P2P_ARM_EFFORT} {P2P_ARM_EFFORT}")
+        a.set("forcerange", f"{-f} {f}")
+    return ET.tostring(root, encoding="unicode")
+
+
+def p2p_table(xml):
+    """The scene's MJCF text with Play2Perfect's table (a box, P2P_TABLE) in place of the endless plane."""
+    root = ET.fromstring(xml)
+    g = next(g for g in root.iter("geom") if g.get("name") == "table")
+    assert g.get("type") == "plane"
+    g.set("type", "box")
+    g.set("size", " ".join(map(str, P2P_TABLE)))
+    g.set("pos", f"0 0 {-P2P_TABLE[2]}")
     return ET.tostring(root, encoding="unicode")
 
 

@@ -63,6 +63,9 @@ class HandplayConfig(BenchConfig):
                     choices=("shadow", "sharpa"), bitwise=True)
     arm_table: bool = opt(False, "the arm's links 3-7 touch the table (their collision spheres against the table "
                           "plane), so the arm cannot pass through it", bitwise=True)
+    table: str = opt("plane", "the table. plane: an endless plane. p2p: Play2Perfect's, 0.4 m towards the arm x 0.475 m "
+                     "sideways x 0.3 m thick, its top at the plane's height; an object can fall off, and the episode "
+                     "then ends 0.43 m below the top, as there", choices=("plane", "p2p"), bitwise=True)
     arm_x: float = opt(-1.1, "arm base position along x, m (the table centre is the origin)", bitwise=True)
     arm_z: float = opt(0.0, "arm base height above the table, m", bitwise=True)
     d_arm: float = opt(0.02, "arm joint target change per step at action 1, rad", bitwise=True)
@@ -78,6 +81,9 @@ class HandplayConfig(BenchConfig):
                                    min=0.0, bitwise=True)
     arm_damping_joints: int = opt(7, "arm_damping_ratio > 0: the ratio holds for the first this many arm joints, "
                                   "counted from the base; the others keep Play2Perfect's dampings", min=1, bitwise=True)
+    arm_torque: str = opt("p2p", "arm_servo = p2p: the arm's torque limits. p2p: Play2Perfect's 300 N m on every joint. "
+                          "real: the iiwa 14's rated 320, 320, 176, 176, 110, 40, 40 N m", choices=("p2p", "real"),
+                          bitwise=True)
     w_vel_arm: float = opt(0.0, "penalty weight on the arm's joint speeds, per rad/s and joint and control step (a "
                            "smoothed absolute value, quadratic below 0.05 rad/s). Play2Perfect: 0.03 (its 'action "
                            "penalty' is this speed penalty). Counted in the reward term act", min=0.0, bitwise=True)

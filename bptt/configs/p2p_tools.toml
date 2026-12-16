@@ -6,6 +6,8 @@
 # payment for reaching one (w_near) and a slope that reaches far goals (w_far); before: one goal per 4 s episode (round 1).
 # Since 16 Dec: damping ratio 0.8 on arm joints 1-4 (5-7 keep Play2Perfect's dampings: 0.8 on every joint made joint 7
 # rattle above 8 Hz in round 2) and critic weight 0.2. Rounds 2-4 ran with Play2Perfect's dampings and 0.1.
+# Also since 16 Dec: the real iiwa's torque limits (before: 300 N m on every joint) and Play2Perfect's 0.4 x 0.475 m table
+# (before: an endless plane).
 # bptt.toml plus timing/nabla_runs.sh's settings. Before: delta, 0.02, menagerie, 0, 0, positive, 1.0.
 techniques = []
 
@@ -19,6 +21,7 @@ arm = "iiwa14"
 hand = "sharpa"
 arm_x = -0.9
 arm_table = true
+table = "p2p"
 timestep = 0.006666666666666667
 cone = "pyramidal"
 goal_angle_min = 0
@@ -30,6 +33,7 @@ d_arm = 0.003
 arm_servo = "p2p"
 arm_damping_ratio = 0.8
 arm_damping_joints = 4
+arm_torque = "real"
 w_vel_arm = 0.03
 w_vel_hand = 0.003
 quat_sign = "continuous"
