@@ -12,7 +12,7 @@ import numpy as np
 
 import learners
 
-BASE = dict(zeta=0.7, wn=10.0, scale=0.05, delay=0, noise=1.0)
+BASE = dict(zeta=0.7, wn=10.0, scale=0.05, delay=0, noise=1.0, alim=1e9, load=1.0)
 Z = [0.1, 0.25, 0.5, 0.7, 1.0, 1.5, 2.5, 5.0]
 SW = {"zeta": dict(zeta=Z), "wn": dict(wn=[3, 5, 7, 10, 15, 20, 40]), "scale": dict(scale=[0.00625, 0.0125, 0.025, 0.05, 0.1, 0.2]),
       "delay": dict(delay=[0, 1, 2, 4, 6, 8]),
@@ -20,6 +20,9 @@ SW = {"zeta": dict(zeta=Z), "wn": dict(wn=[3, 5, 7, 10, 15, 20, 40]), "scale": d
       "zeta_delay": dict(zeta=[0.25, 0.7, 2.5], delay=[0, 2, 4, 8]),
       "zeta_wn": dict(zeta=[0.25, 0.7, 2.5], wn=[5, 10, 20, 40]),
       "noise": dict(zeta=[0.25, 0.7, 2.5], noise=[0.0, 1.0, 3.0]),
+      "zeta_alim": dict(zeta=Z, alim=[3.0, 6.0, 12.0]),                  # a load that slips
+      "wn_alim": dict(wn=[5, 7, 10, 15, 20, 40], alim=[6.0]), "scale_alim": dict(scale=[0.0125, 0.025, 0.05, 0.1, 0.2], zeta=[0.25, 0.7, 2.5], alim=[6.0]),
+      "zeta_lag": dict(zeta=[0.25, 0.5, 0.7, 1.0, 1.5, 2.5], lag=[0.14], alim=[1e9, 6.0]),   # wn = 2 zeta / lag
       "smoke": dict(zeta=[0.25, 0.7])}
 
 
@@ -31,6 +34,9 @@ def main():
     if method == "bc" and "scale" not in ax:           # imitation copies whole target positions: no speed cap, so that
         BASE["scale"] = 1.0                            # the demonstrated motion is the same on every servo
     cfgs = [dict(BASE, **dict(zip(ax, c))) for c in itertools.product(*ax.values())]
+    for c in cfgs:
+        if "lag" in c:
+            c["wn"] = 2 * c["zeta"] / c["lag"]
     P = {k: jnp.asarray(np.repeat([c[k] for c in cfgs], seeds), jnp.int32 if k == "delay" else jnp.float32) for k in BASE}
     keys = jnp.tile(jax.random.split(jax.random.PRNGKey(5), seeds), (len(cfgs), 1))
     fn = jax.jit(jax.vmap(lambda p, k: learners.RUN[method](p, k, **kw)))

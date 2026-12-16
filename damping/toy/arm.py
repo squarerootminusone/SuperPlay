@@ -9,7 +9,9 @@ RL: an action in [-1, 1] is the move in units of scale. `delay`: the target reac
 
 Task: the fingertip reaches a chain of goals (within 2 cm for 5 steps, then the next one, up to 20 cm per axis away);
 score = goals in a 4 s episode. The policy sees noisy joint angles and speeds, the servo target and the goal.
-All functions take one environment; callers vmap. p = dict(zeta, wn, scale, delay, noise) of scalars.
+`alim` (m/s^2): the fingertip carries a load that slips for good when the tip accelerates harder than this; after that
+the episode earns nothing. `load`: the plant's inertia is this many times the one the gains were computed for.
+All functions take one environment; callers vmap. p = dict(zeta, wn, scale, delay, noise, alim, load) of scalars.
 """
 import jax
 import jax.numpy as jnp
@@ -50,9 +52,9 @@ def physics(p, q, v, u):
 
     def sub(c, _):
         q, v = c
-        M = mass(q)
+        M = p["load"] * mass(q)
         f = jnp.clip(kp * (u - q) - kd * v, -TAU, TAU)   # value of the servo force; the solve treats -kd v implicitly
-        v2 = v + solve2(M + DT * jnp.diag(kd), DT * (f - coriolis(q, v)))
+        v2 = v + solve2(M + DT * jnp.diag(kd), DT * (f - p["load"] * coriolis(q, v)))
         return (q + DT * v2, v2), None
     (q, v), _ = jax.lax.scan(sub, (q, v), None, length=NSUB)
     return q, v
@@ -61,6 +63,10 @@ def physics(p, q, v, u):
 def fk(q):
     a, b = q[0], q[0] + q[1]
     return jnp.array([L1 * jnp.cos(a) + L2 * jnp.cos(b), L1 * jnp.sin(a) + L2 * jnp.sin(b)])
+
+
+def tip_velocity(q, v):
+    return jax.jvp(fk, (q,), (v,))[1]
 
 
 def ik(x):
@@ -82,7 +88,7 @@ def reset(p, key):
     q = ik(ring(jax.random.uniform(k1, (2,), minval=jnp.array([0.2, -0.5]), maxval=jnp.array([0.7, 0.5]))))
     goal = ring(fk(q) + jax.random.uniform(k2, (2,), minval=-0.2, maxval=0.2))
     return dict(q=q, v=jnp.zeros(2), u=q, buf=jnp.tile(q, (DMAX, 1)), goal=goal, near=jnp.float32(0), goals=jnp.float32(0),
-                t=jnp.int32(0), key=k3)
+                held=jnp.float32(1), t=jnp.int32(0), key=k3)
 
 
 def observe(p, s):
@@ -91,10 +97,10 @@ def observe(p, s):
     q, v = s["q"] + 0.002 * n[:2], s["v"] + 0.05 * n[2:]
     e = s["goal"] - fk(q)
     return jnp.concatenate([jnp.array([jnp.cos(q[0]), jnp.sin(q[0]), jnp.cos(q[1]), jnp.sin(q[1])]), 0.5 * v,
-                            5 * (s["u"] - q), 5 * e, 2 * s["goal"], s["near"][None] / NEED])
+                            5 * (s["u"] - q), 5 * e, 2 * s["goal"], s["near"][None] / NEED, s["held"][None]])
 
 
-NOBS = 13
+NOBS = 14
 
 
 def step_target(p, s, u_des):
@@ -112,12 +118,15 @@ def _advance(p, s, u):
     q, v = physics(p, s["q"], s["v"], buf[p["delay"]])
     d = jnp.sqrt(jnp.sum((fk(q) - s["goal"]) ** 2) + 1e-8)
     near = s["near"] + (jax.lax.stop_gradient(d) < TOL)
-    hit = near >= NEED
+    acc = jnp.sqrt(jnp.sum((tip_velocity(q, v) - tip_velocity(s["q"], s["v"])) ** 2) + 1e-8) / (DT * NSUB) / p["alim"]
+    held = s["held"] * (jax.lax.stop_gradient(acc) < 1.0)
+    hit = (near >= NEED) & (held > 0)
     k = jax.random.fold_in(s["key"], s["t"])
     g2 = ring(s["goal"] + jax.random.uniform(k, (2,), minval=-0.2, maxval=0.2))
     r = 0.2 * (1 - jnp.tanh(d / 0.1)) + 0.5 * jnp.exp(-(d / 0.02) ** 2) + 3.0 * hit
+    r = held * (r - 1.0 * jax.nn.relu(acc - 0.6))         # the cost rises before the load slips, so gradients see it
     s2 = dict(q=q, v=v, u=u, buf=buf, goal=jnp.where(hit, g2, s["goal"]), near=jnp.where(hit, 0.0, near),
-              goals=s["goals"] + hit, t=s["t"] + 1, key=s["key"])
+              goals=s["goals"] + hit, held=held, t=s["t"] + 1, key=s["key"])
     return s2, r
 
 

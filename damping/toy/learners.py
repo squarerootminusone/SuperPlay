@@ -61,7 +61,13 @@ def evaluate(p, policy, n=256, absolute=False):
         s2, r = (vtarget if absolute else vstep)(p, s, a)
         return s2, (r, jnp.mean(jnp.abs(s2["v"] - s["v"])), jnp.mean(jnp.abs(s2["u"] - s["u"]) >= 0.98 * p["scale"]))
     s, (r, dv, sat) = jax.lax.scan(f, s, None, length=T)
-    return dict(goals=s["goals"].mean(), any=(s["goals"] > 0).mean(), ret=r.sum(0).mean(), dv=dv.mean(), sat=sat.mean())
+    return dict(goals=s["goals"].mean(), held=s["held"].mean(), any=(s["goals"] > 0).mean(), ret=r.sum(0).mean(), dv=dv.mean(), sat=sat.mean())
+
+
+def transfer(p, policy, **kw):
+    """The trained policy on a changed arm: heavier, lighter, and 1 or 2 control steps more delay."""
+    g = lambda **c: evaluate({**p, **c}, policy, **kw)["goals"]
+    return dict(heavy=g(load=1.5 * p["load"]), light=g(load=0.7 * p["load"]), late1=g(delay=p["delay"] + 1), late2=g(delay=p["delay"] + 2))
 
 
 # ------------------------------------------------------------------ the demonstrator and imitation
@@ -108,7 +114,7 @@ def run_bc(p, key, demos=10, steps=4000, width=256):
     pol = lambda o: mlp(net, (o - mx) / sx) * sy + my
     e = evaluate(p, pol, absolute=True)
     err = jnp.sqrt(jnp.mean((pol(XV) - YV) ** 2))
-    return dict(goals=e["goals"], expert=ge, val_loss=loss(net, XV, YV), err_rad=err, any=e["any"], dv=e["dv"], sat=e["sat"],
+    return dict(goals=e["goals"], held=e["held"], **transfer(p, pol, absolute=True), expert=ge, val_loss=loss(net, XV, YV), err_rad=err, any=e["any"], dv=e["dv"], sat=e["sat"],
                 label_speed=jnp.abs(jnp.diff(u, axis=0)).mean() * 50)
 
 
@@ -178,7 +184,7 @@ def run_ppo(p, key, envs=256, horizon=64, updates=300, epochs=4, mbs=4, gamma=0.
         c, _ = jax.lax.scan(update, c, jax.random.split(kk, updates // nc))
         e = evaluate(p, lambda o: mlp(c[0]["pi"], o))
         curve.append(e["goals"])
-    return dict(goals=e["goals"], any=e["any"], dv=e["dv"], sat=e["sat"], curve=jnp.stack(curve), std=jnp.exp(c[0]["ls"]).mean())
+    return dict(goals=e["goals"], held=e["held"], **transfer(p, lambda o: mlp(c[0]["pi"], o)), any=e["any"], dv=e["dv"], sat=e["sat"], curve=jnp.stack(curve), std=jnp.exp(c[0]["ls"]).mean())
 
 
 # ------------------------------------------------------------------ backpropagation through the simulator
@@ -238,12 +244,17 @@ def run_bptt(p, key, envs=256, window=32, updates=600, gamma=0.99, lam=0.95, lr=
         c, gn = jax.lax.scan(update, c, jax.random.split(kk, updates // nc))
         e = evaluate(p, lambda o: mlp(c[0], o))
         curve.append(e["goals"])
-    return dict(goals=e["goals"], any=e["any"], dv=e["dv"], sat=e["sat"], curve=jnp.stack(curve), gnorm=jnp.median(gn))
+    return dict(goals=e["goals"], held=e["held"], **transfer(p, lambda o: mlp(c[0], o)), any=e["any"], dv=e["dv"], sat=e["sat"], curve=jnp.stack(curve), gnorm=jnp.median(gn))
 
 
 # ------------------------------------------------------------------ a learned model and planning (MPPI)
 def feats(q, v, u):
     return jnp.concatenate([jnp.cos(q), jnp.sin(q), 0.5 * v, 5 * (u - q)], -1)
+
+
+def slip_cost(p, q, v, q2, v2):
+    a = jnp.sqrt(jnp.sum((arm.tip_velocity(q2, v2) - arm.tip_velocity(q, v)) ** 2) + 1e-8) / 0.02 / p["alim"]
+    return 1.0 * jax.nn.relu(a - 0.6) + 1.0 * (a > 0.9)
 
 
 def plan_reward(q, goal):
@@ -257,8 +268,8 @@ def mppi(p, dyn, q, v, u, goal, mean, key, H=20, S=128, iters=2, lam=0.15):
         def f(c, a):
             q, v, u = c
             u = u + p["scale"] * jnp.clip(a, -1, 1)
-            q, v = dyn(q, v, u)
-            return (q, v, u), plan_reward(q, goal)
+            q2, v2 = dyn(q, v, u)
+            return (q2, v2, u), plan_reward(q2, goal) - slip_cost(p, q, v, q2, v2)
         return jax.lax.scan(f, (q, v, u), A)[1].sum()
     for k in jax.random.split(key, iters):
         e = jax.random.normal(k, (S, H // 4 + 1, NU))  # smooth noise: knots every 4 steps
@@ -270,7 +281,7 @@ def mppi(p, dyn, q, v, u, goal, mean, key, H=20, S=128, iters=2, lam=0.15):
     return mean[0], jnp.concatenate([mean[1:], mean[-1:]])
 
 
-def mpc_rollout(p, dyn, key, n, noise=0.0, random=False):
+def mpc_rollout(p, dyn, key, n, noise=0.0, random=False, aware=0):
     s = vreset(p, jax.random.split(key, n))
 
     def f(c, k):
@@ -278,6 +289,15 @@ def mpc_rollout(p, dyn, key, n, noise=0.0, random=False):
         k1, k2 = jax.random.split(k)
         ns = jax.random.normal(k2, (n, 4)) * p["noise"]
         q, v = s["q"] + 0.002 * ns[:, :2], s["v"] + 0.05 * ns[:, 2:]
+        q0, v0 = q, v
+        if aware and not random:                       # roll the model through the targets still on their way
+            def ahead(q, v, buf):
+                def g(c, i):
+                    q2, v2 = dyn(*c, buf[i])
+                    on = i < p["delay"]
+                    return (jnp.where(on, q2, c[0]), jnp.where(on, v2, c[1])), None
+                return jax.lax.scan(g, (q, v), jnp.arange(arm.DMAX - 2, -1, -1))[0]
+            q, v = jax.vmap(ahead)(q, v, s["buf"])
         if random:
             pr = 0.8 * pr + 0.6 * jax.random.normal(k1, (n, NU))
             a = pr
@@ -285,16 +305,17 @@ def mpc_rollout(p, dyn, key, n, noise=0.0, random=False):
             a, m = jax.vmap(lambda q, v, u, g, m, k: mppi(p, dyn, q, v, u, g, m, k))(q, v, s["u"], s["goal"], m, jax.random.split(k1, n))
             a = a + noise * jax.random.normal(k2, (n, NU))
         s2, _ = vstep(p, s, a)
-        return (s2, m, pr), (q, v, s2["u"])
+        # the model learns from the target the servo used (aware) or from the one just sent (not aware)
+        return (s2, m, pr), (q0, v0, s2["buf"][:, p["delay"]] if aware else s2["u"])
     (s, _, _), out = jax.lax.scan(f, (s, jnp.zeros((n, 20, NU)), jnp.zeros((n, NU))), jax.random.split(key, T))
     return s["goals"].mean(), out
 
 
-def run_mbrl(p, key, iters=5, eps=12, steps=2000, width=200):
+def run_mbrl(p, key, iters=5, eps=12, steps=2000, width=200, aware=0):
     k0, k1, key = jax.random.split(key, 3)
     net = mlp_init(k0, (8, width, width, 4), 0.1)
     st = adam_init(net)
-    _, (q, v, u) = mpc_rollout(p, None, k1, eps, random=True)
+    _, (q, v, u) = mpc_rollout(p, None, k1, eps, random=True, aware=aware)
     cap = (iters + 1) * eps
     Q, V, U = (jnp.zeros((T, cap, 2)).at[:, :eps].set(x) for x in (q, v, u))
     curve = []
@@ -324,13 +345,13 @@ def run_mbrl(p, key, iters=5, eps=12, steps=2000, width=200):
             y = mlp(net, feats(q, v, u)) * sd
             return q + y[..., :2], v + y[..., 2:]
         if it < iters:
-            g, (q, v, u) = mpc_rollout(p, dyn, kb, eps, noise=0.2)
+            g, (q, v, u) = mpc_rollout(p, dyn, kb, eps, noise=0.2, aware=aware)
             Q, V, U = (X.at[:, n:n + eps].set(x) for X, x in ((Q, q), (V, v), (U, u)))
             curve.append(g)
-    ge, _ = mpc_rollout(p, dyn, EVAL_KEY, 64)
+    ge, _ = mpc_rollout(p, dyn, EVAL_KEY, 64, aware=aware)
     # model error on fresh motions of the planner with the TRUE model (the same kind of motion for every setting)
     true = lambda q, v, u: arm.physics(p, q, v, u)
-    go, (qo, vo, uo) = mpc_rollout(p, true, kc, 64)
+    go, (qo, vo, uo) = mpc_rollout(p, true, kc, 64, aware=aware)
     e1 = jnp.sqrt(jnp.mean((dyn(qo[:-1], vo[:-1], uo[:-1])[0] - qo[1:]) ** 2))
     H = 25
     t0 = jnp.arange(0, T - H - 1, 25)
