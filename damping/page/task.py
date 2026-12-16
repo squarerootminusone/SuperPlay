@@ -17,7 +17,11 @@ ARMS = [  # key, name on the page, what changes against the default
     ("span", "Stiffness chosen by the policy", "a factor of 1/4 to 4 on the stiffness at constant ζ"),
     ("ema25", "Faster fingers", "finger filter 0.25 in place of 0.12"),
     ("learned", "Servo tuned by gradient", "gains and limits from gradient descent through the simulator"),
-    ("combo", "Best changes together", ""),
+    ("cap1", "One limit of 1.0 rad/s", "1.0 rad/s on every joint in place of 0.15"),
+    ("cap2x", "Speed limits from the goals, doubled", "0.42 to 1.4 rad/s per joint"),
+    ("capuni", "One limit of 0.43 rad/s", "the mean of the fitted limits on every joint"),
+    ("capp2p", "Speed limits from the goals, Play2Perfect's gains", "the fitted limits without the damping fix"),
+    ("capff", "Speed limits from the goals with feed-forward", "the fitted limits and 80% feed-forward"),
 ]
 
 

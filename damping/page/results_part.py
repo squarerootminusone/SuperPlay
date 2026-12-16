@@ -27,9 +27,8 @@ def add(R, out, data, V, G):
     rows.sort(key=lambda r: -r["mean"])
     data["runs"], data["curves"] = rows, curves
     tr = defaultdict(lambda: defaultdict(list))
-    f = R / "transfer.jsonl"
-    if f.exists():
-        for l in open(f):
+    for f in (R / "transfer.jsonl", R / "transfer2.jsonl", R / "transfer3.jsonl"):
+        for l in open(f) if f.exists() else ():
             r = json.loads(l)
             if r["update"] == 0: continue
             tr[r["run"][:-3]]["heavy" if r["tag"] else r["delay"]].append(r["goals"])
@@ -38,13 +37,24 @@ def add(R, out, data, V, G):
     for k, r in by.items(): V["r_" + k] = f"{r['mean']:.1f}"
     for k, v in tr.items():
         for a, x in v.items(): V[f"t_{k}_{a}"] = f"{m(x):.1f}"
-    tab = T(["Setup", "Change against the default", "Goals per episode", "Seeds", "Goals at 4,000 to 5,000 updates", "Episodes with a goal", "First goal (s)", "Updates per second"],
-            [[r["name"], r["desc"], f"<b>{r['mean']:.1f}</b>", ", ".join(f"{x:.1f}" for x in r["vals"]), f"{m(r['mid']):.1f}", f"{100 * m(r['s1']):.0f}%", f"{m(r['first']):.1f}", f"{r['ups']:.2f}"] for r in rows],
+    tab = T(["Setup", "Change against the default", "Goals per episode", "Episodes with a goal", "Seeds", "Goals at 4,000 to 5,000 updates", "First goal (s)", "Updates per second"],
+            [[r["name"], r["desc"], f"<b>{r['mean']:.1f}</b>", f"{100 * m(r['s1']):.0f}%", ", ".join(f"{x:.1f}" for x in r["vals"]), f"{m(r['mid']):.1f}", f"{m(r['first']):.1f}", f"{r['ups']:.2f}"] for r in rows],
             "Tool task on Lyra (RTX PRO 6000, single precision with collision detection in double), three seeds each, about 9,200 updates. Goals per episode at 2 cm tolerance, mean of the evaluations after update 8,000 with 256 episodes each. The default, Play2Perfect's gains and the stiff servo ran on whole GPUs, most others on half GPUs, which changes the speed and not the number of updates.").replace("wide num", "wide")
     late = T(["Setup", "On time", "20 ms late", "40 ms late", "60 ms late", "Tools twice as heavy"],
              [[names[k]] + [pm((m(tr[k][a]), sd(tr[k][a]))) if a in tr[k] else "" for a in (0, 1, 2, 3, "heavy")] for k in by if k in tr],
              "Final policies under conditions they were not trained in, 512 episodes per seed, mean ± spread over three seeds. One evaluation of the last checkpoint, so the first column differs a little from the table above.")
-    out["TABLES"] = tab + late + out["TABLES"]
+    rs = defaultdict(list)
+    for l in open(R / "rescore.jsonl"):
+        r = json.loads(l); rs[r["tag"], r["run"][:-3]].append((r["goals"], 100 * r["share1"]))
+    cell = lambda t, k, i: f"{m([x[i] for x in rs[t, k]]):.{1 - i}f}"
+    RULES = [("old", "Play2Perfect's goals, no angle limit"), ("old_rot15", "Play2Perfect's goals, 15°"), ("reach", "Checked goals, no angle limit"), ("reach_rot30", "Checked goals, 30°"),
+             ("reach_rot20", "Checked goals, 20°"), ("reach_rot15", "Checked goals, 15°"), ("reach_rot10", "Checked goals, 10°")]
+    for t, _ in RULES:
+        for k in ("default", "capfit"): V[f"g_{t}_{k}"] = cell(t, k, 0)
+    rules = T(["Goal rule", "Default, goals", "Default, episodes with a goal", "Speed limits from the goals, goals", "Speed limits from the goals, episodes with a goal"],
+              [[n] + [cell(t, k, i) + ("%" if i else "") for k in ("default", "capfit") for i in (0, 1)] for t, n in RULES],
+              "The same trained policies scored under other goal rules, without retraining. Two seeds each on Lyra, 512 episodes per seed.")
+    out["TABLES"] = tab + late + rules + out["TABLES"]
     from pathlib import Path
     t = Path(__file__).parent / "results.html"
     if t.exists(): out["TASK"] += t.read_text()
