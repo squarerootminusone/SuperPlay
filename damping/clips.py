@@ -1,6 +1,6 @@
 """Side-by-side clips of recorded rollouts (bptt/tools/record.py, same seed: the same tools and starts).
   MUJOCO_GL=egl python clips.py OUT REC_A "label A" REC_B "label B" [--n 3] [--size 540 720]
-Episodes: the n of REC_A nearest to its median number of goals, of distinct tool kinds. The goal is the pale tool
+Episodes: the n of REC_A nearest to its median number of goals within the clip, of distinct tool kinds. The goal is the pale tool
 (green for 0.3 s when it is reached); the counter is the goals reached so far. One mp4 per episode and recording, 25
 fps, real time."""
 import argparse, json
@@ -16,7 +16,7 @@ a = ap.parse_args()
 out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
 recs = [(Path(a.recs[i]), a.recs[i + 1]) for i in range(0, len(a.recs), 2)]
 meta = json.loads((recs[0][0] / "record.json").read_text())["episodes"]
-g = np.array([e["goals"] for e in meta]); med = np.median(g); pick, kinds = [], set()
+G0 = np.load(recs[0][0] / "record.npz")["goals"]; g = G0[min(len(G0) - 1, int(a.seconds * 50))].astype(int); med = np.median(g); pick, kinds = [], set()
 for i in np.argsort(np.abs(g - med), kind="stable"):
     if meta[i]["kind"] not in kinds and len(pick) < a.n: pick.append(int(i)); kinds.add(meta[i]["kind"])
 pick = a.pick or pick
