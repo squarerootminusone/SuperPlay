@@ -2,7 +2,7 @@
 #SBATCH --account=vilab
 #SBATCH --partition=rtx6000
 #SBATCH --gres=gpu:1
-#SBATCH --cpus-per-task=6
+#SBATCH --cpus-per-task=8
 #SBATCH --mem=36G
 #SBATCH --time=00:10:00
 #SBATCH --job-name=rewcheck
