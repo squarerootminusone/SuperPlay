@@ -238,6 +238,16 @@ class HandplayConfig(BenchConfig):
                          "learner copy with bptt/nablapo_patches/memory.patch", min=0, bitwise=True)
     obs_objvel: bool = opt(False, "obs_set=p2p: the object's linear and angular velocity at the end of the observation "
                                   "(actor and critic)", bitwise=True)
+    delay_act: int = opt(0, "the simulator gets the policy's action 0 to this many control steps late, drawn anew for every "
+                            "world and step (Play2Perfect: 2, i.e. action_delay_max = 3 queue entries)", min=0, bitwise=True)
+    delay_obs: int = opt(0, "the policy's whole observation is 0 to this many control steps old, drawn the same way "
+                            "(Play2Perfect: 2). The critic and the reward always have the true state", min=0, bitwise=True)
+    delay_obj: int = opt(0, "the object pose in the policy's observation is 0 to this many control steps old, on top of "
+                            "delay_obs (Play2Perfect: 9)", min=0, bitwise=True)
+    noise_obj_pos: float = opt(0.0, "the object position in the policy's observation: normal noise of this standard "
+                                    "deviation per axis, m, new at every step (Play2Perfect: 0.01)", min=0.0, bitwise=True)
+    noise_obj_rot: float = opt(0.0, "the object rotation in the policy's observation: turned about a random axis by an angle "
+                                    "uniform within +- this, degrees, new at every step (Play2Perfect: 5)", min=0.0, bitwise=True)
     calls: bool = opt(False, "one engine call per substep (as adapt and jump do), for their overhead", bitwise=True)
 
 
@@ -268,39 +278,116 @@ class HandEnv(BenchEnv):
         self.mem_dim = 2 * cfg.memory
         if cfg.memory:
             self.obs = lstm_obs(self.obs, cfg.memory)
+        self.late = any((cfg.delay_act, cfg.delay_obs, cfg.delay_obj, cfg.noise_obj_pos, cfg.noise_obj_rot))
+        assert not self.late or cfg.goals == "p2p", "task.delay_*, noise_obj_*: need task.goals=p2p (the world's seed)"
 
     # ---- task.memory: the actor's LSTM state travels with the environment's state (aux["mem"], zero at an episode's
     # start), so windows, replay and evaluators carry it like any other state; the policy's action is [command, new
     # memory] and the simulator sees the command only
     def batch_reset(self, key, n):
         s = super().batch_reset(key, n)
+        if self.late:
+            s = self._late_reset(s)
         return self._with_mem(s, jnp.zeros((n, self.mem_dim))) if self.mem_dim else s
 
     def _with_mem(self, s, mem):
-        ts = s.ts._replace(aux={**s.ts.aux, "mem": mem})
+        return self._with_aux(s, {"mem": mem})
+
+    def _with_aux(self, s, new):
+        ts = s.ts._replace(aux={**s.ts.aux, **new})
         return s._replace(ts=self.task._attach(ts, s.ts) if getattr(s.ts, "_frames", None) is not None else ts)
 
+    # ---- task.delay_*, noise_obj_*: Play2Perfect's queues (upstream obs_utils._sample_delay, action_utils): the last
+    # object poses (lq_pose), noisy observations (lq_obs) and actions (lq_act), newest first, travel in aux; lq_n counts the
+    # episode's steps. Lags and noise follow from the world's seed and lq_n, so a stored state always shows the same.
+    LATE = ("lq_pose", "lq_obs", "lq_act", "lq_n")
+
+    def _late_draws(self, aux):
+        """This step's lags (B,) of the action, the observation and the object pose, position noise (B, 3), rotation
+        noise as a quaternion (B, 4)."""
+        import jax
+        c, f32 = self.cfg, jnp.float32
+
+        def draw(seed, k):
+            key = jax.random.fold_in(jax.random.fold_in(jax.random.PRNGKey(29), seed.astype(jnp.uint32)), k.astype(jnp.uint32))
+            k = jax.random.split(key, 6)
+            lag = [jax.random.randint(k[i], (), 0, m + 1) for i, m in enumerate((c.delay_act, c.delay_obs, c.delay_obj))]
+            ax = jax.random.normal(k[4], (3,), f32)
+            half = 0.5 * np.pi / 180.0 * c.noise_obj_rot * jax.random.uniform(k[5], (), f32, -1.0, 1.0)
+            q = jnp.concatenate([jnp.cos(half)[None], jnp.sin(half) * ax / jnp.sqrt(jnp.sum(ax * ax) + 1e-12)])
+            return (*lag, c.noise_obj_pos * jax.random.normal(k[3], (3,), f32), q)
+        return jax.vmap(draw)(aux["gseed"], aux["lq_n"])
+
+    def _late_obs(self, ts, pose_q, draws):
+        """The observation of state ts with a pose of the queue pose_q (B, K, 7), late and noisy."""
+        from .env import quat_mul
+        _, _, lag, dp, dq = draws
+        p = pose_q[jnp.arange(lag.shape[0]), lag]
+        quat = quat_mul(dq, p[:, 3:] / jnp.linalg.norm(p[:, 3:], axis=-1, keepdims=True))
+        return self.task.obs_seen(ts, jnp.concatenate([p[:, :3] + dp, quat], -1))
+
+    def _pose(self, ts):
+        a = self.task.spec.consts(self.task)["L"]["obj_q"]
+        return ts.qpos[:, a:a + 7]
+
+    def _late_reset(self, s):
+        c, B = self.cfg, s.ts.qpos.shape[0]
+        n = jnp.zeros((B,), jnp.float32)
+        pq = jnp.repeat(self._pose(s.ts)[:, None], c.delay_obj + 1, 1)
+        o = self._late_obs(s.ts, pq, self._late_draws({**s.ts.aux, "lq_n": n}))
+        return self._with_aux(s, {"lq_pose": pq, "lq_obs": jnp.repeat(o[:, None], c.delay_obs + 1, 1),
+                                  "lq_act": jnp.zeros((B, c.delay_act + 1, self.action_dim)), "lq_n": n})
+
+    def _late_act(self, aux, action):
+        """(the action the simulator gets, the new queue); at an episode's first step the queue holds that action."""
+        a = action[..., :self.action_dim]
+        q = jnp.concatenate([a[:, None], aux["lq_act"][:, :-1]], 1)
+        q = jnp.where((aux["lq_n"] == 0)[:, None, None], a[:, None], q)
+        return q[jnp.arange(a.shape[0]), self._late_draws(aux)[0]], q
+
+    def _late_step(self, s, aux, aq):
+        n = aux["lq_n"] + 1.0
+        pq = jnp.concatenate([self._pose(s.ts)[:, None], aux["lq_pose"][:, :-1]], 1)
+        o = self._late_obs(s.ts, pq, self._late_draws({**s.ts.aux, "lq_n": n}))
+        return self._with_aux(s, {"lq_pose": pq, "lq_obs": jnp.concatenate([o[:, None], aux["lq_obs"][:, :-1]], 1),
+                                  "lq_act": aq, "lq_n": n})
+
     def policy_obs(self, state, key=None):
-        o, g = super().policy_obs(state, key)
+        if self.late:
+            aux = state.ts.aux
+            o = aux["lq_obs"][jnp.arange(aux["lq_n"].shape[0]), self._late_draws(aux)[1]]
+            g = jnp.zeros((o.shape[0], 0), o.dtype)
+        else:
+            o, g = super().policy_obs(state, key)
         return (o, state.ts.aux["mem"]) if self.mem_dim else (o, g)
 
     def applied(self, action):
         return super().applied(action[..., :self.action_dim])
 
     def batch_step(self, state, action):
-        if not self.mem_dim:
+        if not self.mem_dim and not self.late:
             return super().batch_step(state, action)
-        bare = state._replace(ts=state.ts._replace(aux={k: v for k, v in state.ts.aux.items() if k != "mem"}))
-        return self._with_mem(super().batch_step(bare, action), action[..., self.action_dim:])
+        aux, own = state.ts.aux, ("mem",) + self.LATE
+        bare = state._replace(ts=state.ts._replace(aux={k: v for k, v in aux.items() if k not in own}))
+        if self.late:
+            act, aq = self._late_act(aux, action)
+            s = self._late_step(super().batch_step(bare, act), aux, aq)
+        else:
+            s = super().batch_step(bare, action)
+        return self._with_mem(s, action[..., self.action_dim:]) if self.mem_dim else s
 
     def compact(self, state):
         row = super().compact(state)
         if self.mem_dim:                               # half precision in the replay
             row = {**row, "aux": {**row["aux"], "mem": row["aux"]["mem"].astype(jnp.bfloat16)}}
+        if self.late:
+            row = {**row, "aux": {**row["aux"], **{k: row["aux"][k].astype(jnp.float16) for k in self.LATE[:3]}}}
         return row
 
     def restore(self, row):
         s = super().restore(row)
+        if self.late:
+            s = self._with_aux(s, {k: s.ts.aux[k].astype(jnp.float32) for k in self.LATE[:3]})
         return self._with_mem(s, s.ts.aux["mem"].astype(jnp.float32)) if self.mem_dim else s
 
     def critic_obs(self, state):
@@ -401,7 +488,7 @@ class HandplayTask(BenchTask):
         if str(protocol.get("scenario", "")).startswith("p2p_chain"):
             return ChainEvaluator(self, env, protocol, ctx["actor_spec"])
         if protocol.get("physics", "engine") == "mujoco":
-            assert not self.cfg.memory, "the MuJoCo evaluator does not carry the LSTM's memory"
+            assert not self.cfg.memory and not env.late, "the MuJoCo evaluator carries neither the LSTM's memory nor delays"
             return MujocoEvaluator(self, env, protocol, ctx["actor_spec"])
         return EngineEvaluator(self, env, protocol, ctx["actor_spec"])
 
