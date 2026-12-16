@@ -68,11 +68,11 @@ def add(R, out, data, V, G):
     f = R / "latecheck.jsonl"
     for l in open(f) if f.exists() else ():
         r = json.loads(l); lc[r["run"][:-3], r["tag"], r["delay"]].append((r["goals"], r["share1"]))
-    LN = {"late1": "One limit of 1.0 rad/s", "latefit": "Speed limits from the goals", "latedef": "Old default, 0.15 rad/s"}
+    LN = {"late1": "One limit of 1.0 rad/s", "latefit": "Speed limits from the goals", "latedef": "Old default, 0.15 rad/s", "lateff": "Speed limits from the goals with feed-forward"}
     for (k, t, d), x in lc.items(): V[f"lc_{k}_{t}_{d}"] = f"{m([a for a, _ in x]) + 1e-6:.1f}"
     LW = ("default", "capfit", "capff", "cap2x", "cap1")
-    SH = {"default": "Default, 0.15 rad/s", "capfit": "Fitted limits", "capff": "Fitted limits, feed-forward", "cap2x": "Fitted limits doubled", "cap1": "1.0 rad/s", "late1": "1.0 rad/s", "latefit": "Fitted limits", "latedef": "Default, 0.15 rad/s"}
-    LD = [k for k in ("latedef", "latefit", "late1") if g.get(k)]
+    SH = {"default": "Default, 0.15 rad/s", "capfit": "Fitted limits", "capff": "Fitted limits, feed-forward", "cap2x": "Fitted limits doubled", "cap1": "1.0 rad/s", "late1": "1.0 rad/s", "latefit": "Fitted limits", "latedef": "Default, 0.15 rad/s", "lateff": "Fitted limits, feed-forward"}
+    LD = [k for k in ("latedef", "lateff", "latefit", "late1") if g.get(k)]
     p2p = []
     for k in LW:
         if (k, "p2p", 0) in lc: p2p.append(dict(name=SH[k] + ", trained without", full=names[k], vals=[a for a, _ in lc[k, "p2p", 0]], s1=m([b for _, b in lc[k, "p2p", 0]]), w=False))
