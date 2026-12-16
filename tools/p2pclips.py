@@ -14,7 +14,10 @@ run on the GH200 (no RT cores: librtx.scenedb crashes), so the drawing is done i
 
 --mode episodes instead records whole episodes from the first reset: for each env the steps until its first fall or
 timeout (at most SECONDS), the CLIPS // 2 envs with the most goals in that time and the rest from the envs with none
-(falls and timeouts alternating). --tol pins the goal tolerance (success_tolerance = target_success_tolerance), so the
+(falls and timeouts alternating). --mode first does the same for the first CLIPS envs in order, whatever happens in them
+(the pool is shuffled, so these are mixed tools), and writes OUT/episodes.npz: for every env its tool, the step its first
+episode ends, and per step the goals reached, the goal pose, how far the goal's centre is from the arm's joint 2 and how
+high the tool's lowest point is above the table top in the goal pose. --tol pins the goal tolerance (success_tolerance = target_success_tolerance), so the
 curriculum cannot move it. The goals reached so far are exported per frame (c<k>_succ).
 """
 import argparse
@@ -32,7 +35,7 @@ p.add_argument("--clips", type=int, default=6)
 p.add_argument("--seconds", type=float, default=6.0)
 p.add_argument("--assets-per-type", type=int, default=8)
 p.add_argument("--checkpoint", default="pretrained_policy/model.pth")
-p.add_argument("--mode", choices=("failures", "episodes"), default="failures")
+p.add_argument("--mode", choices=("failures", "episodes", "first"), default="failures")
 p.add_argument("--tol", type=float, default=0.0, help="pin the goal tolerance (m); 0 keeps the config's")
 args = p.parse_args()
 sys.path.insert(0, str(Path.cwd()))
@@ -96,7 +99,10 @@ def pose(obj):
     return torch.cat([obj.data.root_pos_w, obj.data.root_quat_w], -1).clone()
 
 
-rec = dict(q=[], op=[], gp=[], tp=[], fall=[], timeout=[], succ=[])
+corners, tool = env._object_collision_corners, [Path(env._object_urdf_paths[int(i)]).stem for i in env._object_asset_index_per_env]
+from isaacsimenvs.tasks.play.utils.goal_table_clearance import _rotate  # noqa: E402
+J2 = [i for i, b in enumerate(env.robot.body_names) if b.endswith("link_2")][0]
+rec = dict(q=[], op=[], gp=[], tp=[], fall=[], timeout=[], succ=[], low=[], far=[])
 bnames = list(env.robot.body_names)                    # two links for the alignment: the arm's base and its last link
 BL = [i for i, n in enumerate(bnames) if n.endswith("link_0") or n.endswith("link0")][:1] + \
      [i for i, n in enumerate(bnames) if n.endswith("link_7")][:1]   # (the palm is merged into link 7)
@@ -112,6 +118,9 @@ for k in range(args.steps):
     rec["op"].append(pose(env.object))
     rec["gp"].append(pose(env.goal_viz))
     rec["tp"].append(pose(env.table))
+    g = rec["gp"][-1]
+    rec["low"].append(g[:, 2] + _rotate(g[:, 3:7], corners)[..., 2].min(-1).values - rec["tp"][-1][:, 2] - env._table_half_height)
+    rec["far"].append((g[:, :3] - env.robot.data.body_pos_w[:, J2]).norm(dim=-1))
     rec["succ"].append(env._successes.clone())
     rec["bp"].append(torch.cat([env.robot.data.body_pos_w[:, BL], env.robot.data.body_quat_w[:, BL]], -1).clone())
 rec = {key: torch.stack(v).cpu() for key, v in rec.items()}
@@ -132,7 +141,7 @@ for kind, arr in (("fall", fall), ("timeout", tout)):
         events.append(dict(kind=kind, env=int(e), end=int(k - 1), start=max(start, int(k - 1 - L)),
                            attempt_s=round((k - 1 - start) * dt, 2), goals_before=int(s[-1])))
 picked, used = [], set()
-if args.mode == "episodes":
+if args.mode in ("episodes", "first"):
     events = []
     S = rec["succ"].numpy()
     for e in range(n):
@@ -141,6 +150,14 @@ if args.mode == "episodes":
         kind = ("fall" if fall[end + 1, e] else "timeout") if end + 1 < args.steps and (fall[end + 1, e] or tout[end + 1, e]) else "running"
         events.append(dict(kind=kind, env=e, end=end, start=0, attempt_s=round(end * dt, 2), goals_before=0,
                            goals=int(S[end, e])))
+    if args.mode == "first":
+        done = np.array([ev["end"] for ev in events])
+        np.savez_compressed(out / "episodes.npz", dt=dt, end=done, kind=np.array([ev["kind"] for ev in events]), tool=np.array(tool),
+                            succ=S[:L + 1].astype(np.int16), low=rec["low"].numpy()[:L + 1], far=rec["far"].numpy()[:L + 1],
+                            gp=rec["gp"].numpy()[:L + 1], op=rec["op"].numpy()[:L + 1])
+        g = np.array([ev["goals"] for ev in events])
+        print(f"EPISODES {n}: goals per episode {g.mean():.2f}, median {np.median(g)}, at least one {(g > 0).mean():.3f}, ends " +
+              str({k: sum(ev["kind"] == k for ev in events) for k in ("fall", "timeout", "running")}), flush=True)
     best = sorted([ev for ev in events if ev["goals"] > 0], key=lambda ev: -ev["goals"])[:args.clips // 2]
     picked = list(best)
     used = {ev["env"] for ev in picked}
@@ -151,6 +168,9 @@ if args.mode == "episodes":
         for ev in rest:
             if ev["kind"] == kind and ev["env"] not in used:
                 picked.append(ev); used.add(ev["env"]); break
+    if args.mode == "first":
+        picked = [dict(ev, tool=tool[ev["env"]]) for ev in events[:args.clips]]
+        used = {ev["env"] for ev in picked}
     for ev in events:                                  # (fill up if some kinds are missing)
         if len(picked) >= args.clips:
             break
