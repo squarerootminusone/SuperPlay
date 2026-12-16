@@ -78,6 +78,21 @@ class HandplayConfig(BenchConfig):
                                    min=0.0, bitwise=True)
     arm_damping_joints: int = opt(7, "arm_damping_ratio > 0: the ratio holds for the first this many arm joints, "
                                   "counted from the base; the others keep Play2Perfect's dampings", min=1, bitwise=True)
+    arm_kp: str = opt("", "arm_servo = p2p: the seven arm servo gains, N m/rad, comma separated, in place of "
+                      "Play2Perfect's (empty: Play2Perfect's)", bitwise=True)
+    arm_kd: str = opt("", "the same for the seven dampings, N m s/rad (not with arm_damping_ratio)", bitwise=True)
+    arm_effort: str = opt("", "the same for the seven torque limits, N m (empty: 300)", bitwise=True)
+    arm_d: str = opt("", "the arm's target change per step at action 1 for each joint, rad, in place of d_arm", bitwise=True)
+    arm_ff: float = opt(0.0, "velocity feed-forward: the servo's damping acts on (joint speed - this x the target's "
+                        "speed) in place of the joint speed, by shifting the command the servo gets by this x "
+                        "damping / gain x target speed. 1 removes the lag of a steadily moving target (0: off)",
+                        min=0.0, bitwise=True)
+    arm_modal: float = opt(0.0, "> 0: the damping of arm joints 1-4 follows the pose and the held tool so that each "
+                           "mode has this damping ratio (double diagonalisation of the mass matrix and the gains; "
+                           "through the command, once per control step)", min=0.0, bitwise=True)
+    arm_gain_span: float = opt(1.0, "> 1: the policy sets the arm's stiffness each step, between 1/this and this times "
+                               "its gains, with damping x sqrt of the same (constant damping ratio), through the "
+                               "action entry of the hand scene's unused pad servo (1: off)", min=1.0, bitwise=True)
     w_vel_arm: float = opt(0.0, "penalty weight on the arm's joint speeds, per rad/s and joint and control step (a "
                            "smoothed absolute value, quadratic below 0.05 rad/s). Play2Perfect: 0.03 (its 'action "
                            "penalty' is this speed penalty). Counted in the reward term act", min=0.0, bitwise=True)

@@ -157,19 +157,38 @@ class HandPlay(Spec):
         """The same scene with visual meshes (the Sharpa's and the arm's), for drawing only."""
         return self._servo(scene.compose(**self.compose_kw, visual=True))
 
+    def arm_set(self, key):
+        """A per-joint arm setting (arm_kp, arm_kd, arm_effort, arm_d) as seven numbers, None where empty."""
+        v = getattr(self.cfg, key)
+        if not v:
+            return None
+        v = [float(x) for x in v.replace(" ", "").split(",")]
+        assert len(v) == 7 and min(v) > 0, f"task.{key}: seven positive numbers"
+        return v
+
+    def arm_gains(self):
+        """The arm servos' gains and dampings (two lists of seven) as the scene has them."""
+        if self.cfg.arm_servo == "menagerie":
+            return [2000.0] * 7, [200.0] * 7
+        return (self.arm_set("arm_kp") or list(scene.P2P_ARM_KP)), (self._kd or list(scene.P2P_ARM_KD))
+
     def _servo(self, xml):
         ratio = self.cfg.arm_damping_ratio
         if self.cfg.arm_servo == "menagerie":
             assert ratio == 0, "task.arm_damping_ratio: needs task.arm_servo=p2p"
+            assert not (self.cfg.arm_kp or self.cfg.arm_kd or self.cfg.arm_effort), "task.arm_kp...: need arm_servo=p2p"
             return xml
         assert self.cfg.arm, "task.arm_servo: needs task.arm"
         if ratio > 0 and self._kd is None:
             I = scene.arm_inertia(xml, 0.5 * (self.cfg.hand_z_lo + self.cfg.hand_z_hi))[0]
-            self._kd = [round(float(2 * ratio * np.sqrt(k * i)), 4) for k, i in zip(scene.P2P_ARM_KP, np.diag(I))]
+            self._kd = [round(float(2 * ratio * np.sqrt(k * i)), 4) for k, i in zip(self.arm_set("arm_kp") or scene.P2P_ARM_KP, np.diag(I))]
             n = self.cfg.arm_damping_joints
             assert n <= 7, "task.arm_damping_joints: the arm has 7 joints"
             self._kd[n:] = scene.P2P_ARM_KD[n:]
-        return scene.p2p_arm_servo(xml, self._kd)
+        if self.cfg.arm_kd:
+            assert ratio == 0, "task.arm_kd: not with task.arm_damping_ratio"
+            self._kd = self.arm_set("arm_kd")
+        return scene.p2p_arm_servo(xml, self._kd, self.arm_set("arm_kp"), self.arm_set("arm_effort"))
 
     def notes(self, task):
         hand = (["Shadow hand with capsule fingertips; forearm, wrist and knuckle hubs do not collide"]
@@ -191,7 +210,7 @@ class HandPlay(Spec):
         lo, hi = np.array(m.actuator_ctrlrange, np.float32).T
         dscale = np.full(m.nu, cfg.d_fing, np.float32)
         if L["arm"]:
-            dscale[L["base_act"]] = cfg.d_arm
+            dscale[L["base_act"]] = self.arm_set("arm_d") or cfg.d_arm
         else:
             dscale[L["base_act"][:3]] = cfg.d_lin
             dscale[L["base_act"][3:]] = cfg.d_rot
@@ -582,6 +601,89 @@ class HandTask(EngineTask):
         k = self.spec.cfg.finger_ema                   # a convex mix of two points of the range: no clip, no flat part
         return jnp.where(jnp.asarray(c["fabs"]), k * (lo + 0.5 * (a + 1.0) * (hi - lo)) + (1.0 - k) * tgt, delta)
 
+    # ------------------------------------------------------------------ the arm servos' command (arm_ff, _modal, _gain_span)
+    def _arm_consts(self):
+        if getattr(self, "_ac", None) is None:
+            import mujoco
+            m, c = self.original, self.spec.consts(self)
+            J = [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n) for n in scene.ARM_JOINTS]
+            act = np.asarray(c["L"]["base_act"])
+            assert [int(m.actuator_trnid[a, 0]) for a in act] == J, "the arm's servos in joint order"
+            kp, kd = self.spec.arm_gains()
+            assert np.allclose(m.actuator_gainprm[act, 0], kp) and np.allclose(m.actuator_biasprm[act, 2], -np.array(kd), atol=1e-3)
+            bj = [int(m.jnt_bodyid[j]) for j in J]
+            ob = int(c["L"]["obj_body"])
+
+            def under(b, a):                           # body b hangs on body a
+                while b > 0:
+                    if b == a:
+                        return 1.0
+                    b = int(m.body_parentid[b])
+                return 0.0
+            Ri = np.zeros((m.nbody, 9))
+            for b in range(m.nbody):
+                mujoco.mju_quat2Mat(Ri[b], m.body_iquat[b])
+            Ri = Ri.reshape(-1, 3, 3)
+            Ib = np.einsum("bij,bj,bkj->bik", Ri, m.body_inertia, Ri)
+            self._ac = dict(act=act, qa=m.jnt_qposadr[J], va=m.jnt_dofadr[J], kp=np.array(kp, np.float32), kd=np.array(kd, np.float32),
+                            bj=np.array(bj), axis=np.array(m.jnt_axis[J], np.float32), jpos=np.array(m.jnt_pos[J], np.float32),
+                            under=np.array([[under(b, a) for b in range(m.nbody)] for a in bj], np.float32), ob=ob,
+                            mass=np.array(m.body_mass, np.float32), ipos=np.array(m.body_ipos, np.float32), Ib=Ib.astype(np.float32),
+                            arma=np.array(m.dof_armature[m.jnt_dofadr[J]], np.float32),
+                            pad=[i for i, n in enumerate(c["L"]["names"]) if n.startswith("pad")])
+        return self._ac
+
+    def arm_mass(self, state, n=4, load=True):
+        """(B, n, n): the mass matrix of the first n arm joints with everything beyond them held still, from the body
+        poses; with load, a tool that at least two fingertips press on counts as part of the hand (a point mass)."""
+        ac, F = self._arm_consts(), self.frames(state)
+        R, bj = F.xmat, ac["bj"][:n]
+        com = F.xpos + jnp.einsum("bnij,nj->bni", R, jnp.asarray(ac["ipos"]))
+        Iw = jnp.einsum("bnij,njk,bnlk->bnil", R, jnp.asarray(ac["Ib"]), R)
+        z = jnp.einsum("bjik,jk->bji", R[:, bj], jnp.asarray(ac["axis"][:n]))
+        o = F.xpos[:, bj] + jnp.einsum("bjik,jk->bji", R[:, bj], jnp.asarray(ac["jpos"][:n]))
+        U, m = jnp.asarray(ac["under"][:n]), jnp.asarray(ac["mass"])
+        Jv = jnp.cross(z[:, :, None, :], com[:, None] - o[:, :, None, :]) * U[None, :, :, None]
+        M = (jnp.einsum("bink,bjnk,n->bij", Jv, Jv, m) + jnp.einsum("bik,in,bnkl,jn,bjl->bij", z, U, Iw, U, z)
+             + jnp.diag(jnp.asarray(ac["arma"][:n])))
+        pool = self.spec.consts(self)["pool"]
+        if load and pool is not None:
+            mo = jnp.asarray(pool["inert"])[state.aux["oid"].astype(jnp.int32), 0] * (state.aux["tipc"].sum(-1) >= 2)
+            Jo = jnp.cross(z, F.xpos[:, ac["ob"]][:, None] - o)
+            M = M + mo[:, None, None] * jnp.einsum("bik,bjk->bij", Jo, Jo)
+        return M
+
+    def command(self, state, tgt, action):
+        """The position command the servos get for the target tgt. The servo's torque is kp (u - q) - kd q'; the wanted
+        torque s kp (tgt - q) - (D q') + ff kd tgt' follows from u = q + s (tgt - q) - (D - kd) q' / kp + ...; u is held
+        for the control step while the servo's own kp, kd act continuously."""
+        cfg = self.spec.cfg
+        if cfg.arm_ff == 0 and cfg.arm_modal == 0 and cfg.arm_gain_span == 1 and getattr(self, "gain_set", None) is None:
+            return tgt
+        ac = self._arm_consts()
+        act, kp, kd = ac["act"], jnp.asarray(ac["kp"]), jnp.asarray(ac["kd"])
+        q, v, ta = state.qpos[:, ac["qa"]], state.qvel[:, ac["va"]], tgt[:, act]
+        u, s, d = ta, 1.0, kd
+        if cfg.arm_gain_span > 1:
+            s = jnp.exp(jnp.log(cfg.arm_gain_span) * self.clamp(action)[:, ac["pad"][0]])[:, None]
+            d = kd * jnp.sqrt(s)
+        if getattr(self, "gain_set", None) is not None:  # (tools/gainopt.py) factors on gain and damping, (7,) each
+            s, d = s * self.gain_set[0], d * self.gain_set[1]
+        u = q + s * (ta - q) - (d - kd) / kp * v if cfg.arm_gain_span > 1 or getattr(self, "gain_set", None) is not None else u
+        if cfg.arm_modal > 0:
+            n = 4
+            M = jax.lax.stop_gradient(self.arm_mass(state, n))
+            Li = jnp.linalg.inv(jnp.linalg.cholesky(M))
+            lam, V = jnp.linalg.eigh(jnp.einsum("bij,j,bkj->bik", Li, kp[:n], Li))
+            Q = jnp.linalg.solve(Li, V)                # M = Q Q', K = Q diag(lam) Q'
+            D = 2 * cfg.arm_modal * jnp.einsum("bij,bj,bkj->bik", Q, jnp.sqrt(lam), Q)
+            D = jax.lax.stop_gradient(D) - jnp.diag(kd[:n])
+            u = u.at[:, :n].add(-jnp.einsum("bij,bj->bi", D, v[:, :n]) / kp[:n])
+        if cfg.arm_ff > 0:
+            u = u + cfg.arm_ff * d / kp * (ta - state.aux["tgt"][:, act]) / cfg.control_dt
+        c = self.spec.consts(self)
+        return tgt.at[:, act].set(jnp.clip(u, jnp.asarray(c["lo"])[act], jnp.asarray(c["hi"])[act]))
+
     def tip_contacts(self, con):
         """(B, 5): 1 where the fingertip presses on the object in the step's last substep."""
         T = jnp.asarray(self.spec.pair_tip(self))
@@ -638,8 +740,8 @@ class HandTask(EngineTask):
             q, v, w, con, extra = self._step_x(state, tgt)
             aux = {**state.aux, **extra}
         else:
-            q, v, w, con = self.physics(state.qpos, state.qvel, state.warm, tgt, self.n_sub * self.refine,
-                                        contacts=True, com=self.com(state))
+            q, v, w, con = self.physics(state.qpos, state.qvel, state.warm, self.command(state, tgt, action),
+                                        self.n_sub * self.refine, contacts=True, com=self.com(state))
             aux = state.aux
         s2 = self._attach(TaskState(q, v, w, state.t + 1, aux))
         return self._attach(s2._replace(aux=self.spec.after(self, s2, tgt, self.tip_contacts(con))), s2)
