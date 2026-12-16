@@ -11,7 +11,7 @@ from PIL import Image, ImageDraw, ImageFont
 ap = argparse.ArgumentParser()
 ap.add_argument("out"); ap.add_argument("recs", nargs="+"); ap.add_argument("--n", type=int, default=3)
 ap.add_argument("--size", type=int, nargs=2, default=[540, 720]); ap.add_argument("--view", type=float, nargs=3, default=[115, -22, 1.15])
-ap.add_argument("--pick", type=int, nargs="*")
+ap.add_argument("--pick", type=int, nargs="*"); ap.add_argument("--seconds", type=float, default=20)
 a = ap.parse_args()
 out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
 recs = [(Path(a.recs[i]), a.recs[i + 1]) for i in range(0, len(a.recs), 2)]
@@ -53,7 +53,7 @@ for j, (rec, label) in enumerate(recs):
         G = geoms_of(mujoco.MjModel.from_binary_path(str(rec / f"model_e{e}.mjb")), ob)
         q, gp, gR, n = z["qpos"][:, e], z["goal_pos"][:, e], z["goal_R"][:, e].reshape(-1, 3, 3), z["goals"][:, e]
         fr = []
-        for t in range(0, len(q) - 1, 2):
+        for t in range(0, min(len(q) - 1, int(a.seconds * 50)), 2):
             d.qpos[:] = q[t]; mujoco.mj_forward(m, d); r.update_scene(d, cam)
             p, R = d.xpos[ob].copy(), d.xmat[ob].reshape(3, 3).copy(); new = n[t] > n[max(0, t - 15)]
             for ty, s, gpos, gm, c in G:
@@ -61,4 +61,4 @@ for j, (rec, label) in enumerate(recs):
             im = Image.fromarray(r.render()); dr = ImageDraw.Draw(im); dr.rectangle([0, 0, W, 32], fill=(30, 30, 30))
             dr.text((10, 5), f"{label}    goals: {int(n[t])}    {t * 0.02:4.1f} s", font=font, fill=(255, 255, 255)); fr.append(np.asarray(im))
         imageio.mimwrite(out / f"ep{e}_{j}.mp4", fr, fps=25, quality=7, macro_block_size=1)
-        print("CLIP", e, label, info[e]["kind"], "goals", int(n[-1]), len(fr), flush=True)
+        print("CLIP", e, label, info[e]["kind"], "goals", int(n[-1]), "in the clip", int(n[min(len(n) - 1, int(a.seconds * 50))]), len(fr), flush=True)
