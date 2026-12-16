@@ -57,6 +57,8 @@ class HandplayConfig(BenchConfig):
                             "residuals (its tape, outputs and kinematics) for the backward and recomputes the "
                             "rest (observations, rewards, networks); one stored array per name instead of "
                             "every intermediate, i.e. far fewer copies per step", bitwise=True)
+    matmul_tf32: bool = opt(False, "TF32 for every matmul that sets no precision of its own (the trainer makes them "
+                            "fp32 'highest'; the actor and critic keep theirs): a speed test, rounds those products")
     obj_cuboids: bool = opt(False, "objects: add a 13th distribution of plain cuboids (not Play2Perfect's): full lengths "
                             "30-80 mm, no head, 0.1 kg each, obj_per_type of them", bitwise=True)
     kp_len: float = opt(0.0, "keypoint distance from the object centre along each axis, m (0: half * kp_scale)",
@@ -247,6 +249,9 @@ class HandplayTask(BenchTask):
                "env": "handplay-cube", "obs_dim": task.obs_dim, "action_dim": task.nu,
                "iterations": task.iterations, "pairs": int(task.model.npair)}
         pol = None
+        if self.cfg.matmul_tf32:
+            import jax
+            jax.config.update("jax_default_matmul_precision", "tensorfloat32")
         if self.cfg.remat_names:
             import jax
             from nablaengine.jax_ffi import REMAT_NAMES
