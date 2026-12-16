@@ -133,7 +133,10 @@ def p2p_body(b, mu, obj_solimp=""):
     g = [f'<geom name="obj_handle" type="box" size="{b["box"][0]} {b["box"][1]} {b["box"][2]}" {att} '
          'rgba="0.55 0.27 0.07 1"/>']
     if b["cyl"] is not None:
-        g.append(f'<geom name="obj_hcyl" type="cylinder" size="{b["cyl"][0]} {b["cyl"][1]}" quat="{LYING}" {att} '
+        # capsule (bounds["capsule"]): Play2Perfect's own collision shape for these handles; the same radius and
+        # half length (of the cylindrical part), as the Isaac Sim URDF importer makes from the cylinder
+        typ = "capsule" if b.get("capsule") else "cylinder"
+        g.append(f'<geom name="obj_hcyl" type="{typ}" size="{b["cyl"][0]} {b["cyl"][1]}" quat="{LYING}" {att} '
                  'rgba="0.55 0.27 0.07 1"/>')
     g.append(f'<geom name="obj_head" type="box" size="{b["head"][0]} {b["head"][1]} {b["head"][2]}" '
              f'pos="{b["head_x"]} 0 0" {att} rgba="0.5 0.5 0.5 1"/>')
@@ -190,7 +193,8 @@ def p2p_model(m, P, k):
     put(gid("obj_handle"), P["box"][k], P["box"][k], [0, 0, 0], not P["cyl"][k])
     if gid("obj_hcyl") >= 0:
         r, hl = P["cyl_size"][k]
-        put(gid("obj_hcyl"), [r, hl, 0.0], [r, r, hl], [0, 0, 0], bool(P["cyl"][k]))
+        cap = m.geom_type[gid("obj_hcyl")] == mujoco.mjtGeom.mjGEOM_CAPSULE
+        put(gid("obj_hcyl"), [r, hl, 0.0], [r, r, hl + r if cap else hl], [0, 0, 0], bool(P["cyl"][k]))
     else:
         assert not P["cyl"][k], "a cylinder-handle object in a scene without the cylinder geom"
     put(gid("obj_head"), P["head"][k], P["head"][k], [P["head_x"][k], 0, 0], bool(P["head_on"][k]))

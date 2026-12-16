@@ -51,6 +51,13 @@ class HandplayConfig(BenchConfig):
                        "keypoints_rel_goal, object_scales; the default) or all (the port's own fields, Play2Perfect's in its forms beside "
                        "them)", choices=("p2p", "all"), bitwise=True)
     obj_cyl: bool = opt(True, "objects: keep the cylinder-handle objects (else only cuboid handles)", bitwise=True)
+    obj_capsule: bool = opt(False, "objects: collide the round handles as capsules (radius and cylinder length as "
+                            "in the pool, so one diameter longer with round ends), as Play2Perfect's Isaac Lab import "
+                            "does (replace_cylinders_with_capsules=True); else as cylinders", bitwise=True)
+    remat_names: bool = opt(False, "with learner.window.remat: the window step keeps only the engine's named "
+                            "residuals (its tape, outputs and kinematics) for the backward and recomputes the "
+                            "rest (observations, rewards, networks); one stored array per name instead of "
+                            "every intermediate, i.e. far fewer copies per step", bitwise=True)
     obj_cuboids: bool = opt(False, "objects: add a 13th distribution of plain cuboids (not Play2Perfect's): full lengths "
                             "30-80 mm, no head, 0.1 kg each, obj_per_type of them", bitwise=True)
     obj_mass_scale: float = opt(1.0, "objects: every object's mass and moments of inertia times this", min=1e-3,
@@ -363,7 +370,13 @@ class HandplayTask(BenchTask):
         rec = {"physics": {"backend": "engine", "engine": str(info.get("engine")), "version": str(info.get("version"))},
                "env": "handplay-cube", "obs_dim": task.obs_dim, "action_dim": task.nu,
                "iterations": task.iterations, "pairs": int(task.model.npair)}
-        return Built(env=env, space=SamplerSpace("env", 0), record=rec, batch_sizes=tuple(ctx["batch_sizes"]))
+        pol = None
+        if self.cfg.remat_names:
+            import jax
+            from nablaengine.jax_ffi import REMAT_NAMES
+            pol = jax.checkpoint_policies.save_only_these_names(*REMAT_NAMES)
+        return Built(env=env, space=SamplerSpace("env", 0), record=rec, batch_sizes=tuple(ctx["batch_sizes"]),
+                     remat_policy=pol)
 
     def library(self):
         return None
@@ -590,7 +603,7 @@ class ChainEvaluator:
         import math
         import jax
         import jax.numpy as jnp
-        from .env import norm, rodrigues
+        from .env import mm, mv, norm, rodrigues
         self.env, self.n = env, int(protocol.get("envs", 256))
         self.key = jax.random.PRNGKey(int(protocol.get("seed", 1)))
         self.names = ["handplay-p2pchain"]
@@ -616,8 +629,8 @@ class ChainEvaluator:
 
         def with_goal(a, gpos, Rg):
             ko = sp.kp_world(tk, a["oid"]) if "oid" in a else None
-            gkp = (gpos[:, None, :] + jnp.einsum("bij,bkj->bki", Rg, ko) if ko is not None
-                   else gpos[:, None, :] + jnp.einsum("bij,kj->bki", Rg, jnp.asarray(sp.consts(tk)["kp"])))
+            gkp = (gpos[:, None, :] + mv(Rg[:, None], ko) if ko is not None
+                   else gpos[:, None, :] + mv(Rg[:, None], jnp.asarray(sp.consts(tk)["kp"])[None]))
             return {**a, "goal_pos": gpos, "goal_R": Rg.reshape(-1, 9), "goal_kp": gkp.reshape(-1, 12)}
 
         def set_aux(s, a):
@@ -666,7 +679,7 @@ class ChainEvaluator:
                 Rp = a["goal_R"].reshape(-1, 3, 3)
                 npos = jnp.clip(a["goal_pos"] + jax.random.uniform(ka, (n, 3), minval=-dd, maxval=dd), lo, hi)
                 ax = jax.random.normal(kb, (n, 3))
-                nR = rodrigues(ax / norm(ax)[:, None], jax.random.uniform(kc, (n,), minval=-drot, maxval=drot)) @ Rp
+                nR = mm(rodrigues(ax / norm(ax)[:, None], jax.random.uniform(kc, (n,), minval=-drot, maxval=drot)), Rp)
                 s2 = set_aux(s2, with_goal(a, jnp.where(hit[:, None], npos, a["goal_pos"]),
                                            jnp.where(hit[:, None, None], nR, Rp)))
                 end = live & (env.terminated(s2) | (timer >= T) | (goals >= K))

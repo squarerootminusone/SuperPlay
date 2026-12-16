@@ -1,7 +1,8 @@
-# 2 h on the 1,200 tools, round 5 of the audit (16 Dec), CONFIG=configs/p2p_tools.toml with TASKO=' ', CODE=code-def: the
-# default of 16 Dec (damping ratio 0.8 on arm joints 1-4, critic weight 0.2) before and after the arm's real torque limits,
+# 2 h on the 1,200 tools, round 5 of the audit (16 Dec), CONFIG=configs/p2p_tools.toml with TASKO=' ', CODE=code-m13 and
+# ENVF=code-m13/bptt/clariden/env-m13.sh (NablaEngine m13; rounds 1-4 ran on legacy/p2p-objects 92cd978): the default of
+# 16 Dec (damping ratio 0.8 on arm joints 1-4, critic weight 0.2) before and after the arm's real torque limits,
 # Play2Perfect's table and its arm base and start configuration. Each run is evaluated in its own scene.
-0 before_s0 nm eval.every=100|run.seed=0|learner.num_envs=1024|task.table=plane|task.arm_torque=p2p|task.arm_x=-0.9|task.arm_z=0.0|task.arm_pose=free bench 120
-1 before_s1 nm eval.every=100|run.seed=1|learner.num_envs=1024|task.table=plane|task.arm_torque=p2p|task.arm_x=-0.9|task.arm_z=0.0|task.arm_pose=free bench 120
-2 after_s0 nm eval.every=100|run.seed=0|learner.num_envs=1024 bench 120
-3 after_s1 nm eval.every=100|run.seed=1|learner.num_envs=1024 bench 120
+0 before_s0 nm eval.every=100|run.seed=0|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.table=plane|task.arm_torque=p2p|task.arm_x=-0.9|task.arm_z=0.0|task.arm_pose=free bench 120
+1 before_s1 nm eval.every=100|run.seed=1|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.table=plane|task.arm_torque=p2p|task.arm_x=-0.9|task.arm_z=0.0|task.arm_pose=free bench 120
+2 after_s0 nm eval.every=100|run.seed=0|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 120
+3 after_s1 nm eval.every=100|run.seed=1|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 120

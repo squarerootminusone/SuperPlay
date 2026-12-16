@@ -56,13 +56,30 @@ def norm(x, axis=-1):
     return jnp.sqrt(jnp.sum(x * x, axis) + 1e-10)
 
 
+
+# Small rotations as multiply-and-sum: XLA fuses these with their neighbours, while an einsum or @ on 3x3 blocks
+# becomes a matrix-product kernel of its own (thousands of launches per training update).
+def mv(R, v):
+    """R @ v over the last two / last axis, broadcasting the leading ones."""
+    return jnp.sum(R * v[..., None, :], -1)
+
+
+def mtv(R, v):
+    """R^T @ v."""
+    return jnp.sum(R * v[..., :, None], -2)
+
+
+def mm(A, B):
+    """A @ B of (..., 3, 3) blocks."""
+    return jnp.sum(A[..., :, :, None] * B[..., None, :, :], -2)
+
 def rodrigues(axis, angle):
     """Rotation matrices (B, 3, 3) of angle (B,) about unit axis (B, 3)."""
     x, y, z = axis[:, 0], axis[:, 1], axis[:, 2]
     o = jnp.zeros_like(x)
     K = jnp.stack([jnp.stack([o, -z, y], -1), jnp.stack([z, o, -x], -1), jnp.stack([-y, x, o], -1)], -2)
     s, c = jnp.sin(angle)[:, None, None], jnp.cos(angle)[:, None, None]
-    return jnp.eye(3, dtype=F32) + s * K + (1 - c) * (K @ K)
+    return jnp.eye(3, dtype=F32) + s * K + (1 - c) * mm(K, K)
 
 
 def quat_mul(p, q):
@@ -108,7 +125,7 @@ class HandPlay(Spec):
             if cfg.obj_mass_scale != 1.0:
                 for k in ("mass", "inertia"):
                     self.pool[k] = self.pool[k] * cfg.obj_mass_scale
-            self.p2p_b = scene.p2p_bounds(self.pool)
+            self.p2p_b = dict(scene.p2p_bounds(self.pool), capsule=cfg.obj_capsule)
             self.p2p_g = scene.p2p_geoms(self.p2p_b)
             box = dict(half=cfg.half, shape="p2p", p2p=self.p2p_b)
         if self.sizes is not None:
@@ -288,14 +305,14 @@ class HandPlay(Spec):
         p, R = self.obj_pose(env, F)
         ko = self.kp_world(env, s.aux["oid"]) if s is not None and "oid" in s.aux else None
         if ko is not None:
-            return p[:, None, :] + jnp.einsum("bij,bkj->bki", R, ko)
+            return p[:, None, :] + mv(R[:, None], ko)
         assert self.consts(env)["pool"] is None or not self.consts(env)["pool"]["kp_scaled"], "obj_kp: the state's oid"
-        return p[:, None, :] + jnp.einsum("bij,kj->bki", R, jnp.asarray(self.consts(env)["kp"]))
+        return p[:, None, :] + mv(R[:, None], jnp.asarray(self.consts(env)["kp"])[None])
 
     def tips(self, env, F):
         c = self.consts(env)
         off = jnp.asarray(c["L"]["tip_offset"])
-        return jnp.stack([F.xpos[:, b] + jnp.einsum("bij,j->bi", F.xmat[:, b], off) for b in c["L"]["tip_bodies"]], 1)
+        return jnp.stack([F.xpos[:, b] + mv(F.xmat[:, b], off) for b in c["L"]["tip_bodies"]], 1)
 
     def errors(self, env, s, F):
         """Per world: mean and max keypoint distance to the goal, position error (m), rotation error (rad)."""
@@ -303,7 +320,7 @@ class HandPlay(Spec):
         d = norm(kp - s.aux["goal_kp"].reshape(-1, 4, 3))
         p, R = self.obj_pose(env, F)
         Rg = s.aux["goal_R"].reshape(-1, 3, 3)
-        tr = jnp.einsum("bij,bij->b", R, Rg)
+        tr = jnp.sum(R * Rg, (1, 2))
         ang = jnp.arccos(jnp.clip((tr - 1.0) * 0.5, -1.0 + 1e-6, 1.0 - 1e-6))
         return d.mean(-1), d.max(-1), norm(p - s.aux["goal_pos"]), ang
 
@@ -354,7 +371,7 @@ class HandPlay(Spec):
         ax = ax / norm(ax)[:, None]
         ang = rnd.uniform((B,), math.radians(cfg.goal_angle_min), math.radians(cfg.goal_angle_max))
         R0 = rodrigues(jnp.broadcast_to(jnp.asarray([0.0, 0.0, 1.0], F32), (B, 3)), yaw)
-        Rg = rodrigues(ax, ang) @ R0
+        Rg = mm(rodrigues(ax, ang), R0)
         if cfg.goals == "p2p":                         # Play2Perfect's first goal: anywhere in its volume, any orientation
             lo, hi = jnp.asarray(P2P_VOL_LO, F32), jnp.asarray(P2P_VOL_HI, F32)
             gpos = lo + (hi - lo) * rnd.uniform((B, 3), 0.0, 1.0)
@@ -365,8 +382,8 @@ class HandPlay(Spec):
             extra = {**extra, "since": zero, "goals": zero, "near": zero, "tol": zero - 1.0, "gema": zero - 1.0,
                      "clk": zero, "gseed": rnd.uniform((B,), 0.0, 2.0 ** 24)}
         ko = self.kp_world(env, extra["oid"]) if "oid" in extra else None
-        gkp = (gpos[:, None, :] + jnp.einsum("bij,bkj->bki", Rg, ko) if ko is not None
-               else gpos[:, None, :] + jnp.einsum("bij,kj->bki", Rg, jnp.asarray(c["kp"])))
+        gkp = (gpos[:, None, :] + mv(Rg[:, None], ko) if ko is not None
+               else gpos[:, None, :] + mv(Rg[:, None], jnp.asarray(c["kp"])[None]))
         aux = {"tgt": tgt, "goal_pos": gpos, "goal_R": Rg.reshape(B, 9), "goal_kp": gkp.reshape(B, 12),
                "goal_angle": ang, "tipc": jnp.zeros((B, 5), F32), "hold": zero, "succ": zero, "lifted": zero,
                "regrasp": zero, "rest_z": rest, **extra}
@@ -440,10 +457,10 @@ class HandPlay(Spec):
         dp, ax, ang = jax.vmap(draw)(a["gseed"], goals)
         Rp = a["goal_R"].reshape(B, 3, 3)
         gpos = jnp.where(hit[:, None], jnp.clip(a["goal_pos"] + dp, lo, hi), a["goal_pos"])
-        Rg = jnp.where(hit[:, None, None], rodrigues(ax / norm(ax)[:, None], ang) @ Rp, Rp)
+        Rg = jnp.where(hit[:, None, None], mm(rodrigues(ax / norm(ax)[:, None], ang), Rp), Rp)
         ko = self.kp_world(env, a["oid"]) if "oid" in a else None
-        gkp = (gpos[:, None, :] + jnp.einsum("bij,bkj->bki", Rg, ko) if ko is not None
-               else gpos[:, None, :] + jnp.einsum("bij,kj->bki", Rg, jnp.asarray(self.consts(env)["kp"])))
+        gkp = (gpos[:, None, :] + mv(Rg[:, None], ko) if ko is not None
+               else gpos[:, None, :] + mv(Rg[:, None], jnp.asarray(self.consts(env)["kp"])[None]))
         # the curriculum: episodes that end now (10 s since the last goal, 50 goals, the object out of the workspace)
         p = self.obj_pose(env, env.frames(s2))[0]
         out = self._out(p)
@@ -498,8 +515,8 @@ class HandPlay(Spec):
             oid = s.aux["oid"].astype(jnp.int32)
             ko = jnp.asarray(c["pool"]["kp_obs"])[oid]
             Rg = s.aux["goal_R"].reshape(-1, 3, 3)
-            k_obj = op[:, None, :] + jnp.einsum("bij,bkj->bki", oR, ko)
-            k_goal = s.aux["goal_pos"][:, None, :] + jnp.einsum("bij,bkj->bki", Rg, ko)
+            k_obj = op[:, None, :] + mv(oR[:, None], ko)
+            k_goal = s.aux["goal_pos"][:, None, :] + mv(Rg[:, None], ko)
             size = {"obj_scale": jnp.asarray(c["pool"]["scale"])[oid], "kp_obs_rel": (k_obj - palm[:, None]).reshape(-1, 12),
                     "kp_obs_err": (k_goal - k_obj).reshape(-1, 12),
                     # Play2Perfect's actor fields in its own forms (ObsCfg.obs_list): prev_action_targets, palm_pos,
@@ -793,15 +810,15 @@ class HandTask(EngineTask):
             if mot is None:
                 X1r, R1r = at(ref, b1)
                 X2r, R2r = at(ref, b2)
-                m1 = jnp.einsum("bcji,bcj->bci", sg(R1r), sg(x - X1r))      # the contact point on each body
-                m2 = jnp.einsum("bcji,bcj->bci", sg(R2r), sg(x - X2r))
-                P1r = sg(X1r + jnp.einsum("bcij,bcj->bci", R1r, m1))
-                P2r = sg(X2r + jnp.einsum("bcij,bcj->bci", R2r, m2))
+                m1 = mtv(sg(R1r), sg(x - X1r))      # the contact point on each body
+                m2 = mtv(sg(R2r), sg(x - X2r))
+                P1r = sg(X1r + mv(R1r, m1))
+                P2r = sg(X2r + mv(R2r, m2))
                 g = []
                 for k in range(K + 1):
                     X1, R1 = at(k, b1)
                     X2, R2 = at(k, b2)
-                    P1, P2 = X1 + jnp.einsum("bcij,bcj->bci", R1, m1), X2 + jnp.einsum("bcij,bcj->bci", R2, m2)
+                    P1, P2 = X1 + mv(R1, m1), X2 + mv(R2, m2)
                     g.append(d + jnp.sum(n * ((P2 - P2r) - (P1 - P1r)), -1))
                 gv = [sg(x_) for x_ in g]
 
@@ -825,14 +842,14 @@ class HandTask(EngineTask):
                             jnp.take_along_axis(Rs, b[..., None, None], 1))
                 Xa, Ra = frames(jnp.zeros((), F32))
                 (X1r, R1r), (X2r, R2r) = take(sg(Xa), sg(Ra), b1), take(sg(Xa), sg(Ra), b2)
-                m1 = jnp.einsum("bcji,bcj->bci", R1r, sg(x) - X1r)
-                m2 = jnp.einsum("bcji,bcj->bci", R2r, sg(x) - X2r)
-                P1r, P2r = X1r + jnp.einsum("bcij,bcj->bci", R1r, m1), X2r + jnp.einsum("bcij,bcj->bci", R2r, m2)
+                m1 = mtv(R1r, sg(x) - X1r)
+                m2 = mtv(R2r, sg(x) - X2r)
+                P1r, P2r = X1r + mv(R1r, m1), X2r + mv(R2r, m2)
 
                 def G(s):
                     Xs, Rs = frames(s)
                     (X1, R1), (X2, R2) = take(Xs, Rs, b1), take(Xs, Rs, b2)
-                    P1, P2 = X1 + jnp.einsum("bcij,bcj->bci", R1, m1), X2 + jnp.einsum("bcij,bcj->bci", R2, m2)
+                    P1, P2 = X1 + mv(R1, m1), X2 + mv(R2, m2)
                     return d + jnp.sum(n * ((P2 - P2r) - (P1 - P1r)), -1)
 
                 def dG(s):
@@ -908,10 +925,10 @@ class HandTask(EngineTask):
             fo = jnp.where((b2 == ob)[..., None], f, jnp.where((b1 == ob)[..., None], -f, 0.0))
             dv = dv + jnp.sum(e[..., None] * fo, 1) / jc["mass"]
             Xo, Ro = sg(X[ref][:, ob]), sg(Rm[ref][:, ob])
-            com_ = Xo + jnp.einsum("bij,j->bi", Ro, jnp.asarray(jc["ipos"]))
+            com_ = Xo + mv(Ro, jnp.asarray(jc["ipos"]))
             tq = jnp.cross(x - com_[:, None, :], fo)
-            tl = jnp.einsum("bji,bcj->bci", Ro, tq)                          # torque in the object's frame
-            dw = dw + jnp.sum(e[..., None] * jnp.einsum("ij,bcj->bci", jnp.asarray(jc["Iinv"]), tl), 1)
+            tl = mtv(Ro[:, None], tq)                          # torque in the object's frame
+            dw = dw + jnp.sum(e[..., None] * mv(jnp.asarray(jc["Iinv"]), tl), 1)
         return cfg.jump_scale * dv, cfg.jump_scale * dw
 
     def _one_hs(self, q, v, w, ctrl, hs, com):
@@ -975,13 +992,13 @@ class HandTask(EngineTask):
             x, nn, d = jnp.where(ok[..., None], x, 0.0), jnp.where(ok[..., None], nn, 0.0), jnp.where(ok, d, 1.0)
             ev = ev & ok
             (X1r, R1r), (X2r, R2r) = take(sgr(Fr.xpos), sgr(Fr.xmat), b1), take(sgr(Fr.xpos), sgr(Fr.xmat), b2)
-            m1 = jnp.einsum("bcji,bcj->bci", R1r, x - X1r)
-            m2 = jnp.einsum("bcji,bcj->bci", R2r, x - X2r)
-            P1r, P2r = X1r + jnp.einsum("bcij,bcj->bci", R1r, m1), X2r + jnp.einsum("bcij,bcj->bci", R2r, m2)
+            m1 = mtv(R1r, x - X1r)
+            m2 = mtv(R2r, x - X2r)
+            P1r, P2r = X1r + mv(R1r, m1), X2r + mv(R2r, m2)
 
             def gap(F):
                 (X1, R1), (X2, R2) = take(F.xpos, F.xmat, b1), take(F.xpos, F.xmat, b2)
-                P1, P2 = X1 + jnp.einsum("bcij,bcj->bci", R1, m1), X2 + jnp.einsum("bcij,bcj->bci", R2, m2)
+                P1, P2 = X1 + mv(R1, m1), X2 + mv(R2, m2)
                 return d + jnp.sum(nn * ((P2 - P2r) - (P1 - P1r)), -1)
             # the split aims 1 um past the switch (pressed in for a start, apart for an end), so that the second
             # step's collision pass already has the new pattern
