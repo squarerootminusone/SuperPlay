@@ -10,7 +10,7 @@ RL: an action in [-1, 1] is the move in units of scale. `delay`: the target reac
 Task: the fingertip reaches a chain of goals (within 2 cm for 5 steps, then the next one, up to 20 cm per axis away);
 score = goals in a 4 s episode. The policy sees noisy joint angles and speeds, the servo target and the goal.
 `alim` (m/s^2): the fingertip carries a load that slips for good when the tip accelerates harder than this; after that
-the episode earns nothing. `load`: the plant's inertia is this many times the one the gains were computed for.
+the episode earns nothing. `ff`: velocity feed-forward (the damper acts on the joint speed minus ff x the target's speed). `load`: the plant's inertia is this many times the one the gains were computed for.
 All functions take one environment; callers vmap. p = dict(zeta, wn, scale, delay, noise, alim, load) of scalars.
 """
 import jax
@@ -20,7 +20,7 @@ L1 = L2 = 0.4
 A, B, D = 1.0, 0.35, 0.3                               # kg m^2
 TAU = jnp.array([400.0, 120.0])
 DT, NSUB, T = 0.002, 10, 200
-TOL, NEED, DMAX = 0.02, 5, 9                           # goal tolerance (m), steps inside it, longest delay + 1
+TOL, NEED, DMAX = 0.02, 5, 12                           # goal tolerance (m), steps inside it, longest delay + 1
 R_LO, R_HI, TH = 0.30, 0.72, 1.2                       # goal ring
 NU = 2
 
@@ -109,13 +109,23 @@ def step_target(p, s, u_des):
     return _advance(p, s, u)
 
 
+def retune(p, g):
+    """The servo with its damping ratio, frequency and speed cap changed by up to 4x, 2x and 4x: g (3,) in [-1, 1]."""
+    g = jnp.tanh(g)
+    return {**p, "zeta": p["zeta"] * 4.0 ** g[0], "wn": p["wn"] * 2.0 ** g[1], "scale": p["scale"] * 4.0 ** g[2]}
+
+
 def step(p, s, a):
-    return _advance(p, s, s["u"] + p["scale"] * jnp.clip(a, -1, 1))
+    if a.shape[-1] > NU:                               # the policy also chooses the servo, each step
+        p = retune(p, a[NU:])
+    return _advance(p, s, s["u"] + p["scale"] * jnp.clip(a[:NU], -1, 1))
 
 
 def _advance(p, s, u):
     buf = jnp.concatenate([u[None], s["buf"][:-1]])
-    q, v = physics(p, s["q"], s["v"], buf[p["delay"]])
+    old = buf[p["delay"] + 1]
+    cmd = buf[p["delay"]] + p["ff"] * 2 * p["zeta"] / p["wn"] * (buf[p["delay"]] - old) / (DT * NSUB)
+    q, v = physics(p, s["q"], s["v"], cmd)
     d = jnp.sqrt(jnp.sum((fk(q) - s["goal"]) ** 2) + 1e-8)
     near = s["near"] + (jax.lax.stop_gradient(d) < TOL)
     acc = jnp.sqrt(jnp.sum((tip_velocity(q, v) - tip_velocity(s["q"], s["v"])) ** 2) + 1e-8) / (DT * NSUB) / p["alim"]

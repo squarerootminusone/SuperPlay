@@ -119,7 +119,8 @@ def run_bc(p, key, demos=10, steps=4000, width=256):
 
 
 # ------------------------------------------------------------------ PPO
-def run_ppo(p, key, envs=256, horizon=64, updates=300, epochs=4, mbs=4, gamma=0.99, lam=0.95, lr=1e-3):
+def run_ppo(p, key, envs=256, horizon=64, updates=300, epochs=4, mbs=4, gamma=0.99, lam=0.95, lr=1e-3, choose=0):
+    NU = arm.NU + 3 * choose
     ka, kc, ks, kr = jax.random.split(key, 4)
     W = (NOBS, 128, 128)
     net = dict(pi=mlp_init(ka, W + (NU,)), v=mlp_init(kc, W + (1,), 1.0), ls=jnp.full((NU,), -0.7))
@@ -188,21 +189,28 @@ def run_ppo(p, key, envs=256, horizon=64, updates=300, epochs=4, mbs=4, gamma=0.
 
 
 # ------------------------------------------------------------------ backpropagation through the simulator
-def run_bptt(p, key, envs=256, window=32, updates=600, gamma=0.99, lam=0.95, lr=2e-3, noise=0.1, vgrad=1.0):
-    """Short windows with a critic at the end (SHAC). updates x window is held by the caller (equal simulated steps)."""
+def run_bptt(p, key, envs=256, window=32, updates=600, gamma=0.99, lam=0.95, lr=2e-3, noise=0.1, vgrad=1.0, choose=0, learn=0):
+    """Short windows with a critic at the end (SHAC). updates x window is held by the caller (equal simulated steps).
+    choose: the policy also sets the servo each step. learn: one servo (damping ratio, frequency, cap: arm.retune) is
+    learned along with the policy, by the same gradient."""
+    NU = arm.NU + 3 * choose
+    p0 = p
     ka, kc, ks, kr = jax.random.split(key, 4)
     W = (NOBS, 128, 128)
-    pi, cr = mlp_init(ka, W + (NU,)), mlp_init(kc, W + (1,), 1.0)
+    pi, cr = dict(net=mlp_init(ka, W + (NU,)), g=jnp.zeros(3)), mlp_init(kc, W + (1,), 1.0)
+    P = lambda pi: arm.retune(p0, pi["g"]) if learn else p0
     s = vreset(p, jax.random.split(ks, envs))
     s = {**s, "t": jax.random.randint(ks, (envs,), 0, T)}
     val = lambda n, o: mlp(n, o)[..., 0]
 
     def window_loss(pi, cr, s, k):
+        p = P(pi)
+
         def f(c, k):
             s, disc = c
             k1, k2 = jax.random.split(k)
             o = vobs(p, s)
-            a = mlp(pi, o) + noise * jax.random.normal(k1, (envs, NU))
+            a = mlp(pi["net"], o) + noise * jax.random.normal(k1, (envs, NU))
             s2, r = vstep(p, s, a)
             done = s2["t"] >= T
             vb = val(cr, vobs(p, s2))
@@ -242,9 +250,10 @@ def run_bptt(p, key, envs=256, window=32, updates=600, gamma=0.99, lam=0.95, lr=
     curve = []
     for kk in jax.random.split(kr, nc):
         c, gn = jax.lax.scan(update, c, jax.random.split(kk, updates // nc))
-        e = evaluate(p, lambda o: mlp(c[0], o))
+        e = evaluate(P(c[0]), lambda o: mlp(c[0]["net"], o))
         curve.append(e["goals"])
-    return dict(goals=e["goals"], held=e["held"], **transfer(p, lambda o: mlp(c[0], o)), any=e["any"], dv=e["dv"], sat=e["sat"], curve=jnp.stack(curve), gnorm=jnp.median(gn))
+    return dict(goals=e["goals"], held=e["held"], **transfer(P(c[0]), lambda o: mlp(c[0]["net"], o)), any=e["any"], dv=e["dv"], sat=e["sat"], curve=jnp.stack(curve), gnorm=jnp.median(gn),
+                **({"l_" + k: P(c[0])[k] for k in ("zeta", "wn", "scale")}))
 
 
 # ------------------------------------------------------------------ a learned model and planning (MPPI)
