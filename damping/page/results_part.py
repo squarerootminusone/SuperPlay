@@ -40,7 +40,7 @@ def add(R, out, data, V, G):
         for a, x in v.items(): V[f"t_{k}_{a}"] = f"{m(x):.1f}"
     tab = T(["Setup", "Change against the default", "Goals per episode", "Seeds", "Goals at 4,000 to 5,000 updates", "Episodes with a goal", "First goal (s)", "Updates per second"],
             [[r["name"], r["desc"], f"<b>{r['mean']:.1f}</b>", ", ".join(f"{x:.1f}" for x in r["vals"]), f"{m(r['mid']):.1f}", f"{100 * m(r['s1']):.0f}%", f"{m(r['first']):.1f}", f"{r['ups']:.2f}"] for r in rows],
-            "Tool task on Lyra (RTX PRO 6000, 32-bit), three seeds each, about 9,200 updates. Goals per episode at 2 cm tolerance, mean of the evaluations after update 8,000 with 256 episodes each. The default, Play2Perfect's gains and the stiff servo ran on whole GPUs, most others on half GPUs, which changes the speed and not the number of updates.")
+            "Tool task on Lyra (RTX PRO 6000, single precision with collision detection in double), three seeds each, about 9,200 updates. Goals per episode at 2 cm tolerance, mean of the evaluations after update 8,000 with 256 episodes each. The default, Play2Perfect's gains and the stiff servo ran on whole GPUs, most others on half GPUs, which changes the speed and not the number of updates.").replace("wide num", "wide")
     late = T(["Setup", "On time", "20 ms late", "40 ms late", "60 ms late", "Tools twice as heavy"],
              [[names[k]] + [pm((m(tr[k][a]), sd(tr[k][a]))) if a in tr[k] else "" for a in (0, 1, 2, 3, "heavy")] for k in by if k in tr],
              "Final policies under conditions they were not trained in, 512 episodes per seed, mean ± spread over three seeds. One evaluation of the last checkpoint, so the first column differs a little from the table above.")
