@@ -36,7 +36,13 @@ def main():
     ap.add_argument("--capsule", action="store_true")
     ap.add_argument("--cube", action="store_true")
     ap.add_argument("--seed", type=int, default=3)
+    ap.add_argument("--mj_iters", type=int, default=0, help="MuJoCo C's iteration cap (default --iters); 100: run to its "
+                    "tolerance, the reference for --acc")
+    ap.add_argument("--acc", default="", help="engine iteration caps, comma separated (e.g. 10,6): each one's whole "
+                    "control step against MuJoCo C's from the same state (object position mm, orientation deg, hand "
+                    "joints mrad: median / p90 / p99 per contact class)")
     a = ap.parse_args()
+    a.mj_iters = a.mj_iters or a.iters
     if os.environ.get("DK_FP64", "1").strip() not in ("", "0"):
         sys.exit("run with DK_FP64=0: the question is the float32 engine")
     import jax
@@ -79,7 +85,7 @@ def main():
         ms = [copy.deepcopy(m0) for _ in range(B)]
         com = np.zeros((B, int(tk._com_words)))
     for mi in ms:
-        mi.opt.iterations = a.iters        # the model's own tolerance stays
+        mi.opt.iterations = a.mj_iters     # the model's own tolerance stays
     tol = float(ms[0].opt.tolerance)
     datas = [mujoco.MjData(mi) for mi in ms]
     com = jnp.asarray(com, jnp.float32)
@@ -92,6 +98,18 @@ def main():
     def eng(qq, vv, ww, uu):
         r = tk._ffi.forward(qq, vv, ww, uu, fr, com, iterations=a.iters, substeps=1)
         return r[0], r[1], r[2], r[3]
+
+    caps = [int(x) for x in a.acc.split(",")] if a.acc else []
+    steps_c = {}
+    for cap in caps:
+        steps_c[cap] = jax.jit(lambda qq, vv, ww, uu, cap=cap: tk._ffi.forward(qq, vv, ww, uu, fr, com, iterations=cap,
+                                                                             substeps=n_sub)[:2])
+    oq, hq = L["obj_q"], np.asarray(L["hand_q"])
+    ERR = {cap: {"pos_mm": [], "rot_deg": [], "hand_mrad": [], "cls": []} for cap in caps}
+
+    def qangle(qa, qb):
+        d = np.abs(np.sum(qa * qb, -1)) / (np.linalg.norm(qa, axis=-1) * np.linalg.norm(qb, axis=-1))
+        return np.degrees(2 * np.arccos(np.clip(d, -1, 1)))
 
     rng = np.random.default_rng(a.seed)
     E, M, NC, NE, CL = [], [], [], [], []     # per (step, substep, world)
@@ -116,6 +134,13 @@ def main():
         qq, vv = jnp.asarray(q32), jnp.asarray(v32)
         ww = jnp.zeros((B, int(s.ts.warm.shape[-1])), jnp.float32)
         uu = jnp.asarray(tgt, jnp.float32)
+        for cap in caps:
+            qe = np.asarray(steps_c[cap](qq, vv, jnp.zeros((B, int(s.ts.warm.shape[-1])), jnp.float32), uu)[0], np.float64)
+            e = ERR[cap]
+            e["pos_mm"].append(1e3 * np.linalg.norm(qe[:, oq:oq + 3] - q1[:, oq:oq + 3], axis=1))
+            e["rot_deg"].append(qangle(qe[:, oq + 3:oq + 7], q1[:, oq + 3:oq + 7]))
+            e["hand_mrad"].append(1e3 * np.abs(qe[:, hq] - q1[:, hq]).max(1))
+            e["cls"].append(cls.copy())
         for k in range(n_sub):
             qq, vv, ww, info = eng(qq, vv, ww, uu)
             info = np.asarray(info)
@@ -136,7 +161,22 @@ def main():
                ncon_mean=float(NC.mean()), nefc_mean=float(NE.mean()),
                by_class={str(k): dict(share=float((CL == k).mean()), engine=summ(E[CL == k]), mujoco=summ(M[CL == k]))
                          for k in (0, 1, 2) if (CL == k).any()})
+    def pct(x):
+        return dict(median=float(np.median(x)), p90=float(np.percentile(x, 90)), p99=float(np.percentile(x, 99)),
+                    max=float(x.max())) if len(x) else None
+    out["mj_iters"] = a.mj_iters
+    out["accuracy"] = {}
+    for cap in caps:
+        e = {k: np.concatenate(v) for k, v in ERR[cap].items()}
+        out["accuracy"][str(cap)] = {
+            cl: {k: pct(e[k][sel]) for k in ("pos_mm", "rot_deg", "hand_mrad")}
+            for cl, sel in (("all", np.ones_like(e["cls"], bool)), ("hand_on_object", e["cls"] == 2),
+                            ("object_on_table", e["cls"] == 1))}
     Path(a.out).write_text(json.dumps(out, indent=1))
+    for cap in caps:
+        for cl in ("all", "hand_on_object"):
+            x = out["accuracy"][str(cap)][cl]
+            print("cap", cap, cl, " ".join("%s med %.3g p99 %.3g" % (k, x[k]["median"], x[k]["p99"]) for k in x if x[k]))
     print(json.dumps({k: out[k] for k in ("scene", "worlds", "mujoco_tolerance", "ncon_mean", "nefc_mean")}))
     for k in ("engine", "mujoco", "engine_launch_max", "mujoco_launch_max"):
         print(k, "mean %.2f at cap %.1f%%" % (out[k]["mean"], 100 * out[k]["at_cap"]), out[k]["hist"])
