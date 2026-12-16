@@ -1,6 +1,7 @@
 # Environment of the damping study on Lyra (RTX PRO 6000, fp32); source it.
 export HP_ROOT=/scratch/misterka/p2p-damp-20261216
-export HP_CODE=$HP_ROOT/code/bptt
+export HP_TREE=${HP_TREE:-$(readlink -f $HP_ROOT/code_now)}   # codes/<commit>, fixed at submission by sub.sh
+export HP_CODE=$HP_TREE/bptt
 module load gcc cuda/12.9.1 2>/dev/null
 export PATH=/scratch/misterka/p2p-time-20261213/venv/bin:$PATH
 export NVCC=$(command -v nvcc)
