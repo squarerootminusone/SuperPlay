@@ -595,7 +595,10 @@ class HandTask(EngineTask):
     def targets(self, state, action):
         c = self.spec.consts(self)
         a, tgt, lo, hi = self.clamp(action), state.aux["tgt"], jnp.asarray(c["lo"]), jnp.asarray(c["hi"])
-        delta = jnp.clip(tgt + jnp.asarray(c["dscale"]) * a, lo, hi)
+        ds = jnp.asarray(c["dscale"])
+        if getattr(self, "gain_set", None) is not None:  # (tools/gainopt.py) the third row: factors on the arm's speed caps
+            ds = (jnp.ones_like(tgt) * ds).at[:, jnp.asarray(c["L"]["base_act"])].multiply(self.gain_set[2])
+        delta = jnp.clip(tgt + ds * a, lo, hi)
         if not c["fabs"].any():
             return delta
         k = self.spec.cfg.finger_ema                   # a convex mix of two points of the range: no clip, no flat part
