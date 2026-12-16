@@ -76,6 +76,12 @@ class HandplayConfig(BenchConfig):
     arm_x: float = opt(-1.1, "arm base position along x, m (the table centre is the origin)", bitwise=True)
     arm_z: float = opt(0.0, "arm base height above the table, m", bitwise=True)
     d_arm: float = opt(0.02, "arm joint target change per step at action 1, rad", bitwise=True)
+    arm_d: str = opt("", "the arm's target change per step at action 1 for each joint from the base, rad, comma separated, in "
+                         "place of d_arm (which then does nothing)", bitwise=True)
+    arm_ff: float = opt(0.0, "velocity feed-forward: the arm servo's damping acts on (joint speed - this x the target's "
+                        "speed) in place of the joint speed, by shifting the command the servo gets by this x "
+                        "damping / gain x target speed. 1 removes the lag of a steadily moving target (0: off)",
+                        min=0.0, bitwise=True)
     arm_pose: str = opt("free", "the arm's configuration at the start, for the same palm pose. free: of several solutions the "
                         "one farthest from the joint limits. p2p: the one next to Play2Perfect's start pose (its base is "
                         "at arm_x = -0.8, arm_z = -0.53)", choices=("free", "p2p"), bitwise=True)
@@ -165,6 +171,9 @@ class HandplayConfig(BenchConfig):
                             "arm the centre of a held tool gets to about 1.10 m; 0.99 is 90% of that", min=0.0, bitwise=True)
     goal_clear: bool = opt(False, "goals=p2p: only goals whose tool, turned as the goal asks, is nowhere below the table's "
                            "height (Play2Perfect's rule allows up to 17 cm)", bitwise=True)
+    p2p_rot_tol: float = opt(0.0, "goals=p2p: a goal also needs the object's orientation within this angle of it, deg, at "
+                             "every step that counts towards reaching it and for w_near (0: no limit of its own; the "
+                             "keypoints alone allow 16 deg of tilt and 59 deg of roll at 2 cm)", min=0.0, bitwise=True)
     p2p_tol0: float = opt(0.02, "goals=p2p: the tolerance at the start of the curriculum, m", bitwise=True)
     p2p_tol1: float = opt(0.01, "goals=p2p: the curriculum's floor, m", bitwise=True)
     p2p_cur_goals: float = opt(3.0, "goals=p2p: goals per finished episode that tighten the tolerance", bitwise=True)
@@ -610,7 +619,8 @@ class MujocoEvaluator:
         def policy(actor, s):
             o, g = env.policy_obs(s)
             a = act(actor, o, g)
-            return a, tk.targets(s.ts, env.applied(a))
+            tgt = tk.targets(s.ts, env.applied(a))
+            return a, tgt, tk.command(s.ts, tgt)
 
         @jax.jit
         def after(s, q, v, tgt, tipc, a):
@@ -655,8 +665,8 @@ class MujocoEvaluator:
         ret, alive, tsum = np.zeros(n), np.ones(n, bool), np.zeros(n)
         f6 = np.zeros(6)
         for _ in range(env.time_limit):
-            a, tgt = self.policy(actor, s)
-            u = np.asarray(tgt, np.float64)
+            a, tgt, u = self.policy(actor, s)
+            u = np.asarray(u, np.float64)
             tipc = np.zeros((n, 5), np.float32)
             for i, d in enumerate(datas):
                 d.ctrl[:] = u[i]
