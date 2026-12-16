@@ -19,7 +19,7 @@ for f in sorted(glob.glob(str(R / "toy2/*.jsonl"))):
         e = dict(m=r["method"], s=r["sweep"], o=o, **{a: r[a] for a in ("zeta", "scale", "delay", "noise")}, wn=round(r["wn"], 3), alim=r["alim"], ff=r.get("ff", 0.0), g=[round(m(r["goals"]), 3), round(sd(r["goals"]), 3)])
         for a, b in (("held", "h"), ("late2", "l"), ("late1", "l1"), ("heavy", "hv"), ("light", "lt"), ("oracle", "or"), ("err25_mrad", "e25"), ("expert", "ex"), ("val_loss", "vl"), ("l_zeta", "lz"), ("l_wn", "lw"), ("l_scale", "ls")):
             if a in r: e[b] = [round(m(r[a]), 4), round(sd(r[a]), 4)]
-        toy.append(e)
+        e['v'] = [round(x, 2) for x in r['goals']]; toy.append(e)
 if not grad:
     grad = [r for r in map(json.loads, open(R / "toy/extra.jsonl")) if r["method"] == "grad" and r["sweep"] == "zeta"]
 grad = [dict(zeta=r["zeta"], impulse=[round(x, 4) for x in r["impulse"][0]], **{k: round(r[k][0], 3) for k in ("in8", "in16", "in32", "in64", "t99")}) for r in grad]
@@ -38,6 +38,8 @@ V = dict(bc3lo=F(q("zeta", "bc", "demos=3", zeta=.1)["g"][0]), bc3hi=F(q("zeta",
          bps_lo=F(q("zeta_alim", "bptt", zeta=.25, alim=6)["g"][0]), ppos_lo=F(q("zeta_alim", "ppo", zeta=.25, alim=6)["g"][0]), bps_hi=F(q("zeta_alim", "bptt", zeta=1.5, alim=6)["g"][0]),
          cap_half=F(q("scale_alim", "bptt", zeta=.7, scale=.025)["g"][0]),
          tr_lo0=F(q("zeta", "bptt", zeta=.1)["g"][0]), tr_lo2=F(q("zeta", "bptt", zeta=.1)["l"][0]), tr_hi0=F(q("zeta", "bptt", zeta=1.5)["g"][0]), tr_hi2=F(q("zeta", "bptt", zeta=1.5)["l"][0]))
+V.update(ln0=F(q("start", "bptt", "learn=1", zeta=.7, alim=1e9)["g"][0]), ln2=F(q("start", "bptt", "learn=1", zeta=.7, alim=1e9)["l"][0]),
+         ch6=F(q("start", "bptt", "choose=1", zeta=.7, alim=6)["g"][0]), bs6=F(q("start", "bptt", zeta=.7, alim=6)["g"][0]))
 t = (H / "template.html").read_text()
 data = dict(toy=toy, grad=grad)
 parts = {}

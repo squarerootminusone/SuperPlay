@@ -94,6 +94,13 @@ details{margin:.8rem 0}summary{cursor:pointer;color:var(--link)}.src{font-size:.
 <figcaption>Figure 7. Policies trained without delay, then tested with the commands arriving two control steps (40 ms) late. Pale lines are the scores without the delay.</figcaption></figure>
 <p>The lightly damped policies were the best in the simulator they were trained in and the worst with 40 ms of delay. Backpropagation at \(\zeta = 0.1\) fell from %%tr_lo0%% goals to %%tr_lo2%%. At \(\zeta = 1.5\) it fell from %%tr_hi0%% to %%tr_hi2%%. This is the second loop of Figure 2 at work, and it is the strongest argument for damping that I found. It does not show up in any score measured in the training simulator.</p>
 
+<h3>Letting the learner set the servo</h3>
+<p>If the right servo depends on the task, the learner could find it. I tried two versions on the small arm. In one, the stiffness, the damping ratio and the speed limit are trained by the same gradient as the policy. In the other, the policy chooses the stiffness and the damping ratio anew at every step. A third change is the velocity feed-forward of Figure 1, with the damper acting on 80% of the target's speed.</p>
+<figure class="wide"><div class="leg" id="l7b"></div><div class="row"><div id="f7a"></div><div id="f7b"></div><div id="f7c"></div></div>
+<figcaption>Figure 8. Three ways to change the servo, trained by backpropagation from ζ = 0.7 (and from ζ = 1.5, in brown). Left, the score in free motion. Middle, the same policies with commands 40 ms late. Right, trained and tested with the load that slips. Dots are means of five seeds.</figcaption></figure>
+<p>All three raise the score in free motion, and a servo that the policy controls doubles it. The gradient raised the speed limit to about twice its start and halved the damping ratio. It took all the speed that the simulator allowed. With commands 40 ms late that servo is useless: the score falls from %%ln0%% goals to %%ln2%%. With the slipping load the trained servo did not help either, because the gradient does not see the drop. The policy-chosen servo did better there, %%ch6%% goals against %%bs6%%. Feed-forward dropped the load almost every time.</p>
+<p>The limit on speed and the damping ratio also have to be set together. With the slipping load, the best damping ratio for backpropagation rises from 0.25 at a quarter of the base speed limit to 0.7 at half of it and 2.5 at twice the base limit. A faster arm needs more damping.</p>
+
 %%TASK%%
 
 <h2>Numbers</h2>

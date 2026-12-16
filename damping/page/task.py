@@ -101,7 +101,7 @@ INTRO = r"""
 <h3>What the goals ask of the arm</h3>
 <p>Before training anything I measured what the task needs. I took about 2,000 goal changes from two trained policies and computed how far each arm joint would have to move if the hand held the tool rigidly.</p>
 <figure class="wide"><div class="leg" id="l8"></div><div class="row" style="--n:2"><div id="f8a"></div><div id="f8b"></div></div>
-<figcaption>Figure 8. Left, the joint speeds needed to follow three quarters of the goal changes in 1.2 s, the policies' median time per goal, against the arm's speed limit of 0.15 rad/s. Right, the servo torque that the policies use (99th percentile, the higher of two policies) against what the real arm can deliver.</figcaption></figure>
+<figcaption>Figure 9. Left, the joint speeds needed to follow three quarters of the goal changes in 1.2 s, the policies' median time per goal, against the arm's speed limit of 0.15 rad/s. Right, the servo torque that the policies use (99th percentile, the higher of two policies) against what the real arm can deliver.</figcaption></figure>
 <p>At the present speed limit the arm alone would need about five seconds for the median goal change. The policies need 1.2. They manage because the fingers do most of the turning, and only %%reach%% of the next goals could be reached at all without changing the grasp. The speed limit is therefore a real constraint, while the torque limits are far away. A torque limit fitted to the task would mostly do nothing.</p>
 <p>The fingers' servos turned out to be in order, with \(\zeta\) near 0.9 and 40 to 60 rad/s of bandwidth. Their commands pass through a smoothing filter, though, and that filter makes the fingers about 0.2 s late.</p>
 
@@ -137,7 +137,7 @@ def parts(R, toy, q, data, V):
 
 
 SCRIPT = r"""
-// ---- Figure 8
+// ---- Figure 9
 leg('l8', [['needed or used', 'var(--hi)'], ['limit', 'var(--mute)']]);
 const J = [1, 2, 3, 4, 5, 6, 7], pair = (host, a, b, o) => {
   const S = a.map((v, i) => ({ v, b: b[i] }));

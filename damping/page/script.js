@@ -63,3 +63,7 @@ chart($('f6c'), { title: 'Delay, free motion', w: 320, h: 260, x: { min: 0, max:
 // ---- Figure 7
 leg('l7', [['Backpropagation', C.bptt], ['PPO', C.ppo], ['Imitation, 10 demonstrations', C.bc]]);
 chart($('f7'), { w: 640, h: 300, x: ZX, y: GY(14, [0, 2, 4, 6, 8, 10, 12, 14]), series: ['bptt', 'ppo', 'bc'].flatMap(m => [{ name: NAME[m] + ', no delay', color: C[m], faint: true, pts: pts(pick('zeta', m), 'zeta') }, { name: NAME[m] + ', 40 ms late', color: C[m], marks: true, pts: pts(pick('zeta', m), 'zeta', 'l') }]) });
+// ---- Figure 8 (servo set by the learner)
+leg('l7b', [['from ζ = 0.7', C.bptt], ['from ζ = 1.5', '#8a3a0b']]);
+const waysOf = (a, key) => [.7, 1.5].map((z, j) => ({ name: 'ζ = ' + z, color: j ? '#8a3a0b' : C.bptt, dots: true, pts: [[pick('start', 'bptt', { zeta: z, alim: a })[0], 'fixed'], [pick('ff', 'bptt', { zeta: z, alim: a, ff: .8 })[0], 'feed-forward'], [pick('start', 'bptt', { zeta: z, alim: a }, 'learn=1')[0], 'trained'], [pick('start', 'bptt', { zeta: z, alim: a }, 'choose=1')[0], 'chosen each step']].map(([r, n], i) => [i + 1 + (j ? .13 : -.13), r[key][0], r[key][1], n]) }));
+[['f7a', 'Free motion', 1e9, 'g'], ['f7b', 'Free motion, 40 ms late', 1e9, 'l'], ['f7c', 'Load that slips', 6, 'g']].forEach(([h, t, a, k]) => chart($(h), { title: t, w: 320, h: 260, x: { min: .5, max: 4.5, ticks: [1, 2, 3, 4], fmt: v => ['fixed', 'feed-fwd', 'trained', 'chosen'][v - 1], label: 'servo' }, y: GY(25, [0, 5, 10, 15, 20, 25]), series: waysOf(a, k) }));
