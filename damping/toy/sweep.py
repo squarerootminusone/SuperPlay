@@ -28,6 +28,8 @@ def main():
     kw = {k: (float(v) if "." in v else int(v)) for k, v in (a.split("=") for a in sys.argv[5:])}
     tag = kw.pop("tag", None)
     ax = SW[sweep]
+    if method == "bc" and "scale" not in ax:           # imitation copies whole target positions: no speed cap, so that
+        BASE["scale"] = 1.0                            # the demonstrated motion is the same on every servo
     cfgs = [dict(BASE, **dict(zip(ax, c))) for c in itertools.product(*ax.values())]
     P = {k: jnp.asarray(np.repeat([c[k] for c in cfgs], seeds), jnp.int32 if k == "delay" else jnp.float32) for k in BASE}
     keys = jnp.tile(jax.random.split(jax.random.PRNGKey(5), seeds), (len(cfgs), 1))

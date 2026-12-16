@@ -87,7 +87,7 @@ def expert_rollout(p, key, n):
     return s["goals"].mean(), out
 
 
-def run_bc(p, key, demos=40, steps=4000, width=256):
+def run_bc(p, key, demos=10, steps=4000, width=256):
     k1, k2, k3, k4 = jax.random.split(key, 4)
     _, (o, u, q, v) = expert_rollout(p, k1, demos)
     ge, _ = expert_rollout(p, EVAL_KEY, 256)
@@ -352,7 +352,7 @@ def run_grad(p, key, n=256):
         def traj(d):
             def f(s, i):
                 a = jnp.where(i == 0, d, 0.0)
-                s2 = arm._advance(p, s, s["u"] + a)
+                s2, _ = arm._advance(p, s, s["u"] + a)
                 return s2, s2["q"]
             return jax.lax.scan(f, s, jnp.arange(100))[1]
         # effect of a one-step pulse of the target (moved there and back) = difference of two shifted steps
