@@ -14,6 +14,6 @@ source $R2/env.sh && export DK_FP64=0 PYTHONPATH=$E/src:\$HP_CODE DK_CACHE_DIR=$
 CUDA_VISIBLE_DEVICES=0 python tools/nitprobe.py $OUT/capsule.json --capsule --mj_iters 100 --acc 10,8,6 > $OUT/capsule.log 2>&1 &
 CUDA_VISIBLE_DEVICES=1 python tools/nitprobe.py $OUT/cube.json --cube --mj_iters 100 --acc 10,8,6 > $OUT/cube.log 2>&1 &
 wait
-for f in capsule cube; do tail -8 $OUT/$f.log; done
+for f in capsule cube; do tail -8 $OUT/\$f.log; done
 " < /dev/null
 echo NITACC_DONE $(date +%T)
