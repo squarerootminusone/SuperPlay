@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Damping and robot learning</title>
+<meta name="claude:search" content="An illustrated report on how the damping ratio of a robot's joint servos changes what imitation, reinforcement learning, learned models and backpropagation through a simulator can learn. Interactive servo figures, a controlled study on a small two-joint arm, and trainings of a tool-use task with the arm's servo fitted to the task.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=Inter:wght@600&display=swap">
+<style>
+/* one reading column (44rem) with figures that may be a little wider; light only, like a plain blog */
+:root{color-scheme:light;--bg:#f8f8f8;--ink:#444;--head:#535353;--soft:#777;--line:#dcdcdc;--link:#0181eb;
+--ppo:#257de0;--bptt:#f47230;--bc:#00b894;--mb:#4a4a4a;--mute:#b9c3cf;--hi:#257de0;
+--body:"IBM Plex Sans",system-ui,sans-serif;--disp:Inter,system-ui,sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.62 var(--body)}
+main{max-width:44rem;margin:0 auto;padding:3.2rem 1.1rem 5rem}h1,h2,h3{font-family:var(--disp);font-weight:600;color:var(--head);text-wrap:balance;line-height:1.25}
+h1{font-size:2.1rem;margin:0 0 1.2rem}h2{font-size:1.45rem;margin:3.2rem 0 .8rem}h3{font-size:1.08rem;margin:2rem 0 .5rem}p{margin:0 0 1.05rem}a{color:var(--link)}
+figure{margin:1.8rem 0;}figcaption{font-size:.9rem;line-height:1.5;color:var(--soft);margin-top:.5rem}
+.wide{margin-left:min(0px,calc((44rem - min(62rem,100vw - 2.2rem))/2));margin-right:min(0px,calc((44rem - min(62rem,100vw - 2.2rem))/2))}
+.row{display:grid;grid-template-columns:repeat(var(--n,3),minmax(0,1fr));gap:1rem}
+svg{display:block;width:100%;height:auto;font-family:var(--body)}svg.mj{display:inline-block;width:auto;vertical-align:middle}.eq{display:block;text-align:center;margin:1.1rem 0;overflow-x:auto}.eq svg.mj{display:inline-block}
+.grid{stroke:#e3e3e3;stroke-width:1}.axis{stroke:#9a9a9a;stroke-width:1}.ref{stroke:#777;stroke-width:1.5;stroke-dasharray:6 4}.tick{font-size:11.5px;fill:#777}.lab{font-size:12px;fill:#555}.ct{font-size:13px;font-weight:600;fill:#535353}.note{font-size:11.5px;fill:#666}.sl{font-size:12px;fill:#444}.rowl{font-size:13px;fill:#444}
+.ctl{display:flex;flex-wrap:wrap;gap:.6rem 1.6rem;margin:0 0 .9rem}.ctl label{display:grid;grid-template-columns:auto 9rem 5.2rem;align-items:center;gap:.6rem;font-size:.92rem;font-variant-numeric:tabular-nums}.ctl label.ck{grid-template-columns:auto auto}input[type=range]{width:100%;accent-color:var(--hi)}input:focus-visible,summary:focus-visible{outline:2px solid var(--link);outline-offset:3px}
+.read{font-size:.95rem;min-height:3.2em;font-variant-numeric:tabular-nums}
+.leg{display:flex;flex-wrap:wrap;gap:.2rem 1.3rem;font-size:.88rem;margin:.1rem 0 .6rem}.leg span::before{content:"";display:inline-block;width:18px;height:3px;border-radius:2px;background:var(--c);margin-right:.45rem;vertical-align:middle}
+.tw{overflow-x:auto;margin:1rem 0 1.6rem}table{border-collapse:collapse;font-size:.86rem;font-variant-numeric:tabular-nums;min-width:100%}th{text-align:left;font-weight:600;color:var(--head);border-bottom:1.5px solid #bbb;padding:.3rem .7rem .3rem 0;vertical-align:bottom}td{border-bottom:1px solid var(--line);padding:.32rem .7rem .32rem 0;vertical-align:top}caption{text-align:left;font-size:.9rem;color:var(--soft);padding-bottom:.4rem;caption-side:top}
+#tip{position:fixed;pointer-events:none;background:#333;color:#fff;font-size:12.5px;line-height:1.35;padding:.3rem .55rem;border-radius:4px;opacity:0;max-width:240px;z-index:9}
+details{margin:.8rem 0}summary{cursor:pointer;color:var(--link)}.src{font-size:.92rem}.src li{margin-bottom:.45rem}
+@media(max-width:820px){.row{grid-template-columns:1fr}.ctl label{grid-template-columns:7rem 1fr 4.6rem;width:100%}body{font-size:16px}}
+</style></head><body><div id="tip"></div><main>
+<h1>Damping and robot learning</h1>
+%%LEAD%%
+
+<h2>A servo is a spring and a damper</h2>
+<p>A learned policy almost never commands a motor directly. It sends a target position, and a small controller at the joint turns the distance to that target into torque:</p>
+\[ \tau = K_p\,(u - q) - K_d\,\dot q \]
+<p>Here \(q\) is the joint angle, \(\dot q\) its speed and \(u\) the target. The first term pulls like a spring of stiffness \(K_p\). The second resists motion like a damper of strength \(K_d\). With a joint of inertia \(I\), two numbers describe everything this servo does when the target moves:</p>
+\[ \omega_n = \sqrt{K_p / I} \qquad\qquad \zeta = \frac{K_d}{2\sqrt{K_p I}} \]
+<p>The natural frequency \(\omega_n\) says how fast the joint can react, in radians per second. The damping ratio \(\zeta\) says how it settles. Below one the joint overshoots and rings. At one it arrives as fast as it can without overshoot. Above one it creeps.</p>
+<figure class="wide" id="f1"><div class="ctl"><label><span>damping ratio ζ</span><input type="range" id="z" min="-2.3" max="1.1" step="0.01" value="-1.386"><output id="zo"></output></label><label><span>frequency ωₙ</span><input type="range" id="wn" min="4" max="30" step="0.5" value="10"><output id="wo"></output></label><label class="ck"><input type="checkbox" id="ff"><span>velocity feed-forward</span></label></div>
+<div class="row"><div id="f1a"></div><div id="f1b"></div><div id="f1c"></div></div><div class="read" id="r1"></div>
+<figcaption>Figure 1. One joint on a servo. Left, the target jumps. Middle, the target moves at a steady speed. Right, the target swings back and forth, and the curve shows how large the joint's swing is compared with the target's. The dashed line in the first two panels is the target.</figcaption></figure>
+<p>The right panel matters most for learning. A lightly damped servo amplifies commands near its natural frequency. A policy that jitters, or an exploration scheme that adds noise to its actions, always puts some energy there. At a damping ratio of 0.25 the joint swings about twice as far as it was told to.</p>
+
+<h2>Damping is paid for with lag</h2>
+<p>It is tempting to damp everything heavily. The middle panel shows the price. While the target moves at a steady speed, the joint trails it by a fixed time,</p>
+\[ t_{\text{lag}} = \frac{K_d}{K_p} = \frac{2\zeta}{\omega_n}, \]
+<p>so damping four times harder also makes the joint four times later. There are two ways out. One is a stiffer servo, which raises \(\omega_n\) and shortens the lag at the same damping ratio, at the cost of harder impacts. The other is to let the damper act on the difference between the joint's speed and the target's speed. This is called velocity feed-forward, and the checkbox above switches it on. The ringing after a jump depends on the damping as before, but the steady lag disappears.</p>
+<p>The same damper does not give the same damping ratio everywhere. The inertia a joint feels changes when the arm stretches out or picks something up, and \(\zeta\) falls as \(1/\sqrt{I}\).</p>
+
+<h2>The policy closes a second loop</h2>
+<p>A policy that watches the joint and moves the target is itself a feedback controller, wrapped around the servo. Take the simplest one, which moves the target at a speed proportional to the remaining distance, \(\dot u = k\,(g - q)\). The larger \(k\) is, the more aggressive the policy. A standard stability test (Routh's criterion) gives a limit on it:</p>
+\[ k < 2\,\zeta\,\omega_n . \]
+<p>Beyond the limit the policy and the servo push each other into a growing oscillation. Damping therefore sets how eager a policy may be. Observation or communication delay lowers the limit further.</p>
+<figure class="wide" id="f2"><div class="ctl"><label><span>damping ratio ζ</span><input type="range" id="z2" min="-2.3" max="1.1" step="0.01" value="-1.386"><output id="z2o"></output></label><label><span>policy gain k</span><input type="range" id="k" min="1" max="14" step="0.1" value="4"><output id="ko"></output></label><label><span>delay</span><input type="range" id="dl" min="0" max="160" step="10" value="0"><output id="dlo"></output></label></div>
+<div class="row" style="--n:2"><div id="f2a"></div><div id="f2b"></div></div><div class="read" id="r2"></div>
+<figcaption>Figure 2. A proportional policy around a servo with ωₙ = 10 rad/s. Left, the joint's path to a goal at 1. Right, the largest policy gain that stays stable at each damping ratio for the chosen delay. The dot is the current setting.</figcaption></figure>
+
+<h2>What a learner sees of all this</h2>
+<p>Four kinds of learning are in use for robot control, and the servo enters each at a different point. I built a small test that all four can solve: a planar arm with two joints that moves its fingertip through a chain of goals for four seconds. The score is the number of goals reached. The base servo has \(\omega_n = 10\) rad/s and \(\zeta = 0.7\). The policy acts 50 times a second and may move the target by at most 0.05 rad per step. Every point below is the mean of five seeds.</p>
+<p>The test has two versions. In the first the arm moves freely. In the second it carries a load that slips for good if the fingertip accelerates harder than 6 m/s², and the rest of the episode earns nothing. That is a crude model of a tool held in fingers.</p>
+<figure class="wide"><div class="leg" id="l3"></div><div class="row" style="--n:2"><div id="f3a"></div><div id="f3b"></div></div>
+<figcaption>Figure 3. Goals reached against the damping ratio, at fixed ωₙ. Left, free motion. Right, with the load that slips. Bars show the spread over five seeds. The two panels have their own imitation setting: the policies imitate 3 demonstrations, and on the right the demonstrator moves gently enough to keep the load.</figcaption></figure>
+<p>In free motion every reinforcement learner does best with the least damping. This is the opposite of what our tool task suggested. The reason is the lag: at fixed \(\omega_n\) more damping only makes the arm later, and a trained policy learns to steer around the ringing. Once a jerk can end the episode, the order changes. The best damping ratio moves to about one for PPO and to about 1.5 for planning and for backpropagation. With a more delicate load, 3 m/s², it moves up again to between 2.5 and 5.</p>
+<p>So no damping ratio is best for learning in general. How much is right depends on how much roughness the task forgives.</p>
+
+<h3>Imitation</h3>
+<p>An imitation policy is a regression from what the robot sees to the target it should send. It always makes small errors, and the servo filters them. For random errors of size \(\sigma\) the joint's variance is proportional to \(\sigma^2 K_p / K_d\), so a soft and well-damped servo hides them best. Two recent papers found this in practice. Bronars and colleagues report 85% success at stacking blocks with soft, overdamped gains against 39% for the other gains, and 71% against at most 50% on a real arm. Seo found that the failure rate of a robosuite policy followed damping closely, while its validation error pointed the other way.</p>
+<p>On the small arm the same thing happens when the policy is imperfect. With three demonstrations, raising \(\zeta\) from 0.1 to 1.5 lifts the score from %%bc3lo%% to %%bc3hi%%. With forty demonstrations the policy is nearly exact and damping no longer matters. Sensor noise shows the same pattern.</p>
+<figure class="wide"><div class="row" style="--n:2"><div id="f4a"></div><div id="f4b"></div></div>
+<figcaption>Figure 4. Imitation against damping, by number of demonstrations. Left, free motion. Right, with the load that slips.</figcaption></figure>
+
+<h3>Model-free reinforcement learning</h3>
+<p>PPO explores by adding noise to its actions, and the servo decides how much of that noise becomes motion. A soft servo swallows it and a lightly damped one amplifies it. The published results fit a trade-off between the two. Eßer and colleagues trained a quadruped with five damping values and two action sizes. With small actions the best damping was 0.5, with large ones it was 2. Smith and colleagues saw instability at one end and slow motion at the other. Bronars also report that PPO can reach 99% success with any gains once the action scale is retuned, which says that damping changes how hard the tuning is more than what is possible.</p>
+<p>PPO was the least sensitive of the three reinforcement learners here. It sees dropped loads directly in its returns, and it learned to keep the load at almost every damping ratio.</p>
+
+<h3>Learning a model and planning with it</h3>
+<p>I expected damping to matter most for the model's accuracy, since errors in a ringing system persist. They do, but the effect is small. The learned model's error after half a second is %%mb_lo%% mrad at \(\zeta=0.1\) and %%mb_hi%% at \(\zeta=1\). Planning with the learned model scored as well as planning with the true one at every damping ratio. Linear theory hints at why: Simchowitz and colleagues proved that systems that forget slowly are easier to identify from data, because each push stays visible longer.</p>
+<p>Delay was far more harmful. A planner that did not know about a delay of 8 steps fell from %%mbd0%% goals to %%mbd8%%. Once the planner rolled its model through the commands still on their way, it kept %%mbd8a%%. I found no paper that varies servo damping for this family of methods.</p>
+
+<h3>Backpropagation through the simulator</h3>
+<p>Here the policy is trained with the derivative of the simulated motion. The derivative passes through the servo at every step, and it shrinks or persists with the servo's own motion. One control step of length \(h\) multiplies it by about</p>
+\[ e^{-\zeta\,\omega_n h} \;\; (\zeta < 1), \qquad e^{-\omega_n\left(\zeta-\sqrt{\zeta^2-1}\right)h} \;\; (\zeta > 1), \]
+<p>so the effect of an action fades fastest near \(\zeta = 1\). A lightly damped servo rings for a long time, and a heavily damped one creeps for a long time. Both push the effect of an action past the end of the training window, where only the critic can account for it.</p>
+<figure class="wide"><div class="row" style="--n:2"><div id="f5a"></div><div id="f5b"></div></div>
+<figcaption>Figure 5. Left, how strongly a one-step nudge of the target moves the joints at each later step, summed over both joints. Right, the share of that effect that falls inside a training window of a given length. Computed by differentiating the small arm, without training.</figcaption></figure>
+<p>This did not decide the outcome when the window was 16 steps or longer. With windows of 4 and 8 steps training became unreliable, and the runs with more damping failed more often. What hurt backpropagation most was the dropped load. Dropping it is a sudden event without a slope, so the derivative says nothing about it. At \(\zeta = 0.25\) the policy drove the arm straight through the limit and reached %%bps_lo%% goals, while PPO reached %%ppos_lo%%. At \(\zeta = 1.5\) the servo itself kept the motion gentle, and backpropagation reached %%bps_hi%%.</p>
+<p>Of the four methods this one gains the most from damping. It is also the method we use. I found no paper that varies servo damping for it.</p>
+
+<h2>Stiffness, speed limits and delay</h2>
+<p>The other knobs interact with damping, and one of them can replace it.</p>
+<figure class="wide"><div class="leg" id="l6"></div><div class="row"><div id="f6a"></div><div id="f6b"></div><div id="f6c"></div></div>
+<figcaption>Figure 6. Backpropagation and PPO on the small arm with the load that slips, except the delay panel, which is free motion. Left, stiffness (as ωₙ) at ζ = 0.7. Middle, the limit on the target's speed, for two damping ratios. Right, delay of the commands.</figcaption></figure>
+<p>In free motion a stiffer servo and a higher speed limit always scored more. With the load that slips, both have an optimum, and past it backpropagation collapses first. The middle panel shows the substitution. Halving the speed limit at \(\zeta = 0.7\) gave backpropagation %%cap_half%% goals, about as many as raising the damping ratio to 1.5 at the full limit, %%bps_hi%%. Both work by keeping the arm from being jerked.</p>
+<p>Delay costs every method about the same share at every damping ratio when it is present in training. The picture changes when the delay appears only afterwards, as it does when a policy moves from a simulator to a robot.</p>
+<figure><div class="leg" id="l7"></div><div id="f7"></div>
+<figcaption>Figure 7. Policies trained without delay, then tested with the commands arriving two control steps (40 ms) late. Pale lines are the scores without the delay.</figcaption></figure>
+<p>The lightly damped policies were the best in the simulator they were trained in and the worst with 40 ms of delay. Backpropagation at \(\zeta = 0.1\) fell from %%tr_lo0%% goals to %%tr_lo2%%. At \(\zeta = 1.5\) it fell from %%tr_hi0%% to %%tr_hi2%%. This is the second loop of Figure 2 at work, and it is the strongest argument for damping that I found. It does not show up in any score measured in the training simulator.</p>
+
+%%TASK%%
+
+<h2>Numbers</h2>
+%%TABLES%%
+<h2>Sources</h2>
+%%SOURCES%%
+</main>
+<script>
+%%CHARTS%%
+const D = %%DATA%%;
+%%SCRIPT%%
+</script></body></html>
