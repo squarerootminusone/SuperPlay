@@ -17,8 +17,9 @@ out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
 recs = [(Path(a.recs[i]), a.recs[i + 1]) for i in range(0, len(a.recs), 2)]
 meta = json.loads((recs[0][0] / "record.json").read_text())["episodes"]
 G0 = np.load(recs[0][0] / "record.npz")["goals"]; g = G0[min(len(G0) - 1, int(a.seconds * 50))].astype(int); med = np.median(g); pick, kinds = [], set()
+common = set.intersection(*[{e["env"] for e in json.loads((r / "record.json").read_text())["episodes"]} for r, _ in recs])  # scenes kept in every recording
 for i in np.argsort(np.abs(g - med), kind="stable"):
-    if meta[i]["kind"] not in kinds and len(pick) < a.n: pick.append(int(i)); kinds.add(meta[i]["kind"])
+    if meta[i]["env"] in common and meta[i]["kind"] not in kinds and len(pick) < a.n: pick.append(int(i)); kinds.add(meta[i]["kind"])
 pick = a.pick or pick
 print("median goals", med, "picked", [(i, meta[i]["kind"], int(g[i])) for i in pick], flush=True)
 H, W = a.size
@@ -48,8 +49,9 @@ r, d, cam = mujoco.Renderer(m, H, W), mujoco.MjData(m), mujoco.MjvCamera()
 cam.type = mujoco.mjtCamera.mjCAMERA_FREE; cam.azimuth, cam.elevation, cam.distance = a.view; cam.lookat[:] = [0.0, 0.0, 0.2]
 for j, (rec, label) in enumerate(recs):
     z = np.load(rec / "record.npz"); info = json.loads((rec / "record.json").read_text())["episodes"]
-    for e in pick:
-        assert info[e]["oid"] == meta[e]["oid"], "the recordings do not share their tools"
+    for env in [meta[i]["env"] for i in pick]:
+        e = next(i for i, x in enumerate(info) if x["env"] == env)
+        assert info[e]["oid"] == next(x["oid"] for x in meta if x["env"] == env), "the recordings do not share their tools"
         G = geoms_of(mujoco.MjModel.from_binary_path(str(rec / f"model_e{e}.mjb")), ob)
         q, gp, gR, n = z["qpos"][:, e], z["goal_pos"][:, e], z["goal_R"][:, e].reshape(-1, 3, 3), z["goals"][:, e]
         fr = []
@@ -60,5 +62,5 @@ for j, (rec, label) in enumerate(recs):
                 add(r.scene, ty, s, p + R @ gpos, R @ gm, [*c[:3], 1.0]); add(r.scene, ty, s, gp[t] + gR[t] @ gpos, gR[t] @ gm, [.2, .85, .3, .55] if new else [1, 1, 1, .35])
             im = Image.fromarray(r.render()); dr = ImageDraw.Draw(im); dr.rectangle([0, 0, W, 32], fill=(30, 30, 30))
             dr.text((10, 5), f"{label}    goals: {int(n[t])}    {t * 0.02:4.1f} s", font=font, fill=(255, 255, 255)); fr.append(np.asarray(im))
-        imageio.mimwrite(out / f"ep{e}_{j}.mp4", fr, fps=25, quality=7, macro_block_size=1)
-        print("CLIP", e, label, info[e]["kind"], "goals", int(n[-1]), "in the clip", int(n[min(len(n) - 1, int(a.seconds * 50))]), len(fr), flush=True)
+        imageio.mimwrite(out / f"ep{env}_{j}.mp4", fr, fps=25, quality=7, macro_block_size=1)
+        print("CLIP", env, label, info[e]["kind"], "goals", int(n[-1]), "in the clip", int(n[min(len(n) - 1, int(a.seconds * 50))]), len(fr), flush=True)
