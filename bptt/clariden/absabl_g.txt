@@ -1,0 +1,9 @@
+# 2 h on the 1,200 tools, round 6 of the audit (16 Dec), CONFIG=configs/p2p_tools.toml with TASKO=' ', CODE=code-r6 and
+# ENVF=code-r6/bptt/clariden/env-m13.sh. Compared with round 5's after_s0/s1 (the same default, engine and goals).
+# simple: the reward pays for changes only (reach 50 per m and fingertip, lift 100, closer 200 per m), 30 per step near the
+#   goal and the joint-speed penalty; no goal, far, bonus and arm-action terms.
+# fspeed: a finger action is the speed of its target, as for the arm, at most 0.04 rad per step (2 rad/s).
+0 simple_s0 nm eval.every=100|run.seed=0|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.reward=changes bench 120
+1 simple_s1 nm eval.every=100|run.seed=1|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.reward=changes bench 120
+2 fspeed_s0 nm eval.every=100|run.seed=0|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.finger_action=delta|task.d_fing=0.04 bench 120
+3 fspeed_s1 nm eval.every=100|run.seed=1|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.finger_action=delta|task.d_fing=0.04 bench 120

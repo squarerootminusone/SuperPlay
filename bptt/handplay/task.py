@@ -180,6 +180,14 @@ class HandplayConfig(BenchConfig):
     w_near: float = opt(0.0, "goals=p2p: reward of each step that counts towards a goal (keypoints within 1.5 x the "
                         "tolerance; hold_steps of them reach it). Play2Perfect: 100, half a metre of its progress reward",
                         min=0.0, bitwise=True)
+    reward: str = opt("levels", "levels: every step pays for how good its state is (w_reach, w_lift, w_goal, w_bonus, w_far, "
+                      "w_act). changes: every step pays for what it changed, c_reach x metres the fingertips got closer to the "
+                      "tool (summed over the five), c_lift x the share of the goal height gained, c_goal x metres the "
+                      "keypoints got closer to the goal (moving back costs the same, holding still pays nothing). w_near and "
+                      "w_vel_arm, w_vel_hand count in both", choices=("levels", "changes"), bitwise=True)
+    c_reach: float = opt(50.0, "reward=changes: per metre and fingertip (Play2Perfect's 50)", min=0.0, bitwise=True)
+    c_lift: float = opt(100.0, "reward=changes: for the whole way from the table up to the goal's height", min=0.0, bitwise=True)
+    c_goal: float = opt(200.0, "reward=changes: per metre of mean keypoint distance (Play2Perfect's 200)", min=0.0, bitwise=True)
     w_act: float = opt(0.05, "penalty weight: mean squared action", bitwise=True)
     # contact switches (engine with forest_engine.hscale, DK_HSCALE=1, for adapt)
     adapt: int = opt(0, "adaptive steps: each substep also as this many shorter steps, kept where a contact starts "

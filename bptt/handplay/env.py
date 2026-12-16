@@ -107,7 +107,8 @@ class HandPlay(Spec):
     def __init__(self, cfg):
         self.cfg = cfg
         self.control_dt, self.time_limit = float(cfg.control_dt), float(cfg.episode_s)
-        self.max_reward = float(cfg.w_reach + cfg.w_lift + cfg.w_goal + cfg.w_bonus)
+        self.max_reward = (float(cfg.w_reach + cfg.w_lift + cfg.w_goal + cfg.w_bonus) if cfg.reward == "levels"
+                           else max(float(cfg.w_near), 1.0))
         # cfg.sizes: several boxes in one build, each world with its own (the engine's per-world object size and
         # inertia). The scene then has a cube of the largest half extent, which bounds every world's box.
         self.sizes = scene.parse_sizes(cfg.sizes) if cfg.sizes else None
@@ -585,7 +586,32 @@ class HandPlay(Spec):
                 "tips_rel": (self.tips(env, F) - op[:, None, :]).reshape(-1, 15),
                 "kp_err": (s.aux["goal_kp"].reshape(-1, 4, 3) - kp).reshape(-1, 12), **size}
 
+    def _progress(self, env, st, F, goal):
+        """What task.reward = changes pays differences of, against the goal fields `goal`: minus the summed fingertip
+        distances to the object (m), the share of the goal height reached, minus the mean keypoint distance (m); and the
+        largest keypoint distance."""
+        st = st._replace(aux={**st.aux, **goal})
+        op, _ = self.obj_pose(env, F)
+        d_kp, d_max, _, _ = self.errors(env, st, F)
+        rest = st.aux["rest_z"]
+        h = jnp.clip((op[:, 2] - rest) / (goal["goal_pos"][:, 2] - rest), 0.0, 1.0)
+        return (-jnp.sum(norm(self.tips(env, F) - op[:, None, :]), -1), h, -d_kp), d_max
+
+    def _reward_changes(self, env, s2, s, F):
+        cfg, c = self.cfg, self.consts(env)
+        goal = {k: s.aux[k] for k in ("goal_pos", "goal_R", "goal_kp")}      # the goal in force during the step
+        new, d_max = self._progress(env, s2, F, goal)
+        old, _ = self._progress(env, s, env.frames(s), goal)
+        terms = {k: w * (b - a) for k, w, a, b in zip(("reach", "lift", "closer"), (cfg.c_reach, cfg.c_lift, cfg.c_goal), old, new)}
+        terms["act"] = -self._speed_cost(c, s2)
+        if cfg.goals == "p2p" and cfg.w_near > 0:
+            near = jax.lax.stop_gradient(d_max) <= 1.5 * jax.lax.stop_gradient(s2.aux["tol"])
+            terms["near"] = cfg.w_near * near.astype(F32)
+        return sum(terms.values()), terms
+
     def reward(self, env, s2, action, s, F):
+        if self.cfg.reward == "changes":
+            return self._reward_changes(env, s2, s, F)
         cfg, c = self.cfg, self.consts(env)
         op, _ = self.obj_pose(env, F)
         palm = F.site_xpos(c["L"]["palm_site"])
