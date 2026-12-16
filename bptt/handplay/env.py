@@ -93,6 +93,11 @@ class HandPlay(Spec):
         self.sizes = scene.parse_sizes(cfg.sizes) if cfg.sizes else None
         box = dict(half=cfg.half, shape=cfg.shape, half_y=cfg.half_y, half_z=cfg.half_z)
         # cfg.objects: Play2Perfect's object pool, each world with one (the engine's per-world object geoms and inertia)
+        self.goal_bank = None
+        if getattr(cfg, "p2p_goal_bank", ""):
+            from pathlib import Path
+            z = np.load(Path(__file__).resolve().parent / "data" / cfg.p2p_goal_bank)
+            self.goal_bank = (z["pos"].astype(np.float32), z["quat"].astype(np.float32))       # (chains, 51, 3 | 4)
         self.pool = None
         if cfg.objects == "p2p":
             from handplay import p2p_objects
@@ -370,6 +375,10 @@ class HandPlay(Spec):
             # none yet); clk: steps since the last tightening; gseed: the world's seed for its next goals
             extra = {**extra, "since": zero, "goals": zero, "near": zero, "tol": zero - 1.0, "gema": zero - 1.0,
                      "clk": zero, "gseed": rnd.uniform((B,), 0.0, 2.0 ** 24)}
+            if self.goal_bank is not None:
+                gpos, Rg = self.bank_goal(extra["gseed"], zero)
+            if cfg.p2p_goal_clear >= 0:
+                gpos = self.clear_table(env, extra, gpos, Rg)
         ko = self.kp_world(env, extra["oid"]) if "oid" in extra else None
         gkp = (gpos[:, None, :] + jnp.einsum("bij,bkj->bki", Rg, ko) if ko is not None
                else gpos[:, None, :] + jnp.einsum("bij,kj->bki", Rg, jnp.asarray(c["kp"])))
@@ -410,27 +419,57 @@ class HandPlay(Spec):
         cfg, a = self.cfg, s2.aux
         c_rest = a["rest_z"]
         F = env.frames(s2)
-        _, dmax, _, _ = self.errors(env, s2, F)
+        _, dmax, _, rot = self.errors(env, s2, F)
         z = self.obj_pose(env, F)[0][:, 2]
         sg = jax.lax.stop_gradient
         hold = jnp.where(sg(dmax) < cfg.tol, a["hold"] + 1.0, 0.0)
         up = (sg(z) > c_rest + 0.02).astype(F32)
         tipc = sg(tipc)
         if cfg.goals == "p2p":
-            return self._chain(env, s2, a, sg(dmax), sg(z), tgt, tipc, up)
+            return self._chain(env, s2, a, sg(dmax), sg(rot), sg(z), tgt, tipc, up)
         return {**a, "tgt": tgt, "tipc": tipc, "hold": hold,
                 "succ": jnp.maximum(a["succ"], (hold >= cfg.hold_steps).astype(F32)),
                 "lifted": jnp.maximum(a["lifted"], (sg(z) > c_rest + 0.03).astype(F32)),
                 "regrasp": a["regrasp"] + up * jnp.sum(jnp.maximum(tipc - a["tipc"], 0.0), -1)}
 
-    def _chain(self, env, s2, a, dmax, z, tgt, tipc, up):
+    BANK_EVAL = 512                                    # the bank's last chains, for the evaluator only (gseed < 0)
+
+    def bank_goal(self, gseed, k):
+        """Goal k of the chain a world's seed picks: position (B, 3) and rotation (B, 3, 3)."""
+        pos, quat = self.goal_bank
+        n = pos.shape[0] - self.BANK_EVAL
+        i = jnp.where(gseed < 0, n - 1 - gseed.astype(jnp.int32), gseed.astype(jnp.int32) % n)
+        k = jnp.clip(k.astype(jnp.int32), 0, pos.shape[1] - 1)
+        return jnp.asarray(pos)[i, k], quat_mat(jnp.asarray(quat)[i, k])
+
+    def clear_table(self, env, a, gpos, Rg):
+        """Goal positions raised until the world's object, at the goal, is p2p_goal_clear above the table (z = 0)."""
+        pool = self.consts(env)["pool"]
+        if self.cfg.p2p_goal_clear < 0 or pool is None:
+            return gpos
+        P = pool["P"]
+        cyl = P["cyl_size"]
+        handle = np.where(P["cyl"][:, None], np.stack([cyl[:, 1], cyl[:, 0], cyl[:, 0]], 1), P["box"])
+        oid = a["oid"].astype(jnp.int32)
+        up = Rg[:, 2]                                  # the world's vertical in the object's axes
+        drop = jnp.sum(jnp.abs(up) * jnp.asarray(handle, F32)[oid], -1)
+        head = jnp.sum(jnp.abs(up) * jnp.asarray(P["head"], F32)[oid], -1) - up[:, 0] * jnp.asarray(P["head_x"], F32)[oid]
+        drop = jnp.maximum(drop, jnp.where(jnp.asarray(P["head_on"])[oid], head, 0.0))
+        return gpos.at[:, 2].set(jnp.maximum(gpos[:, 2], drop + self.cfg.p2p_goal_clear))
+
+    def _near_goal(self, dmax, rot, tol):
+        """Play2Perfect's test (the farthest keypoint within 1.5 x the tolerance), and the rotation limit if there is one."""
+        near = dmax <= 1.5 * tol
+        return near & (rot <= math.radians(self.cfg.p2p_rot_tol)) if self.cfg.p2p_rot_tol > 0 else near
+
+    def _chain(self, env, s2, a, dmax, rot, z, tgt, tipc, up):
         """after() with Play2Perfect's goals (cfg.goals = p2p): goal hits, the next goal, the tolerance curriculum."""
         cfg = self.cfg
         B = dmax.shape[0]
         # the batch's tolerance: the tightest any world has (new episodes carry -1); its goals per finished episode
         known = a["tol"] > 0
         tol = jnp.where(jnp.any(known), jnp.min(jnp.where(known, a["tol"], 1.0)), cfg.p2p_tol0)
-        near = a["near"] + (dmax <= 1.5 * tol).astype(F32)
+        near = a["near"] + self._near_goal(dmax, rot, tol).astype(F32)
         hit = near >= cfg.hold_steps
         goals = a["goals"] + hit
         since = jnp.where(hit, 0.0, a["since"] + 1.0)
@@ -447,6 +486,11 @@ class HandPlay(Spec):
         Rp = a["goal_R"].reshape(B, 3, 3)
         gpos = jnp.where(hit[:, None], jnp.clip(a["goal_pos"] + dp, lo, hi), a["goal_pos"])
         Rg = jnp.where(hit[:, None, None], rodrigues(ax / norm(ax)[:, None], ang) @ Rp, Rp)
+        if self.goal_bank is not None:
+            bpos, bR = self.bank_goal(a["gseed"], goals)
+            gpos, Rg = jnp.where(hit[:, None], bpos, a["goal_pos"]), jnp.where(hit[:, None, None], bR, Rp)
+        if cfg.p2p_goal_clear >= 0:
+            gpos = jnp.where(hit[:, None], self.clear_table(env, a, gpos, Rg), gpos)
         ko = self.kp_world(env, a["oid"]) if "oid" in a else None
         gkp = (gpos[:, None, :] + jnp.einsum("bij,bkj->bki", Rg, ko) if ko is not None
                else gpos[:, None, :] + jnp.einsum("bij,kj->bki", Rg, jnp.asarray(self.consts(env)["kp"])))
@@ -537,7 +581,7 @@ class HandPlay(Spec):
         sg_ = s2
         if cfg.goals == "p2p":                         # the goal in force during the step: s2 may hold the next one
             sg_ = s2._replace(aux={**s2.aux, **{k: s.aux[k] for k in ("goal_pos", "goal_R", "goal_kp")}})
-        d_kp, d_max, _, _ = self.errors(env, sg_, F)
+        d_kp, d_max, _, rot_ = self.errors(env, sg_, F)
         gz, rest = sg_.aux["goal_pos"][:, 2], s2.aux["rest_z"]
         lift = jnp.clip((op[:, 2] - rest) / (gz - rest), 0.0, 1.0)
         terms = {"reach": cfg.w_reach * (1.0 - jnp.tanh(d_reach / 0.08)), "lift": cfg.w_lift * lift,
@@ -547,7 +591,7 @@ class HandPlay(Spec):
         if cfg.w_far > 0:
             terms["far"] = cfg.w_far * jnp.maximum(0.6 - d_kp, 0.0)
         if cfg.goals == "p2p" and cfg.w_near > 0:
-            near = jax.lax.stop_gradient(d_max) <= 1.5 * jax.lax.stop_gradient(s2.aux["tol"])
+            near = self._near_goal(*(jax.lax.stop_gradient(v) for v in (d_max, rot_, s2.aux["tol"])))
             terms["near"] = cfg.w_near * near.astype(F32)
         return sum(terms.values()), terms
 

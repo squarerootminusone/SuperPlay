@@ -165,6 +165,14 @@ class HandplayConfig(BenchConfig):
     p2p_cur_goals: float = opt(3.0, "goals=p2p: goals per finished episode that tighten the tolerance", bitwise=True)
     p2p_cur_s: float = opt(50.0, "goals=p2p: simulated seconds between tightenings at most (P2P: 3000 frames of "
                            "16.7 ms)", bitwise=True)
+    p2p_rot_tol: float = opt(0.0, "goals=p2p: a goal also needs the object's orientation within this angle of it, deg, at "
+                             "every step that counts towards reaching it and for w_near (0: no limit of its own; the "
+                             "keypoints alone allow 16 deg of tilt and 59 deg of roll at 2 cm)", bitwise=True)
+    p2p_goal_bank: str = opt("", "goals=p2p: goal chains from this file of handplay/data (tools/goalbank.py), each goal "
+                             "within the arm's reach with several grasps, in place of random draws; its last 512 chains "
+                             "are only used by the evaluator (empty: random draws, as Play2Perfect)", bitwise=True)
+    p2p_goal_clear: float = opt(-1.0, "goals=p2p: goals are raised until the object at the goal clears the table by this "
+                                "much, m (-1: off; a long tool standing at a low goal would be inside the table)", bitwise=True)
     w_reach: float = opt(0.5, "reward weight: fingertips and palm near the cube", bitwise=True)
     w_lift: float = opt(1.0, "reward weight: cube height up to the goal height", bitwise=True)
     w_goal: float = opt(2.0, "reward weight: keypoint distance to the goal", bitwise=True)
@@ -637,6 +645,10 @@ class ChainEvaluator:
             s = env.batch_reset(k0, n)
             if chained:
                 s = set_aux(s, {**s.ts.aux, "tol": jnp.full((n,), tol / 1.5), "clk": jnp.full((n,), -1e9)})
+                if sp.goal_bank is not None:           # the chains kept for scoring
+                    a = {**s.ts.aux, "gseed": -1.0 - jnp.arange(n, dtype=jnp.float32) % 512}
+                    g0, R0 = sp.bank_goal(a["gseed"], jnp.zeros(n))
+                    s = set_aux(s, with_goal(a, sp.clear_table(tk, a, g0, R0), R0))
             else:
                 s = set_aux(s, with_goal(s.ts.aux, lo + (hi - lo) * jax.random.uniform(k1, (n, 3)),
                                          quat_mat(jax.random.normal(k2, (n, 4)))))
