@@ -597,7 +597,7 @@ class HandTask(EngineTask):
         a, tgt, lo, hi = self.clamp(action), state.aux["tgt"], jnp.asarray(c["lo"]), jnp.asarray(c["hi"])
         ds = jnp.asarray(c["dscale"])
         if getattr(self, "gain_set", None) is not None:  # (tools/gainopt.py) the third row: factors on the arm's speed caps
-            ds = (jnp.ones_like(tgt) * ds).at[:, jnp.asarray(c["L"]["base_act"])].multiply(self.gain_set[2])
+            ds = ds * jnp.ones_like(ds).at[jnp.asarray(c["L"]["base_act"])].set(self.gain_set[2])
         delta = jnp.clip(tgt + ds * a, lo, hi)
         if not c["fabs"].any():
             return delta
