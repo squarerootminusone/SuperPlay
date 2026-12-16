@@ -39,6 +39,8 @@ KP_P2P = np.array([[1, 1, 1], [1, 1, -1], [-1, -1, 1], [-1, -1, -1]], np.float32
 # +y and the table top at 0.53), turned to this scene (the arm along -x) and measured from the table top
 P2P_VOL_LO, P2P_VOL_HI = (-0.2, -0.35, 0.07), (0.2, 0.35, 0.42)
 P2P_DELTA_M, P2P_DELTA_DEG, P2P_MAX_GOALS = 0.1, 90.0, 50
+IIWA_SHOULDER_Z = 0.36                                 # height of the arm's joint 2 above its base, m
+GOAL_DRAWS = 24                                        # candidates per goal with task.goal_reach / goal_clear
 P2P_FALL = 0.43                                        # task.table = p2p: the episode ends this far below the table top (P2P: object z < 0.1, top at 0.53)
 P2P_BOX_Y = 0.6                                        # goals = p2p: the workspace's half width in y (goals reach 0.35)
 
@@ -376,6 +378,10 @@ class HandPlay(Spec):
             lo, hi = jnp.asarray(P2P_VOL_LO, F32), jnp.asarray(P2P_VOL_HI, F32)
             gpos = lo + (hi - lo) * rnd.uniform((B, 3), 0.0, 1.0)
             Rg = quat_mat(rnd.normal((B, 4)))
+            if self._filtered():
+                K = GOAL_DRAWS
+                gpos, Rg = self._pick_goal(c, lo + (hi - lo) * rnd.uniform((K, B, 3), 0.0, 1.0),
+                                           quat_mat(rnd.normal((K * B, 4))).reshape(K, B, 3, 3), extra.get("oid"))
             # since: steps since the last goal; goals: goals reached; near: steps near the goal (in total); tol: the
             # curriculum's tolerance (-1 until the batch gives it); gema: goals per finished episode (moving mean, -1:
             # none yet); clk: steps since the last tightening; gseed: the world's seed for its next goals
@@ -434,6 +440,32 @@ class HandPlay(Spec):
                 "lifted": jnp.maximum(a["lifted"], (sg(z) > c_rest + 0.03).astype(F32)),
                 "regrasp": a["regrasp"] + up * jnp.sum(jnp.maximum(tipc - a["tipc"], 0.0), -1)}
 
+    def _filtered(self):
+        return self.cfg.goal_reach > 0 or self.cfg.goal_clear
+
+    def _pick_goal(self, c, gpos, Rg, oid):
+        """Of K candidate goals per world, positions (K, B, 3) and rotations (K, B, 3, 3), the first that the arm reaches
+        (cfg.goal_reach: the goal's distance from the arm's shoulder) and whose tool clears the table's height
+        (cfg.goal_clear); where none does, the one that misses by the least."""
+        cfg = self.cfg
+        miss = jnp.zeros(gpos.shape[:2], F32)
+        if cfg.goal_reach > 0:
+            sh = jnp.asarray([cfg.arm_x, 0.0, cfg.arm_z + IIWA_SHOULDER_Z], F32)
+            miss = miss + jnp.maximum(norm(gpos - sh) - cfg.goal_reach, 0.0)
+        if cfg.goal_clear:
+            P, i, zr = c["pool"]["P"], oid.astype(jnp.int32), Rg[..., 2, :]        # zr: world height along the tool's axes
+            g = lambda k: jnp.asarray(np.asarray(P[k], np.float32))[i]
+            r, hl = g("cyl_size")[:, 0], g("cyl_size")[:, 1]
+            along = jnp.abs(zr[..., 0])
+            cyl = along * hl + r * (1.0 if cfg.obj_capsule else jnp.sqrt(jnp.maximum(1.0 - along ** 2, 0.0)))
+            down = jnp.where(g("cyl") > 0, cyl, jnp.sum(jnp.abs(zr) * g("box"), -1))   # how far the handle reaches below the centre
+            head = jnp.sum(jnp.abs(zr) * g("head"), -1) - zr[..., 0] * g("head_x")
+            down = jnp.where(g("head_on") > 0, jnp.maximum(down, head), down)
+            miss = miss + jnp.maximum(down - gpos[..., 2], 0.0)
+        j = jnp.argmin(miss, 0)                        # the first of equal ones
+        b = jnp.arange(gpos.shape[1])
+        return gpos[j, b], Rg[j, b]
+
     def _chain(self, env, s2, a, dmax, z, tgt, tipc, up):
         """after() with Play2Perfect's goals (cfg.goals = p2p): goal hits, the next goal, the tolerance curriculum."""
         cfg = self.cfg
@@ -454,10 +486,24 @@ class HandPlay(Spec):
             k1, k2, k3 = jax.random.split(key, 3)
             return (jax.random.uniform(k1, (3,), F32, -P2P_DELTA_M, P2P_DELTA_M), jax.random.normal(k2, (3,), F32),
                     jax.random.uniform(k3, (), F32, -math.radians(P2P_DELTA_DEG), math.radians(P2P_DELTA_DEG)))
-        dp, ax, ang = jax.vmap(draw)(a["gseed"], goals)
         Rp = a["goal_R"].reshape(B, 3, 3)
-        gpos = jnp.where(hit[:, None], jnp.clip(a["goal_pos"] + dp, lo, hi), a["goal_pos"])
-        Rg = jnp.where(hit[:, None, None], mm(rodrigues(ax / norm(ax)[:, None], ang), Rp), Rp)
+        if self._filtered():                           # several candidates per world, the first one that fits
+            K = GOAL_DRAWS
+
+            def draws(seed, k):
+                key = jax.random.fold_in(jax.random.fold_in(jax.random.PRNGKey(17), seed.astype(jnp.uint32)), k.astype(jnp.uint32))
+                k1, k2, k3 = jax.random.split(key, 3)
+                return (jax.random.uniform(k1, (K, 3), F32, -P2P_DELTA_M, P2P_DELTA_M), jax.random.normal(k2, (K, 3), F32),
+                        jax.random.uniform(k3, (K,), F32, -math.radians(P2P_DELTA_DEG), math.radians(P2P_DELTA_DEG)))
+            dp, ax, ang = (jnp.swapaxes(x, 0, 1) for x in jax.vmap(draws)(a["gseed"], goals))      # (K, B, ...)
+            turn = rodrigues((ax / norm(ax)[..., None]).reshape(-1, 3), ang.reshape(-1)).reshape(K, B, 3, 3)
+            npos, nR = self._pick_goal(self.consts(env), jnp.clip(a["goal_pos"] + dp, lo, hi), mm(turn, Rp[None]), a.get("oid"))
+            gpos = jnp.where(hit[:, None], npos, a["goal_pos"])
+            Rg = jnp.where(hit[:, None, None], nR, Rp)
+        else:
+            dp, ax, ang = jax.vmap(draw)(a["gseed"], goals)
+            gpos = jnp.where(hit[:, None], jnp.clip(a["goal_pos"] + dp, lo, hi), a["goal_pos"])
+            Rg = jnp.where(hit[:, None, None], mm(rodrigues(ax / norm(ax)[:, None], ang), Rp), Rp)
         ko = self.kp_world(env, a["oid"]) if "oid" in a else None
         gkp = (gpos[:, None, :] + mv(Rg[:, None], ko) if ko is not None
                else gpos[:, None, :] + mv(Rg[:, None], jnp.asarray(self.consts(env)["kp"])[None]))

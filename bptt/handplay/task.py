@@ -161,6 +161,10 @@ class HandplayConfig(BenchConfig):
                      "force during it, also the step that reaches it; the tolerance follows P2P's curriculum "
                      "(p2p_tol0 down to p2p_tol1, x 0.9 whenever finished episodes average p2p_cur_goals goals, at most "
                      "once per p2p_cur_s of simulated time), shared by the batch", choices=("", "p2p"), bitwise=True)
+    goal_reach: float = opt(0.0, "goals=p2p: only goals at most this far from the arm's shoulder, m (0: any). With a straight "
+                            "arm the centre of a held tool gets to about 1.10 m; 0.99 is 90% of that", min=0.0, bitwise=True)
+    goal_clear: bool = opt(False, "goals=p2p: only goals whose tool, turned as the goal asks, is nowhere below the table's "
+                           "height (Play2Perfect's rule allows up to 17 cm)", bitwise=True)
     p2p_tol0: float = opt(0.02, "goals=p2p: the tolerance at the start of the curriculum, m", bitwise=True)
     p2p_tol1: float = opt(0.01, "goals=p2p: the curriculum's floor, m", bitwise=True)
     p2p_cur_goals: float = opt(3.0, "goals=p2p: goals per finished episode that tighten the tolerance", bitwise=True)

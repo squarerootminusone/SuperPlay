@@ -28,6 +28,9 @@ PY
   for t in p2p plane; do
     DK_FP64=1 CUDA_VISIBLE_DEVICES=\$([ \$t = p2p ] && echo 3 || echo 0) python tools/p2pcheck.py $O/step_\$t.json --table \$t --hand sharpa --arm --cyl 1 --per 4 --steps 45 --invweight per_world_mass --grad 16 --grad_free --mjnative --tolfloor > $O/step_\$t.log 2>&1 &
   done
+  CUDA_VISIBLE_DEVICES=1 python tools/goalcheck.py configs/p2p_tools.toml > $O/goals_after.log 2>&1 & G1=\$!
+  CUDA_VISIBLE_DEVICES=2 python tools/goalcheck.py configs/p2p_tools.toml --set task.table=plane task.arm_torque=p2p task.arm_x=-0.9 task.arm_z=0.0 task.arm_pose=free > $O/goals_before.log 2>&1 & G2=\$!
+  wait \$G1 \$G2
   CONFIG=configs/p2p_tools.toml ARMS='1 new_default nm run.seed=0|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 3
 2 new_plane nm run.seed=0|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.table=plane|task.arm_torque=p2p|task.arm_x=-0.9|task.arm_z=0.0|task.arm_pose=free bench 3' TASK_OVERRIDE=' ' PREBUILD_SCENES=none RUN=$O bash $C/timing/nabla_runs.sh
   CUDA_VISIBLE_DEVICES=1 python tools/record.py rollout $O/new_default $O/rec --envs 256 --seed 1 --pick 0 1 2 3 > $O/rec.log 2>&1
@@ -35,6 +38,7 @@ PY
 bad=0
 grep '^{"check"' $O/check.log | grep -E 'arm_servo|arm_damping|"quat"|speed_cost|rollout' | cut -c1-1800
 grep -q '"check": "rollout", "finite": true' $O/check.log || { bad=1; tail -5 $O/check.log; }
+for n in after before; do echo "goals $n"; grep '^{"check"' $O/goals_$n.log; grep -q '"pass": true' $O/goals_$n.log || { bad=1; tail -5 $O/goals_$n.log; }; done
 for n in new_default new_plane; do
   echo "$n DONE=$(cat $O/$n/DONE 2>/dev/null) $(tail -1 $O/$n/log.jsonl 2>/dev/null | cut -c1-500)"; [ -s $O/$n/DONE ] || bad=1
 done
