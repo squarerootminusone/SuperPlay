@@ -10,6 +10,7 @@
 set -uo pipefail
 R2=/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214
 # CODE, ENVF: another code copy and environment file (the learner round: code-mem, code-mem/bptt/clariden/env-mem.sh)
+# TASKO: the --set options before every arm's own (' ': none, the config file decides)
 CODE=$R2/${CODE:-code-abs}; ENVF=$R2/${ENVF:-env-abs.sh}
 RUN=$R2/runs/absabl; REC=$R2/runs/absabl_rec; mkdir -p $RUN $REC
 echo "job $SLURM_JOB_ID $(hostname) $(date +%T) arms=$ARMS_FILE code=$(cat $CODE/COMMIT)"
@@ -24,7 +25,7 @@ echo "$ARMS" | awk '{print "arm", $1, $2}'
 UE="uenv --repo /iopsstor/scratch/cscs/wkim/.uenv-images run pytorch/v2.9.1:v2 --view=default --"
 if [ -n "$ARMS" ]; then
   srun --overlap --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c \
-    "source $ENVF && export DK_FP64=0 && cd \$HP_CODE && CONFIG=${CONFIG:-configs/bptt.toml} ARMS='$ARMS' TASK_OVERRIDE='task.arm=iiwa14 task.hand=sharpa task.arm_x=-0.9 task.arm_table=true' PREBUILD_SCENES=none RUN=$RUN bash $SNAP/nabla_runs.sh" < /dev/null 2>&1 | grep -v skybox
+    "source $ENVF && export DK_FP64=0 && cd \$HP_CODE && CONFIG=${CONFIG:-configs/bptt.toml} ARMS='$ARMS' TASK_OVERRIDE='${TASKO:-task.arm=iiwa14 task.hand=sharpa task.arm_x=-0.9 task.arm_table=true}' PREBUILD_SCENES=none RUN=$RUN bash $SNAP/nabla_runs.sh" < /dev/null 2>&1 | grep -v skybox
 fi
 echo "TRAIN_DONE $(date +%T)"
 for line in $(grep -v '^#' $ARMS_FILE | awk '{print $1 ":" $2}'); do

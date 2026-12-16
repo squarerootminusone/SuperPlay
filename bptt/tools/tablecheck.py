@@ -28,15 +28,16 @@ def main():
     P = p2p_objects.pool(per_type=100, cylinders=True, types=p2p_objects.P2P_TYPES)
     b = scene.p2p_bounds(P)
     ids = np.concatenate([np.nonzero(P["dist"] == d)[0][:a.per] for d in np.unique(P["dist"])])
-    kw = dict(timestep=0.02 / 3, arm="iiwa14", hand="sharpa", arm_x=-0.9, arm_table=True, cone="pyramidal", shape="p2p", p2p=b)
+    kw = dict(timestep=0.02 / 3, arm="iiwa14", hand="sharpa", arm_x=-0.8, arm_z=-0.53, arm_table=False, cone="pyramidal", shape="p2p", p2p=b)
     q = None
-    for name in ("plane", "p2p"):
+    for name in ("plane", "p2p"):              # (arm against an endless plane: its links are below it, so it must not touch)
         xml = scene.p2p_arm_servo(scene.compose(**kw), None, scene.REAL_ARM_EFFORT)
         m = mujoco.MjModel.from_xml_string(scene.p2p_table(xml) if name == "p2p" else xml)
         L = scene.layout(m)
         if q is None:
             q = scene.pose0(m, L)
-            q[L["base_q"]] = scene.arm_home(m, L, q, np.array([0.0, 0.0, 0.25]), scene.palm_down())[0]
+            q[L["base_q"]] = scene.arm_home(m, L, q, np.array([0.0, 0.0, 0.25]), scene.palm_down(),
+                                            scene.P2P_ARM_POSE)[0]
             print(json.dumps({"forcerange": [m.actuator_forcerange[i, 1] for i in L["base_act"]]}))
         oq, ob = L["obj_q"], L["obj_body"]
         models = [scene.p2p_model(m, P, int(k)) for k in ids]

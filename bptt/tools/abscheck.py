@@ -44,7 +44,7 @@ def main():
          forcerange=m.actuator_forcerange[ai].tolist(), d_arm=cfg.d_arm)
     if cfg.arm:
         from handplay import scene
-        M, q = scene.arm_inertia(tk.spec.xml, 0.5 * (cfg.hand_z_lo + cfg.hand_z_hi))
+        M, q = scene.arm_inertia(tk.spec.xml, 0.5 * (cfg.hand_z_lo + cfg.hand_z_hi), tk.spec._arm_pose())
         kp, kd = m.actuator_gainprm[ai, 0], -m.actuator_biasprm[ai, 2]
         z = lambda p, d: np.round(d / (2 * np.sqrt(p * np.diag(M))), 3).tolist()
         emit("arm_damping", inertia=np.round(np.diag(M), 4).tolist(), ratio=z(kp, kd),

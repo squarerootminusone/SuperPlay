@@ -102,6 +102,8 @@ def main():
         kw.update(ccd_tol=1e-12, ccd_iters=200)
     if a.arm:
         kw.update(arm="iiwa14", arm_table=True, arm_x=-0.9 if a.hand == "sharpa" else -1.1)
+    if a.arm and a.table == "p2p" and a.hand == "sharpa":   # Play2Perfect's arm base and configuration
+        kw.update(arm_x=-0.8, arm_z=-0.53, arm_pose="p2p")
     kw.update(table=a.table, hand=a.hand)
     if a.cube and a.shape:
         kw.update(shape=a.shape)

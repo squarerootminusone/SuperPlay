@@ -7,7 +7,8 @@
 # Since 16 Dec: damping ratio 0.8 on arm joints 1-4 (5-7 keep Play2Perfect's dampings: 0.8 on every joint made joint 7
 # rattle above 8 Hz in round 2) and critic weight 0.2. Rounds 2-4 ran with Play2Perfect's dampings and 0.1.
 # Also since 16 Dec: the real iiwa's torque limits (before: 300 N m on every joint) and Play2Perfect's 0.4 x 0.475 m table
-# (before: an endless plane).
+# (before: an endless plane), with its arm base 0.8 m from the centre and 0.53 m below the top, and its arm configuration at
+# the start (before: 0.9 m, level with the table, the solution farthest from the joint limits).
 # bptt.toml plus timing/nabla_runs.sh's settings. Before: delta, 0.02, menagerie, 0, 0, positive, 1.0.
 techniques = []
 
@@ -19,7 +20,9 @@ clamp_grad = "ste"
 iterations = 10
 arm = "iiwa14"
 hand = "sharpa"
-arm_x = -0.9
+arm_x = -0.8
+arm_z = -0.53
+arm_pose = "p2p"
 arm_table = true
 table = "p2p"
 timestep = 0.006666666666666667

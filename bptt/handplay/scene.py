@@ -268,20 +268,23 @@ P2P_ARM_KP = (600.0, 600.0, 500.0, 400.0, 200.0, 200.0, 200.0)
 P2P_ARM_KD = (27.027026473513512, 27.027026473513512, 24.672186769721083, 22.067474708266914, 9.752538131173853,
               9.147747263670984, 9.147747263670984)
 P2P_ARM_EFFORT = 300.0
+# Play2Perfect's start pose of the arm (robots.py arm_default_joint_pos), joint 1 turned by its robot's placement (there the
+# table lies along -y of the base, here along +x)
+P2P_ARM_POSE = (0.0, 1.571, 0.0, 1.376, 0.0, 1.485, 1.308)
 REAL_ARM_EFFORT = (320.0, 320.0, 176.0, 176.0, 110.0, 40.0, 40.0)   # the iiwa 14's rated joint torques, N m
 # Play2Perfect's table (assets/urdf/table_narrow.urdf: 0.475 x 0.4 x 0.3 m, the 0.4 m side towards the robot), turned to
 # this scene (the arm along -x): half extents, the top at z = 0
 P2P_TABLE = (0.2, 0.2375, 0.15)
 
 
-def arm_inertia(xml, hand_z):
+def arm_inertia(xml, hand_z, seed=None):
     """The arm's block (7, 7) of the mass matrix at the start pose (palm down, hand_z above the table centre), and
-    that pose's joint angles."""
+    that pose's joint angles (seed: arm_home's)."""
     import mujoco
     m = mujoco.MjModel.from_xml_string(xml)
     L = layout(m)
     q0 = pose0(m, L)
-    q, ep, er = arm_home(m, L, q0, np.array([0.0, 0.0, hand_z]), palm_down())
+    q, ep, er = arm_home(m, L, q0, np.array([0.0, 0.0, hand_z]), palm_down(), seed)
     assert ep < 2e-3 and er < 2e-2, (ep, er)
     q0[L["base_q"]] = q
     d = mujoco.MjData(m)
@@ -562,9 +565,9 @@ def pose0(m, L):
     return q
 
 
-def arm_home(m, L, q0, pos, mat):
+def arm_home(m, L, q0, pos, mat, pose=None):
     """Arm joint angles that put the palm site at pos with orientation mat (3, 3), by least squares inside the joint
-    limits from several starts. Returns the angles, the position error (m) and the orientation error (rad)."""
+    limits from several starts, or only from pose where given (its arm configuration is then kept). Returns the angles, the position error (m) and the orientation error (rad)."""
     import mujoco
     from scipy.optimize import least_squares
     d = mujoco.MjData(m)
@@ -582,9 +585,10 @@ def arm_home(m, L, q0, pos, mat):
         p, R = fk(x)
         return np.concatenate([p - pos, 0.2 * (R - mat).ravel(), 1e-3 * (x - seed)])
     best = None
-    for s2 in (1.0, -1.0):
-        for s7 in (0.0, 1.57, -1.57, 3.0, -3.0):
-            seed = mid * np.array([1, s2, 1, s2, 1, s2, 1]) + np.array([0, 0, 0, 0, 0, 0, s7])
+    for s2 in (1.0, -1.0) if pose is None else (1.0,):
+        for s7 in (0.0, 1.57, -1.57, 3.0, -3.0) if pose is None else (0.0,):
+            seed = (mid * np.array([1, s2, 1, s2, 1, s2, 1]) + np.array([0, 0, 0, 0, 0, 0, s7]) if pose is None
+                    else np.array(pose))
             seed = np.clip(seed, lim[:, 0] + 0.15, lim[:, 1] - 0.15)
             r = least_squares(res, seed, args=(seed,), bounds=(lim[:, 0] + 0.1, lim[:, 1] - 0.1))
             p, R = fk(r.x)

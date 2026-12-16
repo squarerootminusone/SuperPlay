@@ -158,6 +158,9 @@ class HandPlay(Spec):
         """The same scene with visual meshes (the Sharpa's and the arm's), for drawing only."""
         return self._servo(self._table(scene.compose(**self.compose_kw, visual=True)))
 
+    def _arm_pose(self):
+        return scene.P2P_ARM_POSE if self.cfg.arm_pose == "p2p" else None
+
     def _table(self, xml):
         return scene.p2p_table(xml) if self.cfg.table == "p2p" else xml
 
@@ -174,7 +177,7 @@ class HandPlay(Spec):
             return xml
         assert self.cfg.arm, "task.arm_servo: needs task.arm"
         if ratio > 0 and self._kd is None:
-            I = scene.arm_inertia(xml, 0.5 * (self.cfg.hand_z_lo + self.cfg.hand_z_hi))[0]
+            I = scene.arm_inertia(xml, 0.5 * (self.cfg.hand_z_lo + self.cfg.hand_z_hi), self._arm_pose())[0]
             self._kd = [round(float(2 * ratio * np.sqrt(k * i)), 4) for k, i in zip(scene.P2P_ARM_KP, np.diag(I))]
             n = self.cfg.arm_damping_joints
             assert n <= 7, "task.arm_damping_joints: the arm has 7 joints"
@@ -228,7 +231,7 @@ class HandPlay(Spec):
         if L["arm"]:                                   # the palm above the table centre, palm down, as without an arm
             site0 = np.array([0.0, 0.0, 0.5 * (cfg.hand_z_lo + cfg.hand_z_hi)])
             site_mat = scene.palm_down()
-            q, ep, er = scene.arm_home(m, L, pose0, site0, site_mat)
+            q, ep, er = scene.arm_home(m, L, pose0, site0, site_mat, self._arm_pose())
             assert ep < 2e-3 and er < 2e-2, f"no arm pose reaches the start: {ep:.4f} m, {er:.4f} rad"
             pose0[L["base_q"]] = q
             home = dict(q=q.tolist(), pos_err=ep, rot_err=er)

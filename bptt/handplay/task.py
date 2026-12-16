@@ -69,6 +69,9 @@ class HandplayConfig(BenchConfig):
     arm_x: float = opt(-1.1, "arm base position along x, m (the table centre is the origin)", bitwise=True)
     arm_z: float = opt(0.0, "arm base height above the table, m", bitwise=True)
     d_arm: float = opt(0.02, "arm joint target change per step at action 1, rad", bitwise=True)
+    arm_pose: str = opt("free", "the arm's configuration at the start, for the same palm pose. free: of several solutions the "
+                        "one farthest from the joint limits. p2p: the one next to Play2Perfect's start pose (its base is "
+                        "at arm_x = -0.8, arm_z = -0.53)", choices=("free", "p2p"), bitwise=True)
     reset_arm_noise: float = opt(0.05, "start: arm joint noise, rad", bitwise=True)
     arm_servo: str = opt("menagerie", "the arm's position servos. menagerie: the published iiwa 14 model's (gain 2000 "
                          "N m/rad, damping 200 N m s/rad on every joint, no torque limit). p2p: Play2Perfect's "

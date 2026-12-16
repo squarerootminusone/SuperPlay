@@ -17,7 +17,7 @@ C=$R2/code-def; O=$R2/runs/abscheck4; mkdir -p $O; rm -rf $O/*
 UE="uenv --repo /iopsstor/scratch/cscs/wkim/.uenv-images run pytorch/v2.9.1:v2 --view=default --"
 echo "job $SLURM_JOB_ID $(hostname) $(date +%T) code=$(cat $C/COMMIT)"
 srun --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "
-  source $C/bptt/clariden/env-mem.sh && export DK_FP64=0 HP_CODE=$C/bptt PYTHONPATH=$R2/NablaPO-mem/src:\$HP_ENGINE/src:$C/bptt && cd \$HP_CODE
+  source $C/bptt/clariden/env-def.sh && export DK_FP64=0 && cd \$HP_CODE
   python - <<'PY'
 from nablapo.config import resolve
 import dataclasses
@@ -30,7 +30,7 @@ PY
     DK_FP64=1 CUDA_VISIBLE_DEVICES=\$([ \$t = p2p ] && echo 3 || echo 0) python tools/p2pcheck.py $O/step_\$t.json --table \$t --hand sharpa --arm --cyl 1 --per 4 --steps 45 --invweight per_world --grad 16 --grad_free --mjnative --tolfloor > $O/step_\$t.log 2>&1 &
   done
   CONFIG=configs/p2p_tools.toml ARMS='1 new_default nm run.seed=0 bench 3
-2 new_plane nm run.seed=0|task.table=plane bench 3' TASK_OVERRIDE=' ' PREBUILD_SCENES=none RUN=$O bash $C/timing/nabla_runs.sh
+2 new_plane nm run.seed=0|task.table=plane|task.arm_torque=p2p|task.arm_x=-0.9|task.arm_z=0.0|task.arm_pose=free bench 3' TASK_OVERRIDE=' ' PREBUILD_SCENES=none RUN=$O bash $C/timing/nabla_runs.sh
   wait" < /dev/null 2>&1 | grep -v skybox
 bad=0
 grep '^{"check"' $O/check.log | grep -E 'arm_servo|arm_damping|"quat"|speed_cost|rollout' | cut -c1-1800
