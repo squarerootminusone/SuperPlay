@@ -1,0 +1,27 @@
+# Round a5 (12 Dec): settles the one hint of a gain in a4 (Muon recipe, look-ahead 16, 180 degrees): plain against the
+# switch-time term (mine, degree 1, scale 0.1) and adaptive substeps /2, 16 more seeds each over the two nodes, 5 min.
+=M learner.optim.muon_rms=0.1 learner.optim.mup_scale=true learner.actor.init=mup learner.actor.out_scale=0.0 learner.actor.norm=ln1p learner.critic.init=mup learner.critic.out_scale=0.0 learner.critic.norm=ln1p
+0 m16_s11 @M run.seed=11
+1 m16_jump_s11 @M task.jump=1 task.jump_scale=0.1 run.seed=11
+2 m16_adapt2_s11 @M task.adapt=2 run.seed=11
+3 m16_s12 @M run.seed=12
+0 m16_jump_s12 @M task.jump=1 task.jump_scale=0.1 run.seed=12
+1 m16_adapt2_s12 @M task.adapt=2 run.seed=12
+2 m16_s13 @M run.seed=13
+3 m16_jump_s13 @M task.jump=1 task.jump_scale=0.1 run.seed=13
+0 m16_adapt2_s13 @M task.adapt=2 run.seed=13
+1 m16_s14 @M run.seed=14
+2 m16_jump_s14 @M task.jump=1 task.jump_scale=0.1 run.seed=14
+3 m16_adapt2_s14 @M task.adapt=2 run.seed=14
+0 m16_s15 @M run.seed=15
+1 m16_jump_s15 @M task.jump=1 task.jump_scale=0.1 run.seed=15
+2 m16_adapt2_s15 @M task.adapt=2 run.seed=15
+3 m16_s16 @M run.seed=16
+0 m16_jump_s16 @M task.jump=1 task.jump_scale=0.1 run.seed=16
+1 m16_adapt2_s16 @M task.adapt=2 run.seed=16
+2 m16_s17 @M run.seed=17
+3 m16_jump_s17 @M task.jump=1 task.jump_scale=0.1 run.seed=17
+0 m16_adapt2_s17 @M task.adapt=2 run.seed=17
+1 m16_s18 @M run.seed=18
+2 m16_jump_s18 @M task.jump=1 task.jump_scale=0.1 run.seed=18
+3 m16_adapt2_s18 @M task.adapt=2 run.seed=18

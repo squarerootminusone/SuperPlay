@@ -1,0 +1,3 @@
+# GPU NAME DK_FP64 command: the engine checks through sizecheck.py (p2p --engine), floating hand and arm, all 12 distributions
+0 sz_float 1 python tools/sizecheck.py p2p --engine /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/sz_float.json --cyl 1 --per 8 --steps 45 --grad 32 --grad_free --mjnative --tolfloor
+1 sz_arm 1 python tools/sizecheck.py p2p --engine /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/sz_arm.json --cyl 1 --per 10 --steps 60 --arm --invweight per_world_mass --grad 40 --grad_free --mjnative --tolfloor

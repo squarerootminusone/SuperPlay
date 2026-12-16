@@ -1,0 +1,2 @@
+# phase 6 on Clariden: one arm per node (phase 4 node lost its GPU at sim start)
+0 ft_base ft - 0

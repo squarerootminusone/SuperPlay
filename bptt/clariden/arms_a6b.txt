@@ -1,0 +1,28 @@
+# Round a6, node 2 (12 Dec): a probe beyond the ladder rule (the cube baseline is not maxed): other objects at 180 degrees, B, look-ahead 16,
+# 5 min, 3 seeds. slab = 8 x 6 x 3 cm box, capsule = 5 cm thick, 13 cm long; keypoints 5.1 cm out (same 2 cm tolerance as the cube rounds 4s).
+=B learner.actor.norm=ln1p learner.critic.norm=ln1p
+=M learner.optim.muon_rms=0.1 learner.optim.mup_scale=true learner.actor.init=mup learner.actor.out_scale=0.0 learner.actor.norm=ln1p learner.critic.init=mup learner.critic.out_scale=0.0 learner.critic.norm=ln1p
+0 slab_s0 @B task.kp_len=0.051 task.half=0.04 task.half_y=0.03 task.half_z=0.015 run.seed=0
+1 slab_s1 @B task.kp_len=0.051 task.half=0.04 task.half_y=0.03 task.half_z=0.015 run.seed=1
+2 slab_s2 @B task.kp_len=0.051 task.half=0.04 task.half_y=0.03 task.half_z=0.015 run.seed=2
+3 slab_adapt2_s0 @B task.kp_len=0.051 task.half=0.04 task.half_y=0.03 task.half_z=0.015 task.adapt=2 run.seed=0
+0 slab_adapt2_s1 @B task.kp_len=0.051 task.half=0.04 task.half_y=0.03 task.half_z=0.015 task.adapt=2 run.seed=1
+1 slab_adapt2_s2 @B task.kp_len=0.051 task.half=0.04 task.half_y=0.03 task.half_z=0.015 task.adapt=2 run.seed=2
+2 slab_jump_s0 @B task.kp_len=0.051 task.half=0.04 task.half_y=0.03 task.half_z=0.015 task.jump=1 task.jump_scale=0.1 run.seed=0
+3 slab_jump_s1 @B task.kp_len=0.051 task.half=0.04 task.half_y=0.03 task.half_z=0.015 task.jump=1 task.jump_scale=0.1 run.seed=1
+0 slab_jump_s2 @B task.kp_len=0.051 task.half=0.04 task.half_y=0.03 task.half_z=0.015 task.jump=1 task.jump_scale=0.1 run.seed=2
+1 slab_both_s0 @B task.kp_len=0.051 task.half=0.04 task.half_y=0.03 task.half_z=0.015 task.adapt=2 task.jump=1 task.jump_scale=0.1 run.seed=0
+2 slab_both_s1 @B task.kp_len=0.051 task.half=0.04 task.half_y=0.03 task.half_z=0.015 task.adapt=2 task.jump=1 task.jump_scale=0.1 run.seed=1
+3 slab_both_s2 @B task.kp_len=0.051 task.half=0.04 task.half_y=0.03 task.half_z=0.015 task.adapt=2 task.jump=1 task.jump_scale=0.1 run.seed=2
+0 capsule_s0 @B task.kp_len=0.051 task.shape=capsule task.half=0.025 task.half_z=0.04 run.seed=0
+1 capsule_s1 @B task.kp_len=0.051 task.shape=capsule task.half=0.025 task.half_z=0.04 run.seed=1
+2 capsule_s2 @B task.kp_len=0.051 task.shape=capsule task.half=0.025 task.half_z=0.04 run.seed=2
+3 capsule_adapt2_s0 @B task.kp_len=0.051 task.shape=capsule task.half=0.025 task.half_z=0.04 task.adapt=2 run.seed=0
+0 capsule_adapt2_s1 @B task.kp_len=0.051 task.shape=capsule task.half=0.025 task.half_z=0.04 task.adapt=2 run.seed=1
+1 capsule_adapt2_s2 @B task.kp_len=0.051 task.shape=capsule task.half=0.025 task.half_z=0.04 task.adapt=2 run.seed=2
+2 capsule_jump_s0 @B task.kp_len=0.051 task.shape=capsule task.half=0.025 task.half_z=0.04 task.jump=1 task.jump_scale=0.1 run.seed=0
+3 capsule_jump_s1 @B task.kp_len=0.051 task.shape=capsule task.half=0.025 task.half_z=0.04 task.jump=1 task.jump_scale=0.1 run.seed=1
+0 capsule_jump_s2 @B task.kp_len=0.051 task.shape=capsule task.half=0.025 task.half_z=0.04 task.jump=1 task.jump_scale=0.1 run.seed=2
+1 capsule_both_s0 @B task.kp_len=0.051 task.shape=capsule task.half=0.025 task.half_z=0.04 task.adapt=2 task.jump=1 task.jump_scale=0.1 run.seed=0
+2 capsule_both_s1 @B task.kp_len=0.051 task.shape=capsule task.half=0.025 task.half_z=0.04 task.adapt=2 task.jump=1 task.jump_scale=0.1 run.seed=1
+3 capsule_both_s2 @B task.kp_len=0.051 task.shape=capsule task.half=0.025 task.half_z=0.04 task.adapt=2 task.jump=1 task.jump_scale=0.1 run.seed=2

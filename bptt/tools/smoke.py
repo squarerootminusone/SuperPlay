@@ -94,8 +94,12 @@ def main():
         m = tk.original
         step = jax.jit(lambda s, u: (env.batch_step(s, u), tk.targets(s.ts, env.applied(u))))
         # several sizes: each world against the copy of the model with its box; the differences per size
-        oid = np.zeros(n, int) if c["models"] is None else np.asarray(s.ts.aux["oid"]).astype(int)
-        ms = [m] * n if c["models"] is None else [c["models"][k] for k in oid]
+        oid = np.zeros(n, int) if "oid" not in s.ts.aux else np.asarray(s.ts.aux["oid"]).astype(int)
+        if c["pool"] is not None:                      # Play2Perfect's objects: each world's own MuJoCo copy
+            from handplay import scene as _scene
+            ms = [_scene.p2p_model(m, c["pool"]["P"], int(k)) for k in oid]
+        else:
+            ms = [m] * n if c["models"] is None else [c["models"][k] for k in oid]
         datas = [mujoco.MjData(mi) for mi in ms]
         q0, v0 = np.array(s.ts.qpos, np.float64), np.array(s.ts.qvel, np.float64)
         for i, d in enumerate(datas):

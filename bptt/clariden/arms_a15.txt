@@ -1,0 +1,20 @@
+# Round a15 (13 Dec): the exact saltation term (task.jump_exact: onsets only, the force jump at gap zero, no grazing
+# cap; timing from the gap line) against plain training (seeds 0-11 of earlier rounds, same settings), 180 deg,
+# look-ahead 16, 5 min, 12 seeds; and my capped term restricted to onsets (task.jump_onset), 4 seeds.
+=B learner.actor.norm=ln1p learner.critic.norm=ln1p
+0 exact_s0 @B task.jump=1 task.jump_exact=true run.seed=0
+1 exact_s1 @B task.jump=1 task.jump_exact=true run.seed=1
+2 exact_s2 @B task.jump=1 task.jump_exact=true run.seed=2
+3 exact_s3 @B task.jump=1 task.jump_exact=true run.seed=3
+0 exact_s4 @B task.jump=1 task.jump_exact=true run.seed=4
+1 exact_s5 @B task.jump=1 task.jump_exact=true run.seed=5
+2 exact_s6 @B task.jump=1 task.jump_exact=true run.seed=6
+3 exact_s7 @B task.jump=1 task.jump_exact=true run.seed=7
+0 exact_s8 @B task.jump=1 task.jump_exact=true run.seed=8
+1 exact_s9 @B task.jump=1 task.jump_exact=true run.seed=9
+2 exact_s10 @B task.jump=1 task.jump_exact=true run.seed=10
+3 exact_s11 @B task.jump=1 task.jump_exact=true run.seed=11
+0 onset_s0 @B task.jump=1 task.jump_onset=true run.seed=0
+1 onset_s1 @B task.jump=1 task.jump_onset=true run.seed=1
+2 onset_s2 @B task.jump=1 task.jump_onset=true run.seed=2
+3 onset_s3 @B task.jump=1 task.jump_onset=true run.seed=3

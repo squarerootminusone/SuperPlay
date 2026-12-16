@@ -1,0 +1,3 @@
+# 10 h of NablaMimic on the Sharpa (iiwa14) with P2P's 1,200 tools (objtrain6), from scratch, seeds 0 and 1
+0 tools_10h_s0 nm learner.num_envs=1024|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.cone=pyramidal|task.goal_angle_min=0|task.goal_angle_max=180|eval.every=25|task.objects=p2p|task.invweight=per_world|run.seed=0 bench 600
+1 tools_10h_s1 nm learner.num_envs=1024|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.cone=pyramidal|task.goal_angle_min=0|task.goal_angle_max=180|eval.every=25|task.objects=p2p|task.invweight=per_world|run.seed=1 bench 600

@@ -1,0 +1,6 @@
+# 13 Dec: the a13 clips repeated with the hand on the KUKA arm (round a14), 180 deg, 5 min of training. Close view: 3
+# successes and 3 failures from 256 episodes; wide view: 1 and 1. Soft onset judged in the default physics.
+0 a14/a180_arm_b16_s15 video_a14/plain --size 480 640 --view 120 -20 0.45 --slow 2 --after 1.5 :: --episodes 3 --fail 3 --envs 256
+1 a14/a180_arm_soft16_w2_s3 video_a14/soft_default --size 480 640 --view 120 -20 0.45 --slow 2 --after 1.5 :: --episodes 3 --fail 3 --envs 256 --set task.obj_solimp=
+2 a14/a180_arm_b16_s15 video_a14/plain_wide --size 480 640 --view 120 -18 2.3 --lookat -0.55 0 0.3 --slow 2 --after 1.5 :: --episodes 1 --fail 1 --envs 256
+3 a14/a180_arm_soft16_w2_s3 video_a14/soft_default_wide --size 480 640 --view 120 -18 2.3 --lookat -0.55 0 0.3 --slow 2 --after 1.5 :: --episodes 1 --fail 1 --envs 256 --set task.obj_solimp=

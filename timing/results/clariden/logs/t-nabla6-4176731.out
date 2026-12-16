@@ -1,0 +1,60 @@
+job 4176731 nid006269 22:40:08 what=nabla tag=nabla_p6 commit=ad6a04c
+0, NVIDIA GH200 120GB, 97871 MiB, 1980 MHz
+1, NVIDIA GH200 120GB, 97871 MiB, 1980 MHz
+2, NVIDIA GH200 120GB, 97871 MiB, 1980 MHz
+3, NVIDIA GH200 120GB, 97871 MiB, 1980 MHz
+prebuild shadow rc=0 18 s
+arm shnm_n1024 gpu 1 start 22:40:26 learner=shnm changes=[learner.num_envs=1024|learner.targets.batch=16384|run.log_every=2] mode=nsys min=10
+arm shnm_n4096 gpu 2 start 22:40:26 learner=shnm changes=[learner.num_envs=4096|learner.targets.batch=16384|run.log_every=2] mode=nsys min=12
+arm shnm_n20 gpu 0 start 22:40:26 learner=shnm changes=[learner.num_envs=20|learner.targets.batch=1280|run.log_every=2] mode=nsys min=12
+arm shnm_big gpu 3 start 22:40:26 learner=shnm changes=[learner.num_envs=2048|learner.targets.batch=16384|run.log_every=2|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]] mode=nsys min=10
+MON 22:41:08 0, 5062 0, 13153 0, 5062 0, 37784 
+arm shnm_n1024 gpu 1 rc=143 46 s 22:41:12 compiled the update in 7 s
+arm shnm_n2048 gpu 1 start 22:41:12 learner=shnm changes=[learner.num_envs=2048|learner.targets.batch=16384|run.log_every=2] mode=nsys min=10
+arm shnm_big gpu 3 rc=143 52 s 22:41:18 compiled the update in 6 s
+arm shnm_e1024big gpu 3 start 22:41:18 learner=shnm changes=[learner.num_envs=1024|learner.targets.batch=16384|run.log_every=2|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]] mode=nsys min=10
+arm shnm_n20 gpu 0 rc=143 63 s 22:41:29 compiled the update in 25 s
+arm shnm_n40 gpu 0 start 22:41:29 learner=shnm changes=[learner.num_envs=40|learner.targets.batch=2560|run.log_every=2] mode=nsys min=12
+arm shnm_n2048 gpu 1 rc=143 47 s 22:41:59 compiled the update in 6 s
+arm shnm_n16384 gpu 1 start 22:41:59 learner=shnm changes=[learner.num_envs=16384|learner.targets.batch=16384|run.log_every=2] mode=nsys min=15
+arm shnm_n4096 gpu 2 rc=143 93 s 22:41:59 compiled the update in 28 s
+arm shnm_n8192 gpu 2 start 22:41:59 learner=shnm changes=[learner.num_envs=8192|learner.targets.batch=16384|run.log_every=2] mode=nsys min=15
+arm shnm_e1024big gpu 3 rc=143 43 s 22:42:01 compiled the update in 6 s
+arm shnm_n16384r gpu 3 start 22:42:01 learner=shnm changes=[learner.num_envs=16384|learner.targets.batch=16384|run.log_every=2|learner.window.remat=true] mode=nsys min=15
+MON 22:42:08 0, 5064 0, 634 0, 636 0, 639 
+arm shnm_n40 gpu 0 rc=143 56 s 22:42:25 compiled the update in 24 s
+arm shnm_n80 gpu 0 start 22:42:25 learner=shnm changes=[learner.num_envs=80|learner.targets.batch=5120|run.log_every=2] mode=nsys min=12
+arm shnm_n16384 gpu 1 rc=1 57 s 22:42:56 compiled the update in 28 s
+Traceback (most recent call last):
+jax.errors.JaxRuntimeError: RESOURCE_EXHAUSTED: Out of memory while trying to allocate 107.78GiB with allocator GPU_0_bfc on device 0. [executable_name='jit_actor_step'] [tf-allocator-allocation-error='']
+arm shnm_sub4 gpu 1 start 22:42:56 learner=shnm changes=[learner.num_envs=1024|learner.targets.batch=16384|run.log_every=2|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.timestep=0.004] mode=nsys min=10
+MON 22:43:09 0, 5220 0, 4794 100, 70752 100, 17275 
+arm shnm_n80 gpu 0 rc=143 58 s 22:43:23 compiled the update in 25 s
+arm shnm_n160 gpu 0 start 22:43:23 learner=shnm changes=[learner.num_envs=160|learner.targets.batch=10240|run.log_every=2] mode=nsys min=12
+arm shnm_sub4 gpu 1 rc=143 36 s 22:43:32 compiled the update in 6 s
+arm shnm_n8192 gpu 2 rc=143 116 s 22:43:55 compiled the update in 27 s
+arm shnm_sub5 gpu 2 start 22:43:55 learner=shnm changes=[learner.num_envs=1024|learner.targets.batch=16384|run.log_every=2|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.timestep=0.005] mode=nsys min=10
+MON 22:44:09 100, 5222 0, 13 0, 4795 100, 17275 
+arm shnm_n160 gpu 0 rc=143 60 s 22:44:23 compiled the update in 24 s
+arm shnm_n320 gpu 0 start 22:44:23 learner=shnm changes=[learner.num_envs=320|learner.targets.batch=16384|run.log_every=2] mode=nsys min=12
+arm shnm_sub5 gpu 2 rc=143 36 s 22:44:31 compiled the update in 6 s
+arm shnm_isaacdt gpu 2 start 22:44:31 learner=shnm changes=[learner.num_envs=1024|learner.targets.batch=16384|run.log_every=2|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.control_dt=0.016666666666666666|task.timestep=0.008333333333333333] mode=nsys min=10
+arm shnm_isaacdt gpu 2 rc=143 32 s 22:45:03 compiled the update in 6 s
+MON 22:45:09 0, 9317 0, 14 0, 13 100, 17274 
+arm shnm_n320 gpu 0 rc=143 61 s 22:45:24 compiled the update in 24 s
+arm shnm_n640 gpu 0 start 22:45:24 learner=shnm changes=[learner.num_envs=640|learner.targets.batch=16384|run.log_every=2] mode=nsys min=12
+arm shnm_n16384r gpu 3 rc=143 224 s 22:45:45 compiled the update in 27 s
+arm shnm_n24576r gpu 3 start 22:45:46 learner=shnm changes=[learner.num_envs=24576|learner.targets.batch=16384|run.log_every=2|learner.window.remat=true] mode=nsys min=15
+MON 22:46:09 99, 13412 0, 15 0, 14 0, 5064 
+arm shnm_n640 gpu 0 rc=143 60 s 22:46:24 compiled the update in 24 s
+arm shnm_n24576 gpu 0 start 22:46:24 learner=shnm changes=[learner.num_envs=24576|learner.targets.batch=16384|run.log_every=2] mode=nsys min=15
+MON 22:47:09 0, 8995 0, 13 0, 14 100, 17504 
+arm shnm_n24576 gpu 0 rc=1 46 s 22:47:10 compiled the update in 22 s
+Traceback (most recent call last):
+jax.errors.JaxRuntimeError: RESOURCE_EXHAUSTED: Out of memory while trying to allocate 161.66GiB with allocator GPU_0_bfc on device 0. [executable_name='jit_actor_step'] [tf-allocator-allocation-error='']
+MON 22:48:09 0, 19 0, 13 0, 14 100, 17504 
+MON 22:49:10 0, 17 0, 12 0, 13 100, 17504 
+MON 22:50:10 0, 18 0, 12 0, 13 100, 17504 
+arm shnm_n24576r gpu 3 rc=143 311 s 22:50:56 compiled the update in 27 s
+NABLA_RUNS_DONE 22:50:56
+JOB_DONE 22:50:57

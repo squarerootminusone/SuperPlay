@@ -1,0 +1,27 @@
+# Round a7 (12 Dec): settles the one hint in a6 (look-ahead 64, looser clip 10, 180 degrees): plain against
+# adaptive substeps /2, 12 more seeds each per node, 5 min.
+=B learner.actor.norm=ln1p learner.critic.norm=ln1p
+0 c64_s15 @B learner.window.horizon=64 learner.targets.clip=10.0 run.seed=15
+1 c64_adapt2_s15 @B learner.window.horizon=64 learner.targets.clip=10.0 task.adapt=2 run.seed=15
+2 c64_s16 @B learner.window.horizon=64 learner.targets.clip=10.0 run.seed=16
+3 c64_adapt2_s16 @B learner.window.horizon=64 learner.targets.clip=10.0 task.adapt=2 run.seed=16
+0 c64_s17 @B learner.window.horizon=64 learner.targets.clip=10.0 run.seed=17
+1 c64_adapt2_s17 @B learner.window.horizon=64 learner.targets.clip=10.0 task.adapt=2 run.seed=17
+2 c64_s18 @B learner.window.horizon=64 learner.targets.clip=10.0 run.seed=18
+3 c64_adapt2_s18 @B learner.window.horizon=64 learner.targets.clip=10.0 task.adapt=2 run.seed=18
+0 c64_s19 @B learner.window.horizon=64 learner.targets.clip=10.0 run.seed=19
+1 c64_adapt2_s19 @B learner.window.horizon=64 learner.targets.clip=10.0 task.adapt=2 run.seed=19
+2 c64_s20 @B learner.window.horizon=64 learner.targets.clip=10.0 run.seed=20
+3 c64_adapt2_s20 @B learner.window.horizon=64 learner.targets.clip=10.0 task.adapt=2 run.seed=20
+0 c64_s21 @B learner.window.horizon=64 learner.targets.clip=10.0 run.seed=21
+1 c64_adapt2_s21 @B learner.window.horizon=64 learner.targets.clip=10.0 task.adapt=2 run.seed=21
+2 c64_s22 @B learner.window.horizon=64 learner.targets.clip=10.0 run.seed=22
+3 c64_adapt2_s22 @B learner.window.horizon=64 learner.targets.clip=10.0 task.adapt=2 run.seed=22
+0 c64_s23 @B learner.window.horizon=64 learner.targets.clip=10.0 run.seed=23
+1 c64_adapt2_s23 @B learner.window.horizon=64 learner.targets.clip=10.0 task.adapt=2 run.seed=23
+2 c64_s24 @B learner.window.horizon=64 learner.targets.clip=10.0 run.seed=24
+3 c64_adapt2_s24 @B learner.window.horizon=64 learner.targets.clip=10.0 task.adapt=2 run.seed=24
+0 c64_s25 @B learner.window.horizon=64 learner.targets.clip=10.0 run.seed=25
+1 c64_adapt2_s25 @B learner.window.horizon=64 learner.targets.clip=10.0 task.adapt=2 run.seed=25
+2 c64_s26 @B learner.window.horizon=64 learner.targets.clip=10.0 run.seed=26
+3 c64_adapt2_s26 @B learner.window.horizon=64 learner.targets.clip=10.0 task.adapt=2 run.seed=26

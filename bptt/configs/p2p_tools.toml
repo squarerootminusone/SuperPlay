@@ -1,0 +1,143 @@
+# The default of the Play2Perfect port since 15 Dec 2026: the 1,200 tools, Sharpa hand on the iiwa 14, goals 0-180 deg,
+# NablaMimic's learner, with the changes of the port audit that won its 2 h round (run "all", 76-77%):
+# absolute finger targets, slow arm, Play2Perfect's arm servo, joint-speed penalty, continuous quaternion sign, critic
+# weight 0.1. Since the same evening Play2Perfect's goals too: the first one anywhere in its volume, then a chain of goals
+# up to 10 cm per axis and 90 deg from the last, 10 s for each, up to 50 (task.goals=p2p, fixed keypoints), with a
+# payment for reaching one (w_near) and a slope that reaches far goals (w_far); before: one goal per 4 s episode (round 1).
+# Since 16 Dec: damping ratio 0.8 on arm joints 1-4 (5-7 keep Play2Perfect's dampings: 0.8 on every joint made joint 7
+# rattle above 8 Hz in round 2) and critic weight 0.2. Rounds 2-4 ran with Play2Perfect's dampings and 0.1.
+# Also since 16 Dec: the real iiwa's torque limits (before: 300 N m on every joint) and Play2Perfect's 0.4 x 0.475 m table
+# (before: an endless plane), with its arm base 0.8 m from the centre and 0.53 m below the top, and its arm configuration at
+# the start (before: 0.9 m, level with the table, the solution farthest from the joint limits).
+# And since 16 Dec goals the arm can reach: none beyond 90% of its reach or with the tool in the table (Play2Perfect draws
+# such goals; rounds 1-4 and the bench page's clips had them).
+# Since the evening of 16 Dec: arm targets move at up to 1.0 rad/s (d_arm 0.02, before 0.003 = 0.15 rad/s), which
+# reached 17.3 goals per episode against 5.0 on Lyra (damping study, branch damping, 2 seeds).
+# Since 17 Dec: a speed limit per arm joint, computed from the goals, 0.21, 0.25, 0.29, 0.41, 0.70, 0.45, 0.67 rad/s (arm_d;
+# d_arm does nothing with it), 80% velocity feed-forward (arm_ff), and a goal counts only within 15 deg (p2p_rot_tol). Damping
+# study, 2 seeds: 14.2 goals per episode, and 11.1 with commands 40 ms late, where one limit of 1.0 rad/s keeps 0.4. The
+# study's runs had no angle limit, and scores with it do not compare with earlier ones.
+# bptt.toml plus timing/nabla_runs.sh's settings. Before: delta, 0.02, menagerie, 0, 0, positive, 1.0.
+techniques = []
+
+[task]
+family = "handplay"
+env = "cube"
+squash = "clip"
+clamp_grad = "ste"
+iterations = 10
+arm = "iiwa14"
+hand = "sharpa"
+arm_x = -0.8
+arm_z = -0.53
+arm_pose = "p2p"
+arm_table = true
+table = "p2p"
+timestep = 0.006666666666666667
+cone = "pyramidal"
+goal_angle_min = 0
+goal_angle_max = 180
+objects = "p2p"
+invweight = "per_world_mass"
+finger_action = "absolute"
+arm_d = "0.00421,0.00504,0.00587,0.00816,0.01394,0.00891,0.01346"
+arm_ff = 0.8
+arm_servo = "p2p"
+arm_damping_ratio = 0.8
+arm_damping_joints = 4
+arm_torque = "real"
+w_vel_arm = 0.03
+w_vel_hand = 0.003
+quat_sign = "continuous"
+value_grad = 0.2
+goals = "p2p"
+goal_reach = 0.99
+goal_clear = true
+p2p_rot_tol = 15.0
+obj_kp_reward = "fixed"
+episode_s = 120.0
+w_far = 2.0
+w_near = 30.0
+
+[learner]
+num_envs = 1024
+gamma = 0.99
+
+[learner.window]
+horizon = 32
+act_noise = 0.1
+cot_clip = 3.0
+restart_value = false
+max_episode_steps = 6000
+remat = false
+
+[learner.targets]
+enabled = true
+steps = 8
+windows = 1
+step_rms = 0.03
+step_floor = 0.3
+lr = 0.0006
+batch = 16384
+clip = 3.0
+action_bound = 1.0
+
+[learner.critic]
+hidden = [1024, 1024, 512, 512]
+lam = 0.95
+epochs = 5
+minibatches = 4
+state = "pre"
+init = "mup"
+activation = "silu"
+out_scale = 0.0
+norm_kind = "count"
+norm_eps = 1e-08
+norm_source = "pre"
+grad_clip = 1.0
+norm = "ln1p"
+
+[learner.optim]
+lr = 0.0002
+b1 = 0.9
+b2 = 0.95
+global_clip = 0.0
+elem_clip = 0.0
+muon_rms = 0.1
+mup_scale = true
+
+[learner.schedule]
+warmup_steps = 100
+decay_steps = 4000
+decay_to = 0.1
+
+[learner.ema]
+decay = 0.999
+warmup = true
+
+[learner.actor]
+hidden = [1024, 1024, 512, 512]
+activation = "silu"
+init = "mup"
+out_scale = 0.0
+input_norm = true
+precision = "bf16x"
+norm = "ln1p"
+
+[learner.collector]
+replay_steps = 1000
+envs = 4096
+noise = 0.1
+
+[sampler]
+start = "uniform"
+env_reset_every = 16
+
+[run]
+updates = 1000000
+ckpt_every = 1000000
+log_every = 10
+
+[eval]
+protocol = "configs/eval_p2pchain_2cm.toml"
+every = 100

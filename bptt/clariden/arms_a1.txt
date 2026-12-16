@@ -1,0 +1,31 @@
+# Round a1 (12 Dec): the baseline on the fresh engine (e1ec350 + nabla-objects patches 0001-0018, float32).
+# One node per goal angle (90 and 180 degrees), 5 min per run, 3 seeds per setting (b16x: seeds 3-5 of b16, for the
+# spread between seeds). B = configs/bptt.toml + layer norm on actor and critic (the best learner so far); M = B with
+# Muon and muP (recipe M of round 7). b32, b64: look-ahead of 32 and 64 control steps. r2, r4: the uniform
+# simulation step divided by 2 and 4 (task.refine), the reference for adaptive stepping.
+=B learner.actor.norm=ln1p learner.critic.norm=ln1p
+=M learner.optim.muon_rms=0.1 learner.optim.mup_scale=true learner.actor.init=mup learner.actor.out_scale=0.0 learner.actor.norm=ln1p learner.critic.init=mup learner.critic.out_scale=0.0 learner.critic.norm=ln1p
+0 b16_s0 @B run.seed=0
+1 b16_s1 @B run.seed=1
+2 b16_s2 @B run.seed=2
+3 b16x_s3 @B run.seed=3
+0 b16x_s4 @B run.seed=4
+1 b16x_s5 @B run.seed=5
+2 b32_s0 @B learner.window.horizon=32 run.seed=0
+3 b32_s1 @B learner.window.horizon=32 run.seed=1
+0 b32_s2 @B learner.window.horizon=32 run.seed=2
+1 b64_s0 @B learner.window.horizon=64 run.seed=0
+2 b64_s1 @B learner.window.horizon=64 run.seed=1
+3 b64_s2 @B learner.window.horizon=64 run.seed=2
+0 m16_s0 @M run.seed=0
+1 m16_s1 @M run.seed=1
+2 m16_s2 @M run.seed=2
+3 m32_s0 @M learner.window.horizon=32 run.seed=0
+0 m32_s1 @M learner.window.horizon=32 run.seed=1
+1 m32_s2 @M learner.window.horizon=32 run.seed=2
+2 r2_s0 @B task.refine=2 run.seed=0
+3 r2_s1 @B task.refine=2 run.seed=1
+0 r2_s2 @B task.refine=2 run.seed=2
+1 r4_s0 @B task.refine=4 run.seed=0
+2 r4_s1 @B task.refine=4 run.seed=1
+3 r4_s2 @B task.refine=4 run.seed=2

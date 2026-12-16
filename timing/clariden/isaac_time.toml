@@ -1,0 +1,20 @@
+# Container Engine EDF for the timing runs: the Isaac Lab 2.3.2 image (arm64), the repro root, this timing root and
+# the Nsight Systems install mounted.
+image = "/iopsstor/scratch/cscs/paulmist/p2p-20261209/img/isaac-lab-2.3.2-arm64.sqsh"
+mounts = ["/iopsstor/scratch/cscs/paulmist/p2p-20261209:/iopsstor/scratch/cscs/paulmist/p2p-20261209",
+          "/iopsstor/scratch/cscs/paulmist/p2p-time-20261213:/iopsstor/scratch/cscs/paulmist/p2p-time-20261213",
+          "/iopsstor/scratch/cscs/paulmist/nsight:/iopsstor/scratch/cscs/paulmist/nsight"]
+workdir = "/iopsstor/scratch/cscs/paulmist/p2p-20261209/upstream"
+writable = true
+
+[env]
+HOME = "/iopsstor/scratch/cscs/paulmist/p2p-20261209/home"
+OMNI_KIT_ACCEPT_EULA = "YES"
+ACCEPT_EULA = "Y"
+PRIVACY_CONSENT = "N"
+NVIDIA_DRIVER_CAPABILITIES = "all"
+PYTHONUSERBASE = "/iopsstor/scratch/cscs/paulmist/p2p-20261209/pyuser"
+PYTHONPATH = "/iopsstor/scratch/cscs/paulmist/p2p-20261209/pyfirst:/iopsstor/scratch/cscs/paulmist/p2p-20261209/upstream/rl_games:/iopsstor/scratch/cscs/paulmist/p2p-20261209/upstream"
+HF_HOME = "/iopsstor/scratch/cscs/paulmist/p2p-20261209/hf"
+WANDB_MODE = "disabled"
+PYTHONUNBUFFERED = "1"

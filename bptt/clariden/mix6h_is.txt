@@ -1,0 +1,4 @@
+# 6 h of Isaac Lab play from scratch with the same 325 objects (needs P2P_CUBOIDS=1 and timing/isaac_cuboid.patch in
+# the upstream checkout), seeds 42 and 43, PLAY_EPOCHS=9600
+2 mix_6h_s42 play - 0 agent.params.config.save_frequency=1000|env.assets.num_assets_per_type=25
+3 mix_6h_s43 play - 0 agent.params.config.save_frequency=1000|env.assets.num_assets_per_type=25|agent.params.seed=43

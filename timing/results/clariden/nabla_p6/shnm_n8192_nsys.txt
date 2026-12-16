@@ -1,0 +1,64 @@
+window 15222.9 ms
+
+== actor_step: wall 14930.5 ms (3 ranges), GPU busy 14804.2 ms, idle 1%, 156921 kernels, mean 94.2 us
+   classes: engine backward (k_adjoint) 7876.2, engine forward (k_pre/k_post/k_*_fwd) 6449.8, triton/xla fusion 419.6, memcpy 105.7, gemm 30.9, other 6.4, memset 0.0
+     7872.69 ms     192x  <unnamed>::k_adjoint(int, int, const float *, const float *, const float *, const float *,
+     5362.28 ms    1920x  <unnamed>::k_post(int, const float *, const float *, const float *, int, int, int, <unname
+     1085.31 ms    1920x  <unnamed>::k_pre(int, const float *, const float *, const float *, const float *, const fl
+      105.73 ms   61002x  memcpy
+       30.72 ms       3x  loop_broadcast_fusion_15
+       26.43 ms   16254x  wrapped_dot_134
+       23.89 ms   15096x  wrapped_dot_1
+       18.48 ms     192x  loop_concatenate_fusion_1
+
+== critic: wall 131.1 ms (3 ranges), GPU busy 119.8 ms, idle 9%, 5817 kernels, mean 20.5 us
+   classes: triton/xla fusion 82.3, gemm 35.4, other 1.6, memcpy 0.4, memset 0.3
+       11.79 ms      60x  input_add_reduce_fusion_2
+        9.93 ms      60x  input_convert_reduce_fusion_3
+        8.06 ms      60x  gemm_fusion_dot_general_15
+        6.44 ms      60x  loop_convert_fusion
+        6.05 ms      60x  input_add_reduce_fusion_1
+        5.07 ms      60x  input_add_reduce_fusion_3
+        4.82 ms      60x  gemm_fusion_dot_10
+        4.80 ms      60x  input_reduce_fusion_4
+
+== collector: wall 112.7 ms (7 ranges), GPU busy 105.3 ms, idle 7%, 1519 kernels, mean 69.3 us
+   classes: engine forward (k_pre/k_post/k_*_fwd) 101.9, triton/xla fusion 3.2, gemm 0.2, memcpy 0.0
+       86.21 ms      70x  <unnamed>::k_post(int, const float *, const float *, const float *, int, int, int, <unname
+       15.70 ms      70x  <unnamed>::k_pre(int, const float *, const float *, const float *, const float *, const fl
+        0.68 ms     553x  wrapped_dot_1
+        0.53 ms       7x  loop_concatenate_fusion
+        0.48 ms       7x  input_reduce_fusion_3
+        0.13 ms       7x  loop_add_broadcast_fusion
+        0.12 ms       7x  loop_add_fusion
+        0.07 ms       7x  loop_reduce_select_fusion
+
+== (none): wall 43.8 ms (0 ranges), GPU busy 0.1 ms, idle 100%, 10 kernels, mean 1.3 us
+   classes: memcpy 0.1, triton/xla fusion 0.0
+        0.10 ms      54x  memcpy
+        0.01 ms       9x  input_concatenate_fusion
+        0.00 ms       1x  wrapped_dynamic_slice
+
+== ema: wall 2.5 ms (3 ranges), GPU busy 0.1 ms, idle 97%, 48 kernels, mean 1.4 us
+   classes: triton/xla fusion 0.1
+        0.01 ms       9x  loop_add_fusion_6
+        0.01 ms       9x  loop_add_fusion_12
+        0.01 ms       9x  loop_add_fusion_9
+        0.01 ms       6x  loop_add_fusion_14
+        0.01 ms       3x  loop_add_fusion
+        0.01 ms       3x  loop_add_fusion_1
+        0.01 ms       3x  loop_add_fusion_15
+        0.00 ms       3x  loop_add_fusion_2
+
+== stats: wall 2.2 ms (3 ranges), GPU busy 0.7 ms, idle 67%, 21 kernels, mean 33.3 us
+   classes: triton/xla fusion 0.7, memcpy 0.0
+        0.34 ms       3x  input_reduce_fusion
+        0.33 ms       3x  input_is_finite_reduce_fusion
+        0.02 ms       6x  input_reduce_fusion_1
+        0.00 ms       3x  loop_add_fusion
+        0.00 ms       3x  memcpy
+        0.00 ms       3x  loop_add_divide_fusion
+        0.00 ms       3x  loop_multiply_fusion
+
+== task_update: wall 0.0 ms (3 ranges), GPU busy 0.0 ms, idle 100%, 0 kernels, mean - us
+   classes: 

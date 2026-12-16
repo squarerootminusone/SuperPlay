@@ -1,0 +1,2 @@
+# phase 7 on Clariden: Isaac play at 4 x 5 ms physics, 50 Hz control (NablaEngine 4 x 5 ms match), 10 s episodes
+0 play_base_dt5 play - 0 env.decimation=4|env.sim.dt=0.005|env.termination.episode_length=500

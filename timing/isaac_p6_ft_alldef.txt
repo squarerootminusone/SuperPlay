@@ -1,0 +1,2 @@
+# phase 6 on Clariden: one arm per node (phase 4 node lost its GPU at sim start)
+0 ft_alldef ft tf32+onehot+fused+compile_def 0

@@ -1,0 +1,5 @@
+# GPU NAME DK_FP64 command: gradients against one-sided and central differences (kinks marked), MuJoCo C native CCD
+0 g_cube 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/g_cube.json --cube --per 2 --steps 45 --grad 16 --mjnative
+1 g_float_all 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/g_float_all.json --cyl 1 --per 6 --steps 45 --grad 24 --mjnative
+2 g_float_box 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/g_float_box.json --cyl 0 --per 8 --steps 45 --grad 16 --mjnative
+3 g_arm_all 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/g_arm_all.json --cyl 1 --per 3 --steps 45 --arm --invweight per_world_mass --grad 16 --mjnative

@@ -1,0 +1,6 @@
+# objects round 4 (reward keypoints scaled per object, P2P observation forms) on Clariden: floating Shadow hand, Play2Perfect's pool (task.objects=p2p), 3 x 6.67 ms, 32-step windows,
+# per-world constraint weights, 1,024 envs, 20 min each, evals every 50 updates; cuboid handles only (600 objects) vs all 1,200, default vs bigger nets
+0 p2p_box shnm learner.num_envs=1024|task.invweight=per_world|task.obj_cyl=false plain 20
+1 p2p_box_big shnm learner.num_envs=1024|task.invweight=per_world|task.obj_cyl=false|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512] plain 20
+2 p2p_all shnm learner.num_envs=1024|task.invweight=per_world plain 20
+3 p2p_all_big shnm learner.num_envs=1024|task.invweight=per_world|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512] plain 20

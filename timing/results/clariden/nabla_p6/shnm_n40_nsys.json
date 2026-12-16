@@ -1,0 +1,311 @@
+{
+ "window_ms": 1854.823712,
+ "stages": {
+  "collector": {
+   "wall_ms": 108.083201,
+   "n_ranges": 7,
+   "gpu_busy_ms": 99.640384,
+   "idle_frac": 0.07811405400548788,
+   "n_kernels": 1519,
+   "mean_kernel_us": 65.60048387096774,
+   "by_class_ms": {
+    "engine forward (k_pre/k_post/k_*_fwd)": 96.342129,
+    "triton/xla fusion": 3.078837,
+    "gemm": 0.226169,
+    "memcpy": 0.007135
+   },
+   "top_kernels": [
+    [
+     "<unnamed>::k_post(int, const float *, const float *, const float *, int, int, int, <unname",
+     81.192229,
+     70
+    ],
+    [
+     "<unnamed>::k_pre(int, const float *, const float *, const float *, const float *, const fl",
+     15.11726,
+     70
+    ],
+    [
+     "wrapped_dot_1",
+     0.666405,
+     553
+    ],
+    [
+     "loop_concatenate_fusion",
+     0.508081,
+     7
+    ],
+    [
+     "input_reduce_fusion_3",
+     0.463025,
+     7
+    ],
+    [
+     "loop_add_broadcast_fusion",
+     0.124891,
+     7
+    ],
+    [
+     "loop_add_fusion",
+     0.116507,
+     7
+    ],
+    [
+     "loop_reduce_select_fusion",
+     0.068829,
+     7
+    ]
+   ]
+  },
+  "actor_step": {
+   "wall_ms": 1675.649088,
+   "n_ranges": 3,
+   "gpu_busy_ms": 1372.378928,
+   "idle_frac": 0.18098667684770042,
+   "n_kernels": 159888,
+   "mean_kernel_us": 8.45731159936956,
+   "by_class_ms": {
+    "engine forward (k_pre/k_post/k_*_fwd)": 774.479745,
+    "engine backward (k_adjoint)": 378.411573,
+    "triton/xla fusion": 188.29799,
+    "memcpy": 43.390761,
+    "gemm": 10.309288,
+    "other": 0.724041
+   },
+   "top_kernels": [
+    [
+     "<unnamed>::k_post(int, const float *, const float *, const float *, int, int, int, <unname",
+     640.976834,
+     1920
+    ],
+    [
+     "<unnamed>::k_adjoint(int, int, const float *, const float *, const float *, const float *,",
+     376.118615,
+     192
+    ],
+    [
+     "<unnamed>::k_pre(int, const float *, const float *, const float *, const float *, const fl",
+     132.315717,
+     1920
+    ],
+    [
+     "memcpy",
+     43.390761,
+     45318
+    ],
+    [
+     "wrapped_dot_4",
+     10.180047,
+     10068
+    ],
+    [
+     "input_transpose_fusion_2",
+     9.400355,
+     192
+    ],
+    [
+     "wrapped_dot_136",
+     8.460401,
+     9465
+    ],
+    [
+     "wrapped_dot_181",
+     7.990825,
+     8904
+    ]
+   ]
+  },
+  "ema": {
+   "wall_ms": 2.80449,
+   "n_ranges": 3,
+   "gpu_busy_ms": 0.062366,
+   "idle_frac": 0.9777620886506995,
+   "n_kernels": 48,
+   "mean_kernel_us": 1.2992916666666667,
+   "by_class_ms": {
+    "triton/xla fusion": 0.062366
+   },
+   "top_kernels": [
+    [
+     "loop_add_fusion_12",
+     0.010592,
+     9
+    ],
+    [
+     "loop_add_fusion_6",
+     0.010464,
+     9
+    ],
+    [
+     "loop_add_fusion_9",
+     0.010079,
+     9
+    ],
+    [
+     "loop_add_fusion_14",
+     0.007456,
+     6
+    ],
+    [
+     "loop_add_fusion",
+     0.006655,
+     3
+    ],
+    [
+     "loop_add_fusion_1",
+     0.005216,
+     3
+    ],
+    [
+     "loop_add_fusion_2",
+     0.004704,
+     3
+    ],
+    [
+     "loop_add_fusion_3",
+     0.004096,
+     3
+    ]
+   ]
+  },
+  "critic": {
+   "wall_ms": 23.738206,
+   "n_ranges": 3,
+   "gpu_busy_ms": 10.634266,
+   "idle_frac": 0.5520189689145001,
+   "n_kernels": 4776,
+   "mean_kernel_us": 2.1941302345058626,
+   "by_class_ms": {
+    "triton/xla fusion": 8.173411,
+    "gemm": 1.447029,
+    "other": 0.858726,
+    "memcpy": 0.333783
+   },
+   "top_kernels": [
+    [
+     "input_add_multiply_reduce_fusion",
+     0.911748,
+     60
+    ],
+    [
+     "input_add_multiply_reduce_fusion_1",
+     0.869237,
+     60
+    ],
+    [
+     "input_add_reduce_fusion_3",
+     0.555146,
+     60
+    ],
+    [
+     "sort_14_1",
+     0.508304,
+     15
+    ],
+    [
+     "sort_0_1",
+     0.350422,
+     15
+    ],
+    [
+     "memcpy",
+     0.333783,
+     363
+    ],
+    [
+     "input_reduce_fusion_23",
+     0.2511,
+     120
+    ],
+    [
+     "input_reduce_fusion_5",
+     0.248535,
+     240
+    ]
+   ]
+  },
+  "stats": {
+   "wall_ms": 1.379957,
+   "n_ranges": 3,
+   "gpu_busy_ms": 0.083101,
+   "idle_frac": 0.9397800076379191,
+   "n_kernels": 15,
+   "mean_kernel_us": 5.245666666666667,
+   "by_class_ms": {
+    "triton/xla fusion": 0.078685,
+    "memcpy": 0.004416
+   },
+   "top_kernels": [
+    [
+     "input_reduce_select_fusion",
+     0.052957,
+     3
+    ],
+    [
+     "input_reduce_fusion",
+     0.01392,
+     3
+    ],
+    [
+     "loop_multiply_fusion",
+     0.00496,
+     3
+    ],
+    [
+     "memcpy",
+     0.004416,
+     3
+    ],
+    [
+     "loop_add_fusion",
+     0.00368,
+     3
+    ],
+    [
+     "loop_add_divide_fusion",
+     0.003168,
+     3
+    ]
+   ]
+  },
+  "task_update": {
+   "wall_ms": 0.033535,
+   "n_ranges": 3,
+   "gpu_busy_ms": 0.0,
+   "idle_frac": 1.0,
+   "n_kernels": 0,
+   "mean_kernel_us": null,
+   "by_class_ms": {},
+   "top_kernels": []
+  },
+  "(none)": {
+   "wall_ms": 43.135235,
+   "n_ranges": 0,
+   "gpu_busy_ms": 0.077404,
+   "idle_frac": 0.9982055505203576,
+   "n_kernels": 10,
+   "mean_kernel_us": 1.1870999999999998,
+   "by_class_ms": {
+    "memcpy": 0.065533,
+    "triton/xla fusion": 0.011871
+   },
+   "top_kernels": [
+    [
+     "memcpy",
+     0.065533,
+     54
+    ],
+    [
+     "input_concatenate_fusion",
+     0.010208,
+     9
+    ],
+    [
+     "wrapped_dynamic_slice",
+     0.001663,
+     1
+    ]
+   ]
+  }
+ }
+}

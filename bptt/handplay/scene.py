@@ -8,18 +8,26 @@ against the box or the plane (the engine's exact routines, no convex iteration):
 - the forearm, the wrist and the knuckle hubs (a mesh and cylinders) do not collide;
 - hand parts do not collide with each other unless self_collide is set.
 """
+import json
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import numpy as np
 
 HAND_XML = Path(__file__).parent / "assets" / "shadow_right_hand.xml"
+# Play2Perfect's left Sharpa hand, converted by tools/sharpa_mjcf.py (primitive collision shapes, its servo gains);
+# sharpa/ also holds the visual meshes of the hand and of the arm (drawing only, visual=True)
+SHARPA_XML = Path(__file__).parent / "assets" / "sharpa_left_hand.xml"
+SHARPA_META = Path(__file__).parent / "assets" / "sharpa_left_hand.json"
+MESH_DIR = Path(__file__).parent / "assets" / "sharpa"
+HANDS = ("shadow", "sharpa")
+ARM_TABLE_LINKS = ("link3", "link4", "link5", "link6", "link7")   # links whose spheres touch the table (arm_table)
 ARM_XML = Path(__file__).parent / "assets" / "iiwa14.xml"   # MuJoCo Menagerie's KUKA LBR iiwa 14
 ARM_JOINTS = tuple(f"joint{i}" for i in range(1, 8))
 ARM_ACTS = tuple(f"actuator{i}" for i in range(1, 8))
 FLANGE = "0 0 0.045"                    # the arm's attachment site in link7; the hand's forearm starts there
 LYING = "0.70710678 0 0.70710678 0"     # geom frame with its z axis along the body's x axis
-SHAPES = ("box", "sphere", "capsule", "cylinder", "roll")
+SHAPES = ("box", "sphere", "capsule", "cylinder", "roll", "p2p")
 BASE = (("x", "slide", "1 0 0"), ("y", "slide", "0 1 0"), ("z", "slide", "0 0 1"), ("rx", "hinge", "1 0 0"),
         ("ry", "hinge", "0 1 0"), ("rz", "hinge", "0 0 1"))
 TIPS = ("rh_ffdistal", "rh_mfdistal", "rh_rfdistal", "rh_lfdistal", "rh_thdistal")
@@ -85,11 +93,132 @@ def sized_models(m, sizes, mass, inertia=True):
     return out
 
 
-def add_arm(root, hand, arm_x, arm_z):
+P2P_GEOMS = ("obj_handle", "obj_hcyl", "obj_head")   # handle cuboid, handle cylinder (lying along x), head cuboid
+# the build's centre of mass along x: off the body origin, so that MuJoCo does not compile the body as "simple"
+# (sameframe), which forbids changing body_ipos per world copy; the engine's per-world offset is relative to it
+P2P_IPOS0 = 1e-3
+
+
+def p2p_bounds(P):
+    """The largest sizes of a Play2Perfect pool (handplay.p2p_objects.pool): handle box half extents, handle cylinder
+    radius and half length (None without cylinder handles), head half extents, the largest head centre, the largest
+    mass (for the build model's inertial)."""
+    cyl = P["cyl_size"][P["cyl"]].max(0) if P["cyl"].any() else None
+    box = P["box"][~P["cyl"]].max(0) if (~P["cyl"]).any() else np.full(3, 0.01)
+    head = P["head"][P["head_on"]].max(0) if P["head_on"].any() else np.full(3, 0.01)
+    return dict(box=tuple(float(x) for x in box), cyl=None if cyl is None else tuple(float(x) for x in cyl),
+                head=tuple(float(x) for x in head), head_x=float(P["head_x"].max()), mass=float(P["mass"].max()))
+
+
+def p2p_geoms(bounds):
+    """The object geom names of a scene built with these bounds, in the engine's per-world block order."""
+    return tuple(g for g in P2P_GEOMS if g != "obj_hcyl" or bounds["cyl"] is not None)
+
+
+def obj_contact(spec):
+    """The object geoms' contact attributes from "SOLIMP[;SOLREF]" (HandplayConfig.obj_solimp and obj_solref, joined
+    by env.py): priority 1, so that every contact of the object takes them, the hand's and the table's alike."""
+    if not spec:
+        return ""
+    si, _, sr = spec.partition(";")
+    return (' priority="1"' + (f' solimp="{si.replace(",", " ")}"' if si else "")
+            + (f' solref="{sr.replace(",", " ")}"' if sr else ""))
+
+
+def p2p_body(b, mu, obj_solimp=""):
+    """The handle-and-head object body at the bounds' sizes: explicit inertial at (P2P_IPOS0, 0, 0) in the body's axes
+    (identity orientation, as the engine's per-world inertia needs), every geom colliding with the hand and the table (as the cube)."""
+    att = f'condim="3" friction="{mu} 0.005 0.0001" contype="2" conaffinity="1"' + obj_contact(obj_solimp)
+    hz = max(b["box"][2], b["head"][2], b["cyl"][0] if b["cyl"] else 0.0)
+    g = [f'<geom name="obj_handle" type="box" size="{b["box"][0]} {b["box"][1]} {b["box"][2]}" {att} '
+         'rgba="0.55 0.27 0.07 1"/>']
+    if b["cyl"] is not None:
+        # capsule (bounds["capsule"]): Play2Perfect's own collision shape for these handles; the same radius and
+        # half length (of the cylindrical part), as the Isaac Sim URDF importer makes from the cylinder
+        typ = "capsule" if b.get("capsule") else "cylinder"
+        g.append(f'<geom name="obj_hcyl" type="{typ}" size="{b["cyl"][0]} {b["cyl"][1]}" quat="{LYING}" {att} '
+                 'rgba="0.55 0.27 0.07 1"/>')
+    g.append(f'<geom name="obj_head" type="box" size="{b["head"][0]} {b["head"][1]} {b["head"][2]}" '
+             f'pos="{b["head_x"]} 0 0" {att} rgba="0.5 0.5 0.5 1"/>')
+    m = b["mass"]
+    return (f'<body name="obj" pos="0 0 {hz}"><freejoint name="obj"/>'
+            f'<inertial pos="{P2P_IPOS0} 0 0" mass="{m}" diaginertia="{m * 1e-3} {m * 1e-3} {m * 1e-3}"/>' + "".join(g) + '</body>')
+
+
+def p2p_block(P, geoms, dtype=np.float32):
+    """Per pool object, the engine's object_size block (N, 7 K) for the scene's object geoms (size, centre, on)
+    and the body_inertial row (N, 7): mass, principal moments, centre-of-mass offset from the build's
+    (com_x - P2P_IPOS0, 0, 0)."""
+    N = len(P["mass"])
+    blk = []
+    for gname in geoms:
+        if gname == "obj_handle":
+            size, pos, on = P["box"], np.zeros((N, 3)), ~P["cyl"]
+        elif gname == "obj_hcyl":
+            size = np.concatenate([P["cyl_size"], np.zeros((N, 1))], 1)
+            pos, on = np.zeros((N, 3)), P["cyl"]
+        else:
+            size, on = P["head"], P["head_on"]
+            pos = np.stack([P["head_x"], np.zeros(N), np.zeros(N)], 1)
+        blk.append((size, pos, on))
+    mx = {g: (s[o].max(0) if o.any() else None) for g, (s, _, o) in zip(geoms, blk)}
+    rows = []
+    for gname, (size, pos, on) in zip(geoms, blk):
+        # a geom that is off keeps the largest size (inside the build's bounds) and centre 0
+        fill = mx[gname] if mx[gname] is not None else np.full(3, 0.01)
+        size = np.where(on[:, None], size, fill[None])
+        pos = np.where(on[:, None], pos, 0.0)
+        rows.append(np.concatenate([size, pos, on[:, None].astype(np.float64)], 1))
+    inert = np.concatenate([P["mass"][:, None], P["inertia"], P["com_x"][:, None] - P2P_IPOS0, np.zeros((N, 2))], 1)
+    return np.concatenate(rows, 1).astype(dtype), inert.astype(dtype)
+
+
+def p2p_model(m, P, k):
+    """A copy of the compiled p2p scene (built at the pool's bounds) with pool object k: its geom sizes and head centre,
+    the geoms it lacks switched off (contype and conaffinity 0), its mass, moments and centre of mass, and MuJoCo's
+    derived constants (the model MuJoCo C steps for a world with object k)."""
+    import copy
+    import mujoco
+    gid = lambda n: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, n)
+    b = int(m.geom_bodyid[gid("obj_handle")])
+    mk = copy.deepcopy(m)
+
+    def put(g, size, half, pos, on):
+        mk.geom_size[g] = size
+        mk.geom_rbound[g] = float(np.linalg.norm(half))
+        mk.geom_aabb[g] = np.concatenate([np.zeros(3), half])
+        mk.geom_pos[g] = pos
+        if not on:
+            mk.geom_contype[g] = mk.geom_conaffinity[g] = 0
+    put(gid("obj_handle"), P["box"][k], P["box"][k], [0, 0, 0], not P["cyl"][k])
+    if gid("obj_hcyl") >= 0:
+        r, hl = P["cyl_size"][k]
+        cap = m.geom_type[gid("obj_hcyl")] == mujoco.mjtGeom.mjGEOM_CAPSULE
+        put(gid("obj_hcyl"), [r, hl, 0.0], [r, r, hl + r if cap else hl], [0, 0, 0], bool(P["cyl"][k]))
+    else:
+        assert not P["cyl"][k], "a cylinder-handle object in a scene without the cylinder geom"
+    put(gid("obj_head"), P["head"][k], P["head"][k], [P["head_x"][k], 0, 0], bool(P["head_on"][k]))
+    mk.body_mass[b] = P["mass"][k]
+    mk.body_inertia[b] = P["inertia"][k]
+    mk.body_ipos[b] = [P["com_x"][k], 0, 0]
+    mk.body_iquat[b] = [1, 0, 0, 0]
+    # the body's BVH (bvh_aabb) was compiled with the build's geoms (the head at head_x_max): MuJoCo's midphase would
+    # prune this object's real head contacts with multi-geom bodies (the palm); all geom pairs are tested instead
+    mk.opt.disableflags |= int(mujoco.mjtDisableBit.mjDSBL_MIDPHASE)
+    # MuJoCo C with its native CCD (its default): the scene disables it for the engine's build (box-box by separating
+    # axes, which C's native box-box matches), but C would then collide the cylinder pairs with libccd, while the
+    # engine uses native CCD for them (objcheck23/25: with native CCD on, C matches the engine to its own floor)
+    mk.opt.disableflags &= ~int(mujoco.mjtDisableBit.mjDSBL_NATIVECCD)
+    mujoco.mj_setConst(mk, mujoco.MjData(mk))
+    return mk
+
+
+def add_arm(root, hand, arm_x, arm_z, mount=(FLANGE, "1 0 0 0"), arm_table=False, visual=False):
     """Put the published iiwa 14 under the hand: its bodies, joints, inertias and position servos (gain 2000, damping
-    200) as published. Its visual meshes are dropped and its collision spheres only draw the arm (no contacts with
-    the table or the object). The arm links and the hand's forearm are gravity compensated, as the real arm's
-    controller does. Returns the arm's base body."""
+    200) as published. Its visual meshes are dropped and its collision spheres only draw the arm, unless arm_table:
+    then the spheres of links 3 to 7 touch the table (not the object or the hand), so the arm cannot pass through it.
+    visual: the arm drawn with Play2Perfect's link meshes (same link frames) and its spheres hidden. The arm links and
+    the hand's root are gravity compensated, as the real arm's controller does. Returns the arm's base body."""
     aroot = ET.parse(ARM_XML).getroot()
     adef = aroot.find("default").find("default")
     assert adef.get("class") == "iiwa"
@@ -105,32 +234,126 @@ def add_arm(root, hand, arm_x, arm_z):
             if g.get("class") == "visual":
                 body.remove(g)
                 continue
-            g.set("contype", "0")
+            touch = arm_table and body.get("name") in ARM_TABLE_LINKS
+            g.set("contype", "4" if touch else "0")
             g.set("conaffinity", "0")
-            g.set("group", "0")
+            g.set("group", "3" if visual else "0")
             g.set("rgba", "0.95 0.6 0.1 1")
+        if visual:
+            i = {"base": 0}.get(body.get("name"), None)
+            i = int(body.get("name")[4:]) if i is None and body.get("name", "").startswith("link") else i
+            if i is not None:
+                ET.SubElement(body, "geom", type="mesh", mesh=f"iiwa_link_{i}", contype="0", conaffinity="0",
+                              group="2", rgba="1 0.45 0.05 1" if i in (2, 4, 6) else "0.75 0.75 0.78 1")
         for st in list(body.findall("site")):
             body.remove(st)
         if body.get("name") != "base":
             body.set("gravcomp", "1")
         if body.get("name") == "link7":
             link7 = body
-    hand.set("pos", FLANGE)
-    hand.set("quat", "1 0 0 0")
+    hand.set("pos", mount[0])
+    hand.set("quat", mount[1])
     hand.set("gravcomp", "1")                          # rigid on link7: one group for the engine's fused bodies
     link7.append(hand)
     act = root.find("actuator")
     for a in list(aroot.find("actuator")):
         act.append(a)
+    if visual:
+        asset = root.find("asset")
+        if asset is None:
+            asset = ET.SubElement(root, "asset")
+        for i in range(8):
+            ET.SubElement(asset, "mesh", name=f"iiwa_link_{i}", file=str(MESH_DIR / f"iiwa_link_{i}.stl"))
     return base
+
+
+# Play2Perfect's arm drive (isaacsimenvs/tasks/play/robots.py arm_stiffness, arm_damping; torque limit: its URDF)
+P2P_ARM_KP = (600.0, 600.0, 500.0, 400.0, 200.0, 200.0, 200.0)
+P2P_ARM_KD = (27.027026473513512, 27.027026473513512, 24.672186769721083, 22.067474708266914, 9.752538131173853,
+              9.147747263670984, 9.147747263670984)
+P2P_ARM_EFFORT = 300.0
+# Play2Perfect's start pose of the arm (robots.py arm_default_joint_pos), joint 1 turned by its robot's placement (there the
+# table lies along -y of the base, here along +x)
+P2P_ARM_POSE = (0.0, 1.571, 0.0, 1.376, 0.0, 1.485, 1.308)
+REAL_ARM_EFFORT = (320.0, 320.0, 176.0, 176.0, 110.0, 40.0, 40.0)   # the iiwa 14's rated joint torques, N m
+# Play2Perfect's table (assets/urdf/table_narrow.urdf: 0.475 x 0.4 x 0.3 m, the 0.4 m side towards the robot), turned to
+# this scene (the arm along -x): half extents, the top at z = 0
+P2P_TABLE = (0.2, 0.2375, 0.15)
+
+
+def arm_inertia(xml, hand_z, seed=None):
+    """The arm's block (7, 7) of the mass matrix at the start pose (palm down, hand_z above the table centre), and
+    that pose's joint angles (seed: arm_home's)."""
+    import mujoco
+    m = mujoco.MjModel.from_xml_string(xml)
+    L = layout(m)
+    q0 = pose0(m, L)
+    q, ep, er = arm_home(m, L, q0, np.array([0.0, 0.0, hand_z]), palm_down(), seed)
+    assert ep < 2e-3 and er < 2e-2, (ep, er)
+    q0[L["base_q"]] = q
+    d = mujoco.MjData(m)
+    d.qpos[:] = q0
+    mujoco.mj_forward(m, d)
+    M = np.zeros((m.nv, m.nv))                         # column by column: mj_fullM's arguments differ between versions
+    for i, e in enumerate(np.eye(m.nv)):
+        mujoco.mj_mulM(m, d, M[i], e)
+    v = [m.jnt_dofadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n)] for n in ARM_JOINTS]
+    return M[np.ix_(v, v)], q
+
+
+def arm_modes(M, kp, kd):
+    """Damping ratio and natural frequency (rad/s) of each oscillating mode of the arm on its servos (M x'' + D x' +
+    K x = 0, all joints together), and the time constants (s) of the modes that do not oscillate."""
+    n = len(M)
+    Mi = np.linalg.inv(M)
+    w = np.linalg.eigvals(np.block([[np.zeros((n, n)), np.eye(n)], [-Mi @ np.diag(kp), -Mi @ np.diag(kd)]]))
+    osc = w[w.imag > 1e-9]
+    return sorted((float(-x.real / abs(x)), float(abs(x))) for x in osc), sorted(float(-1 / x.real) for x in w if abs(x.imag) <= 1e-9)
+
+
+def p2p_arm_servo(xml, kd_set=None, effort=None):
+    """The scene's MJCF text with Play2Perfect's arm servos in place of the published model's (kd_set: other
+    dampings; effort: torque limits per joint in place of its 300 N m)."""
+    root = ET.fromstring(xml)
+    acts = {a.get("name"): a for a in root.find("actuator")}
+    for n, kp, kd, f in zip(ARM_ACTS, P2P_ARM_KP, kd_set or P2P_ARM_KD, effort or (P2P_ARM_EFFORT,) * 7):
+        a = acts[n]
+        a.set("gainprm", f"{kp}")
+        a.set("biasprm", f"0 {-kp} {-kd}")
+        a.set("forcelimited", "true")
+        a.set("forcerange", f"{-f} {f}")
+    return ET.tostring(root, encoding="unicode")
+
+
+def p2p_table(xml):
+    """The scene's MJCF text with Play2Perfect's table (a box, P2P_TABLE) in place of the endless plane."""
+    root = ET.fromstring(xml)
+    g = next(g for g in root.iter("geom") if g.get("name") == "table")
+    assert g.get("type") == "plane"
+    g.set("type", "box")
+    g.set("size", " ".join(map(str, P2P_TABLE)))
+    g.set("pos", f"0 0 {-P2P_TABLE[2]}")
+    return ET.tostring(root, encoding="unicode")
 
 
 def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_collide=False, kp_lin=20000.0,
             kv_lin=800.0, kp_rot=400.0, kv_rot=20.0, lin_range=(0.35, 0.35, 0.5), rot_range=(0.8, 0.8, 1.6),
-            obj_first=False, shape="box", half_y=0.0, half_z=0.0, arm="", arm_x=-1.1, arm_z=0.0, cone="elliptic"):
-    """MJCF text of the scene. The base joints are named base_<x|y|z|rx|ry|rz>, their servos base_a<...>, the object
+            obj_first=False, shape="box", half_y=0.0, half_z=0.0, arm="", arm_x=-1.1, arm_z=0.0, cone="elliptic",
+            obj_solimp="", hand="shadow", arm_table=False, visual=False, p2p=None, nativeccd=False):
+    """MJCF text of the scene. nativeccd: MuJoCo's native CCD on (box-box and the cylinder pairs by GJK/EPA in both
+    simulators); off (default): box-box by the separating-axis routine, but MuJoCo C then collides cylinder pairs
+    with libccd while the engine always uses native CCD for them. shape="p2p" with p2p=p2p_bounds(pool): Play2Perfect's handle-and-head object body
+    (p2p_body) at the pool's largest sizes, whose per-world sizes the engine sets. The base joints are named base_<x|y|z|rx|ry|rz>, their servos base_a<...>, the object
     body, joint and geom `obj`, the palm site `grasp_site` (from the published model). With arm="iiwa14" the hand
-    sits on the flange of a KUKA iiwa 14 (joints joint1..7, servos actuator1..7) in place of the servo base."""
+    sits on the flange of a KUKA iiwa 14 (joints joint1..7, servos actuator1..7) in place of the servo base.
+    hand: "shadow" (Menagerie's right Shadow hand) or "sharpa" (Play2Perfect's left Sharpa hand). visual: the same
+    scene with the visual meshes of the Sharpa and the arm and their collision shapes hidden (for drawing; the
+    state layout is the same)."""
+    assert hand in HANDS, hand
+    if hand == "sharpa":
+        return _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, kv_lin, kp_rot, kv_rot,
+                               lin_range, rot_range, obj_first, shape, half_y, half_z, arm, arm_x, arm_z, cone,
+                               obj_solimp, arm_table, visual, p2p, nativeccd)
     root = ET.parse(HAND_XML).getroot()
     comp = root.find("compiler")
     comp.attrib.pop("meshdir", None)
@@ -140,7 +363,8 @@ def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_col
     opt.set("iterations", str(iterations))
     opt.set("cone", cone)                             # the published hand: elliptic (with impratio 10)
     opt.set("ls_iterations", "20")
-    ET.SubElement(opt, "flag", nativeccd="disable")   # box-box through the separating-axis routine in both simulators
+    if not nativeccd:   # box-box through the separating-axis routine in both simulators
+        ET.SubElement(opt, "flag", nativeccd="disable")
     for el in root.findall("asset"):
         root.remove(el)
     for d in root.iter("default"):                    # the mesh and visual defaults go with the meshes
@@ -174,12 +398,76 @@ def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_col
             g.set("rgba", "0.85 0.6 0.35 1")
             g.set("group", "0")
     wb.remove(hand)
+    return _finish(root, wb, hand, (FLANGE, "1 0 0 0"), MOUNT_QUAT, mu, kp_lin, kv_lin, kp_rot, kv_rot, lin_range,
+                   rot_range, obj_first, shape, half, half_y, half_z, mass, arm, arm_x, arm_z, obj_solimp, arm_table,
+                   visual, p2p)
+
+
+def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, kv_lin, kp_rot, kv_rot, lin_range,
+                    rot_range, obj_first, shape, half_y, half_z, arm, arm_x, arm_z, cone, obj_solimp, arm_table, visual,
+                    p2p=None, nativeccd=False):
+    meta = json.loads(SHARPA_META.read_text())
+    root = ET.parse(SHARPA_XML).getroot()
+    comp = root.find("compiler")
+    comp.attrib.pop("meshdir", None)
+    opt = root.find("option")
+    opt.set("timestep", str(timestep))
+    opt.set("integrator", "implicitfast")
+    opt.set("iterations", str(iterations))
+    opt.set("cone", cone)
+    opt.set("ls_iterations", "20")
+    if not nativeccd:
+        ET.SubElement(opt, "flag", nativeccd="disable")
+    asset = root.find("asset")
+    if visual:
+        for el in asset.findall("mesh"):
+            el.set("file", str(MESH_DIR / el.get("file")))
+    else:
+        root.remove(asset)
+    wb = root.find("worldbody")
+    hand = wb.find("body")
+    assert hand.get("name") == meta["root"]
+    for body in hand.iter("body"):
+        for g in list(body.findall("geom")):
+            if g.get("class") == "sharpa_visual":
+                if not visual:
+                    body.remove(g)
+                continue
+            g.set("contype", "1")                     # hand: collides with the object and the table
+            g.set("conaffinity", "1" if self_collide else "0")
+            g.set("rgba", "0.85 0.6 0.35 1")
+            g.set("group", "3" if visual else "0")
+    # The engine reads its tendon-actuator table without checking that there is one: with no tendon actuator (the
+    # Sharpa has none, the Shadow four) k_post reads address 0 (round a16, compute-sanitizer). A fixed tendon on an
+    # inert pad joint with one weak servo avoids it; env.py gives that servo no action (dscale 0). Ported from 70d7a3f.
+    ten = root.find("tendon")
+    if ten is None:
+        ten = ET.SubElement(root, "tendon")
+    fx = ET.SubElement(ten, "fixed", name="pad_t")
+    ET.SubElement(fx, "joint", joint="pad0", coef="1")
+    ET.SubElement(root.find("actuator"), "position", name="pad_ta", tendon="pad_t", kp="1", ctrlrange="-0.001 0.001")
+    wb.remove(hand)
+    # Inert slide joints (no shape, no force, gravity compensated) bring the model to 36 DoF, as every Shadow scene
+    # (the size tested to run). The first carries that tendon. layout() leaves them out of the policy's inputs.
+    nv = 22 + (7 if arm else 6) + 6
+    for k in range(max(1, 36 - nv)):
+        b = ET.SubElement(wb, "body", name=f"pad{k}", pos=f"0 0 {-0.5 - 0.1 * k}", gravcomp="1")
+        ET.SubElement(b, "joint", name=f"pad{k}", type="slide", axis="0 0 1", damping="1", armature="0.01")
+        ET.SubElement(b, "inertial", pos="0 0 0", mass="0.01", diaginertia="1e-5 1e-5 1e-5")
+    return _finish(root, wb, hand, (meta["mount_pos"], meta["mount_quat"]), meta["floating_quat"], mu, kp_lin, kv_lin,
+                   kp_rot, kv_rot, lin_range, rot_range, obj_first, shape, half, half_y, half_z, mass, arm, arm_x,
+                   arm_z, obj_solimp, arm_table, visual, p2p)
+
+
+def _finish(root, wb, hand, mount, floating_quat, mu, kp_lin, kv_lin, kp_rot, kv_rot, lin_range, rot_range, obj_first,
+            shape, half, half_y, half_z, mass, arm, arm_x, arm_z, obj_solimp, arm_table, visual, p2p=None):
+    """The parts both hands share: the arm or the servo base, the table, the object and the base servos."""
     if arm:
         assert arm == "iiwa14", arm
-        top = add_arm(root, hand, arm_x, arm_z)
+        top = add_arm(root, hand, arm_x, arm_z, mount, arm_table, visual)
     else:
         hand.set("pos", "0 0 0")
-        hand.set("quat", MOUNT_QUAT)
+        hand.set("quat", floating_quat)
         inert = dict(pos="0 0 0", mass="0.05", diaginertia="1e-4 1e-4 1e-4")
         top = cur = None
         for n, typ, ax in BASE:
@@ -195,14 +483,23 @@ def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_col
         cur.append(hand)
     wb.append(ET.fromstring('<light pos="0.3 -0.4 1.5" dir="-0.2 0.3 -1" diffuse="0.6 0.6 0.6"/>'))
     wb.append(ET.fromstring(f'<geom name="table" type="plane" size="1 1 0.05" friction="{mu} 0.005 0.0001" '
-                            f'contype="0" conaffinity="3" rgba="0.75 0.77 0.8 1"/>'))
+                            f'contype="0" conaffinity="{7 if arm_table else 3}" rgba="0.75 0.77 0.8 1"/>'))
     wb.append(top)
     # obj_first: the cube's free joint leads the state (qpos 0:7), as NablaPO's world model requires
+    if shape == "p2p":
+        assert p2p is not None and not obj_first, "shape p2p: needs p2p bounds, not with obj_first"
+        wb.append(ET.fromstring(p2p_body(p2p, mu, obj_solimp)))
+        return _actuators(root, arm, kp_lin, kv_lin, kp_rot, kv_rot, lin_range, rot_range)
     geom, rest_z = obj_geom(shape, half, half_y, half_z)
     (wb.append if not obj_first else (lambda el: wb.insert(0, el)))(ET.fromstring(
         f'<body name="obj" pos="0 0 {rest_z}"><freejoint name="obj"/><geom name="obj" {geom} '
         f'mass="{mass}" condim="3" friction="{mu} 0.005 0.0001" contype="2" '
-        f'conaffinity="1" rgba="0.2 0.5 0.85 1"/></body>'))
+        f'conaffinity="1" rgba="0.2 0.5 0.85 1"'
+        + obj_contact(obj_solimp) + '/></body>'))
+    return _actuators(root, arm, kp_lin, kv_lin, kp_rot, kv_rot, lin_range, rot_range)
+
+
+def _actuators(root, arm, kp_lin, kv_lin, kp_rot, kv_rot, lin_range, rot_range):
     act = root.find("actuator")
     for (n, typ, _), r in zip(() if arm else BASE, tuple(lin_range) + tuple(rot_range)):
         lin = typ == "slide"
@@ -229,14 +526,19 @@ def layout(m):
         else:
             read[i, m.jnt_qposadr[m.actuator_trnid[i, 0]]] = 1.0
     oj = jid("obj")
-    hand_q = np.array([m.jnt_qposadr[j] for j in range(m.njnt) if j != oj], np.int32)
-    hand_v = np.array([m.jnt_dofadr[j] for j in range(m.njnt) if j != oj], np.int32)
+    pad = {j for j in range(m.njnt) if (mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_JOINT, j) or "").startswith("pad")}
+    hand_q = np.array([m.jnt_qposadr[j] for j in range(m.njnt) if j != oj and j not in pad], np.int32)
+    hand_v = np.array([m.jnt_dofadr[j] for j in range(m.njnt) if j != oj and j not in pad], np.int32)
+    sharpa = bid("left_index_DP") >= 0                 # which hand: the tips and their pad offsets
+    tips = json.loads(SHARPA_META.read_text())["tips"] if sharpa else TIPS
+    tip_offset = json.loads(SHARPA_META.read_text())["tip_offset"] if sharpa else TIP_OFFSET
     arm = jid(ARM_JOINTS[0]) >= 0                      # base_q, base_act: the arm's joints and servos, or the base's
     base_j = ARM_JOINTS if arm else [f"base_{n}" for n, _, _ in BASE]
     base_act = [names.index(n) for n in (ARM_ACTS if arm else [f"base_a{n}" for n, _, _ in BASE])]
     return dict(names=names, read=read, obj_q=int(m.jnt_qposadr[oj]), obj_v=int(m.jnt_dofadr[oj]), hand_q=hand_q,
                 hand_v=hand_v, base_q=np.array([m.jnt_qposadr[jid(n)] for n in base_j], np.int32), arm=arm,
-                base_act=np.array(base_act, np.int32), obj_body=bid("obj"), tip_bodies=[bid(t) for t in TIPS],
+                base_act=np.array(base_act, np.int32), obj_body=bid("obj"), tip_bodies=[bid(t) for t in tips],
+                tip_offset=np.array(tip_offset, np.float32), hand="sharpa" if sharpa else "shadow",
                 palm_site=mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, "grasp_site"),
                 joint_names=[mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_JOINT, j) for j in range(m.njnt)])
 
@@ -254,16 +556,22 @@ def pose0(m, L):
     q = np.array(m.qpos0, np.float32)
     for j in range(m.njnt):
         a, name = int(m.jnt_qposadr[j]), L["joint_names"][j]
-        if name.endswith("J3") and name[3:5] in ("FF", "MF", "RF", "LF"):
-            q[a] = 0.3
-        if name == "rh_THJ4":
-            q[a] = 1.0
+        if L["hand"] == "shadow":
+            if name.endswith("J3") and name[3:5] in ("FF", "MF", "RF", "LF"):
+                q[a] = 0.3
+            if name == "rh_THJ4":
+                q[a] = 1.0
+        else:
+            if name.endswith("_MCP_FE") and "thumb" not in name:
+                q[a] = 0.3
+            if name == "left_1_thumb_CMC_FE":
+                q[a] = 0.6
     return q
 
 
-def arm_home(m, L, q0, pos, mat):
+def arm_home(m, L, q0, pos, mat, pose=None):
     """Arm joint angles that put the palm site at pos with orientation mat (3, 3), by least squares inside the joint
-    limits from several starts. Returns the angles, the position error (m) and the orientation error (rad)."""
+    limits from several starts, or only from pose where given (its arm configuration is then kept). Returns the angles, the position error (m) and the orientation error (rad)."""
     import mujoco
     from scipy.optimize import least_squares
     d = mujoco.MjData(m)
@@ -281,9 +589,10 @@ def arm_home(m, L, q0, pos, mat):
         p, R = fk(x)
         return np.concatenate([p - pos, 0.2 * (R - mat).ravel(), 1e-3 * (x - seed)])
     best = None
-    for s2 in (1.0, -1.0):
-        for s7 in (0.0, 1.57, -1.57, 3.0, -3.0):
-            seed = mid * np.array([1, s2, 1, s2, 1, s2, 1]) + np.array([0, 0, 0, 0, 0, 0, s7])
+    for s2 in (1.0, -1.0) if pose is None else (1.0,):
+        for s7 in (0.0, 1.57, -1.57, 3.0, -3.0) if pose is None else (0.0,):
+            seed = (mid * np.array([1, s2, 1, s2, 1, s2, 1]) + np.array([0, 0, 0, 0, 0, 0, s7]) if pose is None
+                    else np.array(pose))
             seed = np.clip(seed, lim[:, 0] + 0.15, lim[:, 1] - 0.15)
             r = least_squares(res, seed, args=(seed,), bounds=(lim[:, 0] + 0.1, lim[:, 1] - 0.1))
             p, R = fk(r.x)

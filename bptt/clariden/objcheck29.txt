@@ -1,0 +1,5 @@
+# GPU NAME DK_FP64 command: gradients with directions only along controls inside their range (clamps excluded)
+0 g4_cube 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/g4_cube.json --cube --per 2 --steps 45 --grad 16 --grad_free --mjnative
+1 g4_float_all 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/g4_float_all.json --cyl 1 --per 6 --steps 45 --grad 24 --grad_free --mjnative
+2 g4_float_box 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/g4_float_box.json --cyl 0 --per 8 --steps 45 --grad 16 --grad_free --mjnative
+3 g4_arm_all 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/g4_arm_all.json --cyl 1 --per 3 --steps 45 --arm --invweight per_world_mass --grad 16 --grad_free --mjnative

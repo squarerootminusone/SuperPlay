@@ -1,0 +1,23 @@
+job 290052 lr007 18:44:12 what=nabla tag=nabla_p1 commit=ad6a04c
+0, NVIDIA RTX PRO 6000 Blackwell Server Edition, 97887 MiB, 2430 MHz
+1, NVIDIA RTX PRO 6000 Blackwell Server Edition, 97887 MiB, 2430 MHz
+Model name:                           AMD EPYC 9535 64-Core Processor
+prebuild rc=0 36 s
+arm nm_nsys gpu 0 start 18:44:49 learner=nm changes=[-] mode=nsys min=3
+arm ref_nsys gpu 1 start 18:44:49 learner=ref changes=[-] mode=nsys min=3
+MON 18:45:12 2, 4975 0, 887 
+arm ref_nsys gpu 1 rc=143 58 s 18:45:47 compiled the update in 29 s
+arm ref_plain gpu 1 start 18:45:48 learner=ref changes=[-] mode=plain min=4
+MON 18:46:13 100, 21555 100, 2909 
+arm nm_nsys gpu 0 rc=143 98 s 18:46:27 compiled the update in 34 s
+arm nm_plain gpu 0 start 18:46:27 learner=nm changes=[-] mode=plain min=4
+MON 18:47:13 100, 21297 100, 2909 
+MON 18:48:13 100, 21297 99, 2909 
+MON 18:49:13 100, 21297 98, 2909 
+arm ref_plain gpu 1 rc=0 256 s 18:50:04 compiled the update in 3 s
+MON 18:50:13 100, 21297 0, 0 
+arm nm_plain gpu 0 rc=0 257 s 18:50:44 compiled the update in 4 s
+NABLA_RUNS_DONE 18:50:44
+/scratch/misterka/p2p-time-20261213/repro/timing/nabla_runs.sh: line 57: syntax error near unexpected token `)'
+/scratch/misterka/p2p-time-20261213/repro/timing/nabla_runs.sh: line 57: `0)") $TASK $COMMON "${sets[@]}" > $out.log 2>&1 < /dev/null'
+JOB_DONE 18:50:44

@@ -1,0 +1,5 @@
+# GPU NAME DK_FP64 command: tight GJK/EPA (tolerance 1e-12, 200 iterations) in both simulators: the arm gradient jitter and distribution 6
+0 d46_arm_ccd 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/d46_arm_ccd.json --dists 4,6 --per 12 --steps 45 --arm --invweight per_world_mass --grad 24 --grad_free --mjnative --ccd_tol 1e-12 --ccd_iters 200
+1 d46_ccd 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/d46_ccd.json --dists 4,6 --per 24 --steps 45 --grad 8 --grad_free --mjnative --ccd_tol 1e-12 --ccd_iters 200
+2 all_ccd 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/all_ccd.json --cyl 1 --per 6 --steps 45 --grad 16 --grad_free --mjnative --ccd_tol 1e-12 --ccd_iters 200
+3 arm_all_ccd 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/arm_all_ccd.json --cyl 1 --per 3 --steps 45 --arm --invweight per_world_mass --grad 16 --grad_free --mjnative --ccd_tol 1e-12 --ccd_iters 200

@@ -1,0 +1,4 @@
+# Nsight Compute, source-line level, of the 10 h tools setup's k_adjoint and k_pre (one launch each, after warm-up):
+# which device functions (cylinder CCD, box-box replay, tree, solves) hold the time
+0 ncu_adj nm learner.num_envs=1024|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.goal_angle_min=0|task.goal_angle_max=180|task.invweight=per_world|task.cone=pyramidal|task.objects=p2p|run.seed=0 ncu_adj 12
+1 ncu_pre nm learner.num_envs=1024|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.goal_angle_min=0|task.goal_angle_max=180|task.invweight=per_world|task.cone=pyramidal|task.objects=p2p|run.seed=0 ncu_pre 12

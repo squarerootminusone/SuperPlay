@@ -1,0 +1,24 @@
+# Round a10 (13 Dec): event-split substeps again after the tracer fix (task.split 1 and 3, look-ahead 16); soft onset
+# with width 2 mm at look-ahead 32 and 64 and with the looser clip; plain look-ahead 32 seeds 3-5 (0-2 in a2b). 180 deg, 5 min.
+=B learner.actor.norm=ln1p learner.critic.norm=ln1p
+0 split1_s0 @B task.split=1 run.seed=0
+1 split3_s0 @B task.split=3 run.seed=0
+2 soft64_w2_s0 @B learner.window.horizon=64 task.obj_solimp=0,0.95,0.002,0.5,2 run.seed=0
+3 csoft16_w2_s0 @B learner.targets.clip=10.0 task.obj_solimp=0,0.95,0.002,0.5,2 run.seed=0
+0 split1_s1 @B task.split=1 run.seed=1
+1 split3_s1 @B task.split=3 run.seed=1
+2 soft64_w2_s1 @B learner.window.horizon=64 task.obj_solimp=0,0.95,0.002,0.5,2 run.seed=1
+3 csoft16_w2_s1 @B learner.targets.clip=10.0 task.obj_solimp=0,0.95,0.002,0.5,2 run.seed=1
+0 split1_s2 @B task.split=1 run.seed=2
+1 split3_s2 @B task.split=3 run.seed=2
+2 soft64_w2_s2 @B learner.window.horizon=64 task.obj_solimp=0,0.95,0.002,0.5,2 run.seed=2
+3 csoft16_w2_s2 @B learner.targets.clip=10.0 task.obj_solimp=0,0.95,0.002,0.5,2 run.seed=2
+0 soft32_w2_s0 @B learner.window.horizon=32 task.obj_solimp=0,0.95,0.002,0.5,2 run.seed=0
+1 soft32_w2_s1 @B learner.window.horizon=32 task.obj_solimp=0,0.95,0.002,0.5,2 run.seed=1
+2 soft32_w2_s2 @B learner.window.horizon=32 task.obj_solimp=0,0.95,0.002,0.5,2 run.seed=2
+3 soft32_w2_s3 @B learner.window.horizon=32 task.obj_solimp=0,0.95,0.002,0.5,2 run.seed=3
+0 soft32_w2_s4 @B learner.window.horizon=32 task.obj_solimp=0,0.95,0.002,0.5,2 run.seed=4
+1 soft32_w2_s5 @B learner.window.horizon=32 task.obj_solimp=0,0.95,0.002,0.5,2 run.seed=5
+2 b32_s3 @B learner.window.horizon=32 run.seed=3
+3 b32_s4 @B learner.window.horizon=32 run.seed=4
+0 b32_s5 @B learner.window.horizon=32 run.seed=5

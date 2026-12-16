@@ -1,0 +1,6 @@
+# phase 5 on Lyra: TF32 alone and the one-hot lookup alone (to split phase 3's TF32 + one-hot), then the two finetunes
+# phase 3 lost (a best-checkpoint retry loop; a silent death at startup)
+0 play_tf32 play tf32 1
+0 ft_tf32oh ft tf32+onehot 1
+1 play_onehot play onehot 1
+1 ft_all ft tf32+onehot+fused+compile 1

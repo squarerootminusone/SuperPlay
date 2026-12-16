@@ -1,0 +1,22 @@
+diff --git a/src/nablapo/core/critic.py b/src/nablapo/core/critic.py
+index 9ce7bea..9b3ad87 100644
+--- a/src/nablapo/core/critic.py
++++ b/src/nablapo/core/critic.py
+@@ -60,9 +60,14 @@ def make_fit(cfg, gamma, critic_apply, opt):
+         m = x.shape[0]
+         mb = m // cfg.minibatches
+ 
+-        def quality(c):
+-            err = critic_apply(c, x) - y
+-            mse = jnp.mean(err ** 2)
++        def quality(c):  # in minibatch-sized chunks: one pass over every sample at once can exceed GPU memory
++            k = cfg.minibatches
++            full = mb * k
++            se = jnp.sum(jax.lax.map(lambda xy: jnp.sum((critic_apply(c, xy[0]) - xy[1]) ** 2),
++                                     (x[:full].reshape(k, mb, -1), y[:full].reshape(k, mb))))
++            if full < m:
++                se = se + jnp.sum((critic_apply(c, x[full:]) - y[full:]) ** 2)
++            mse = se / m
+             return jnp.stack([mse, 1.0 - mse / (jnp.mean((y - y.mean()) ** 2) + 1e-12)])
+ 
+         q0 = quality(critic)

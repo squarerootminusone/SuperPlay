@@ -17,11 +17,63 @@ from . import scene
 
 F32 = jnp.float32
 KP = np.array([[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]], np.float32)   # keypoint directions (a tetrahedron)
+def mat2quat(R):
+    """(B, 3, 3) rotation matrices -> (B, 4) unit quaternions w x y z with w >= 0 (Shepperd's method)."""
+    t = R[:, 0, 0] + R[:, 1, 1] + R[:, 2, 2]
+    cands = jnp.stack([
+        jnp.stack([1 + t, R[:, 2, 1] - R[:, 1, 2], R[:, 0, 2] - R[:, 2, 0], R[:, 1, 0] - R[:, 0, 1]], -1),
+        jnp.stack([R[:, 2, 1] - R[:, 1, 2], 1 + R[:, 0, 0] - R[:, 1, 1] - R[:, 2, 2], R[:, 0, 1] + R[:, 1, 0],
+                   R[:, 0, 2] + R[:, 2, 0]], -1),
+        jnp.stack([R[:, 0, 2] - R[:, 2, 0], R[:, 0, 1] + R[:, 1, 0], 1 - R[:, 0, 0] + R[:, 1, 1] - R[:, 2, 2],
+                   R[:, 1, 2] + R[:, 2, 1]], -1),
+        jnp.stack([R[:, 1, 0] - R[:, 0, 1], R[:, 0, 2] + R[:, 2, 0], R[:, 1, 2] + R[:, 2, 1],
+                   1 - R[:, 0, 0] - R[:, 1, 1] + R[:, 2, 2]], -1)], 1)          # (B, 4 candidates, 4)
+    k = jnp.argmax(jnp.stack([t, R[:, 0, 0], R[:, 1, 1], R[:, 2, 2]], -1), -1)
+    q = jnp.take_along_axis(cands, k[:, None, None], 1)[:, 0]
+    q = q / jnp.linalg.norm(q, axis=-1, keepdims=True)
+    return q * jnp.where(q[:, :1] < 0, -1.0, 1.0)
+
+
+KP_P2P = np.array([[1, 1, 1], [1, 1, -1], [-1, -1, 1], [-1, -1, -1]], np.float32)   # Play2Perfect's KEYPOINT_CORNERS
+# Play2Perfect's goal volume (play_env_cfg.ResetCfg target_volume_mins/maxs: x +-0.35, y +-0.2, z 0.6-0.95 with the robot at
+# +y and the table top at 0.53), turned to this scene (the arm along -x) and measured from the table top
+P2P_VOL_LO, P2P_VOL_HI = (-0.2, -0.35, 0.07), (0.2, 0.35, 0.42)
+P2P_DELTA_M, P2P_DELTA_DEG, P2P_MAX_GOALS = 0.1, 90.0, 50
+IIWA_SHOULDER_Z = 0.36                                 # height of the arm's joint 2 above its base, m
+GOAL_DRAWS = 24                                        # candidates per goal with task.goal_reach / goal_clear
+P2P_FALL = 0.43                                        # task.table = p2p: the episode ends this far below the table top (P2P: object z < 0.1, top at 0.53)
+P2P_BOX_Y = 0.6                                        # goals = p2p: the workspace's half width in y (goals reach 0.35)
+
+
+def quat_mat(q):
+    """Rotation matrices of quaternions (w x y z, normalised here); of normal samples: uniformly random rotations."""
+    q = q / norm(q)[:, None]
+    w, x, y, z = q[:, 0], q[:, 1], q[:, 2], q[:, 3]
+    return jnp.stack([jnp.stack([1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)], -1),
+                      jnp.stack([2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)], -1),
+                      jnp.stack([2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)], -1)], -2)
 
 
 def norm(x, axis=-1):
     return jnp.sqrt(jnp.sum(x * x, axis) + 1e-10)
 
+
+
+# Small rotations as multiply-and-sum: XLA fuses these with their neighbours, while an einsum or @ on 3x3 blocks
+# becomes a matrix-product kernel of its own (thousands of launches per training update).
+def mv(R, v):
+    """R @ v over the last two / last axis, broadcasting the leading ones."""
+    return jnp.sum(R * v[..., None, :], -1)
+
+
+def mtv(R, v):
+    """R^T @ v."""
+    return jnp.sum(R * v[..., :, None], -2)
+
+
+def mm(A, B):
+    """A @ B of (..., 3, 3) blocks."""
+    return jnp.sum(A[..., :, :, None] * B[..., None, :, :], -2)
 
 def rodrigues(axis, angle):
     """Rotation matrices (B, 3, 3) of angle (B,) about unit axis (B, 3)."""
@@ -29,7 +81,22 @@ def rodrigues(axis, angle):
     o = jnp.zeros_like(x)
     K = jnp.stack([jnp.stack([o, -z, y], -1), jnp.stack([z, o, -x], -1), jnp.stack([-y, x, o], -1)], -2)
     s, c = jnp.sin(angle)[:, None, None], jnp.cos(angle)[:, None, None]
-    return jnp.eye(3, dtype=F32) + s * K + (1 - c) * (K @ K)
+    return jnp.eye(3, dtype=F32) + s * K + (1 - c) * mm(K, K)
+
+
+def quat_mul(p, q):
+    """Hamilton products (..., 4) of quaternions (w, x, y, z)."""
+    w1, v1, w2, v2 = p[..., :1], p[..., 1:], q[..., :1], q[..., 1:]
+    return jnp.concatenate([w1 * w2 - jnp.sum(v1 * v2, -1, keepdims=True), w1 * v2 + w2 * v1 + jnp.cross(v1, v2)], -1)
+
+
+def quat_exp(th):
+    """The unit quaternions (..., 4) of rotation vectors th (..., 3), by series in |th/2|^2: smooth at zero to every
+    order (a substep turns the object by well under 0.1 rad, where the series is exact to float precision)."""
+    x = 0.25 * jnp.sum(th * th, -1, keepdims=True)
+    c = 1.0 - x / 2 + x * x / 24 - x ** 3 / 720
+    s = 1.0 - x / 6 + x * x / 120 - x ** 3 / 5040
+    return jnp.concatenate([c, 0.5 * s * th], -1)
 
 
 class HandPlay(Spec):
@@ -40,26 +107,63 @@ class HandPlay(Spec):
     def __init__(self, cfg):
         self.cfg = cfg
         self.control_dt, self.time_limit = float(cfg.control_dt), float(cfg.episode_s)
-        self.max_reward = float(cfg.w_reach + cfg.w_lift + cfg.w_goal + cfg.w_bonus)
+        self.max_reward = (float(cfg.w_reach + cfg.w_lift + cfg.w_goal + cfg.w_bonus) if cfg.reward == "levels"
+                           else max(float(cfg.w_near), 1.0))
         # cfg.sizes: several boxes in one build, each world with its own (the engine's per-world object size and
         # inertia). The scene then has a cube of the largest half extent, which bounds every world's box.
         self.sizes = scene.parse_sizes(cfg.sizes) if cfg.sizes else None
         box = dict(half=cfg.half, shape=cfg.shape, half_y=cfg.half_y, half_z=cfg.half_z)
+        # cfg.objects: Play2Perfect's object pool, each world with one (the engine's per-world object geoms and inertia)
+        self.pool = None
+        if cfg.objects == "p2p":
+            from handplay import p2p_objects
+            assert not cfg.sizes and not cfg.obj_first, "task.objects: not with task.sizes or obj_first"
+            assert cfg.cone == "pyramidal", "task.objects: the engine's per-world parameters need task.cone=pyramidal"
+            assert cfg.inertia == "body", "task.objects: each world's inertia through body_inertial (task.inertia=body)"
+            assert cfg.invweight in ("per_world", "per_world_mass"), (
+                "task.objects=p2p: task.invweight=per_world (or per_world_mass); with 'model' every world's contact "
+                "weights come from the build body's placeholder inertial")
+            self.pool = p2p_objects.pool(per_type=cfg.obj_per_type, cylinders=cfg.obj_cyl,
+                                         types=p2p_objects.TYPES if cfg.obj_cuboids else p2p_objects.P2P_TYPES)
+            if cfg.obj_mass_scale != 1.0:
+                for k in ("mass", "inertia"):
+                    self.pool[k] = self.pool[k] * cfg.obj_mass_scale
+            self.p2p_b = dict(scene.p2p_bounds(self.pool), capsule=cfg.obj_capsule)
+            self.p2p_g = scene.p2p_geoms(self.p2p_b)
+            box = dict(half=cfg.half, shape="p2p", p2p=self.p2p_b)
         if self.sizes is not None:
             assert cfg.shape == "box" and not cfg.obj_first, "task.sizes: boxes only, not with the world model"
             assert cfg.cone == "pyramidal", "task.sizes: the engine's per-world parameters need task.cone=pyramidal"
             # the scene's box: a cube (its inertial frame is then the body frame) of the largest half extent, or
             # with inertia=fixed of half cfg.half, whose inertia every world then has
             box = dict(half=float(cfg.half if cfg.inertia == "fixed" else self.sizes.max()), shape="box")
-        self.xml = scene.compose(mass=cfg.mass, mu=cfg.mu, self_collide=cfg.self_collide, obj_first=cfg.obj_first,
-                                 arm=cfg.arm, arm_x=cfg.arm_x, arm_z=cfg.arm_z, cone=cfg.cone, **box)
+        self.compose_kw = dict(timestep=cfg.timestep, mass=cfg.mass, mu=cfg.mu, self_collide=cfg.self_collide, obj_first=cfg.obj_first,
+                               arm=cfg.arm, arm_x=cfg.arm_x, arm_z=cfg.arm_z, cone=cfg.cone,
+                               obj_solimp=cfg.obj_solimp + (";" + cfg.obj_solref if cfg.obj_solref else ""), hand=cfg.hand, arm_table=cfg.arm_table,
+                               nativeccd=cfg.nativeccd, **box)
+        self._kd = None                                # the arm's dampings where task.arm_damping_ratio sets them
+        self.xml = self._servo(self._table(scene.compose(**self.compose_kw)))
+        if cfg.ccd_tol > 0 or cfg.ccd_iters > 0:      # the convex collision's tolerance / iterations (both simulators)
+            import re as _re
+            extra = ((f' ccd_tolerance="{cfg.ccd_tol:g}"' if cfg.ccd_tol > 0 else "")
+                     + (f' ccd_iterations="{cfg.ccd_iters}"' if cfg.ccd_iters > 0 else ""))
+            self.xml, k = _re.subn(r"<option\b", "<option" + extra, self.xml, count=1)
+            assert k == 1, "no <option> element in the scene"
         self._c = None
 
     def params(self):
         """The engine's per-world parameters of a build with several box sizes, else None."""
+        from nablaengine.params import PhysicsParams
+        if self.pool is not None:
+            b = self.p2p_b
+            mx = {"obj_handle": b["box"], "obj_hcyl": (b["cyl"] or (0, 0)) + (0.0,), "obj_head": b["head"]}
+            pm = {"obj_handle": 0.0, "obj_hcyl": 0.0, "obj_head": b["head_x"]}
+            return PhysicsParams(("object_size", "body_inertial"), size_geom=self.p2p_g,
+                                 object_size_max=tuple(tuple(mx[g][:3]) for g in self.p2p_g),
+                                 object_pos_max=tuple(pm[g] for g in self.p2p_g), inertial_bodies=("obj",),
+                                 invweight0=self.cfg.invweight)
         if self.sizes is None:
             return None
-        from nablaengine.params import PhysicsParams
         mode = self.cfg.inertia                        # how each world gets its box's inertia (HandplayConfig.inertia)
         extra = {"body": ("body_inertial",), "torso": ("torso_inertia",), "fixed": ()}[mode]
         return PhysicsParams(("object_size",) + extra, size_geom="obj",
@@ -70,9 +174,49 @@ class HandPlay(Spec):
     def source(self):
         return self.xml, {}
 
+    def visual_xml(self):
+        """The same scene with visual meshes (the Sharpa's and the arm's), for drawing only."""
+        return self._servo(self._table(scene.compose(**self.compose_kw, visual=True)))
+
+    def arm_d(self):
+        """task.arm_d as seven numbers, None where empty."""
+        v = [float(x) for x in self.cfg.arm_d.split(",")] if self.cfg.arm_d else None
+        assert v is None or (len(v) == 7 and min(v) > 0), "task.arm_d: seven positive numbers"
+        return v
+
+    def _arm_pose(self):
+        return scene.P2P_ARM_POSE if self.cfg.arm_pose == "p2p" else None
+
+    def _table(self, xml):
+        return scene.p2p_table(xml) if self.cfg.table == "p2p" else xml
+
+    def _out(self, p):
+        """(B,) 1 where the object at p (B, 3) has left the workspace."""
+        y = P2P_BOX_Y if self.cfg.goals == "p2p" else 0.4
+        low = P2P_FALL if self.cfg.table == "p2p" else 0.05
+        return (jnp.abs(p[:, 0]) > 0.4) | (jnp.abs(p[:, 1]) > y) | (p[:, 2] > 0.7) | (p[:, 2] < -low)
+
+    def _servo(self, xml):
+        ratio = self.cfg.arm_damping_ratio
+        if self.cfg.arm_servo == "menagerie":
+            assert ratio == 0 and self.cfg.arm_torque == "p2p", "task.arm_damping_ratio, arm_torque: need task.arm_servo=p2p"
+            return xml
+        assert self.cfg.arm, "task.arm_servo: needs task.arm"
+        if ratio > 0 and self._kd is None:
+            I = scene.arm_inertia(xml, 0.5 * (self.cfg.hand_z_lo + self.cfg.hand_z_hi), self._arm_pose())[0]
+            self._kd = [round(float(2 * ratio * np.sqrt(k * i)), 4) for k, i in zip(scene.P2P_ARM_KP, np.diag(I))]
+            n = self.cfg.arm_damping_joints
+            assert n <= 7, "task.arm_damping_joints: the arm has 7 joints"
+            self._kd[n:] = scene.P2P_ARM_KD[n:]
+        return scene.p2p_arm_servo(xml, self._kd, scene.REAL_ARM_EFFORT if self.cfg.arm_torque == "real" else None)
+
     def notes(self, task):
-        return ["Shadow hand with capsule fingertips; forearm, wrist and knuckle hubs do not collide"] + (
-            ["KUKA iiwa 14 without contacts, gravity compensated"] if self.cfg.arm else [])
+        hand = (["Shadow hand with capsule fingertips; forearm, wrist and knuckle hubs do not collide"]
+                if self.cfg.hand == "shadow" else
+                ["Play2Perfect's left Sharpa hand, one box or capsule per link (tools/sharpa_mjcf.py)"])
+        arm = ["KUKA iiwa 14, gravity compensated, " + ("links 3-7 touch the table" if self.cfg.arm_table
+               else "without contacts")] if self.cfg.arm else []
+        return hand + arm
 
     # ------------------------------------------------------------------ constants
     def consts(self, env):
@@ -86,10 +230,23 @@ class HandPlay(Spec):
         lo, hi = np.array(m.actuator_ctrlrange, np.float32).T
         dscale = np.full(m.nu, cfg.d_fing, np.float32)
         if L["arm"]:
-            dscale[L["base_act"]] = cfg.d_arm
+            dscale[L["base_act"]] = self.arm_d() or cfg.d_arm
         else:
             dscale[L["base_act"][:3]] = cfg.d_lin
             dscale[L["base_act"][3:]] = cfg.d_rot
+        dscale[[i for i, n in enumerate(L["names"]) if n.startswith("pad")]] = 0.0   # the Sharpa's inert pad servo
+        arm_v = fing_v = None                          # joint-speed penalty: the arm's and the fingers' velocity entries
+        if cfg.w_vel_arm > 0 or cfg.w_vel_hand > 0:
+            assert L["arm"], "task.w_vel_arm, w_vel_hand: need task.arm"
+            arm_v = np.array([m.jnt_dofadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n)]
+                              for n in scene.ARM_JOINTS], np.int32)
+            fing_v = np.array([a for a in L["hand_v"] if a not in set(arm_v.tolist())], np.int32)
+            assert len(arm_v) == 7 and len(fing_v) == len(L["hand_v"]) - 7
+        fabs = np.zeros(m.nu, bool)                    # finger_action = absolute: every servo but the arm's or base's
+        if cfg.finger_action == "absolute":            # and the pad's
+            fabs[:] = dscale > 0
+            fabs[L["base_act"]] = False
+            assert fabs.any() and np.all(hi[fabs] > lo[fabs]), "finger_action = absolute: a finger servo without a range"
         pose0 = scene.pose0(m, L)
         qlo, qhi = np.full(m.nq, -np.inf, np.float32), np.full(m.nq, np.inf, np.float32)
         for j in range(m.njnt):
@@ -100,19 +257,31 @@ class HandPlay(Spec):
         if L["arm"]:                                   # the palm above the table centre, palm down, as without an arm
             site0 = np.array([0.0, 0.0, 0.5 * (cfg.hand_z_lo + cfg.hand_z_hi)])
             site_mat = scene.palm_down()
-            q, ep, er = scene.arm_home(m, L, pose0, site0, site_mat)
+            q, ep, er = scene.arm_home(m, L, pose0, site0, site_mat, self._arm_pose())
             assert ep < 2e-3 and er < 2e-2, f"no arm pose reaches the start: {ep:.4f} m, {er:.4f} rad"
             pose0[L["base_q"]] = q
             home = dict(q=q.tolist(), pos_err=ep, rot_err=er)
         fingers = np.array([a for a in L["hand_q"] if a not in set(L["base_q"].tolist())], np.int32)
         tips = np.zeros((1, 5), np.float32)            # filled at the first step (needs the engine's pair list)
         # rest_z: the object's centre height at rest (one size); with several sizes it is each world's aux["rest_z"]
-        rest_z = None if self.sizes is not None else float(scene.obj_geom(cfg.shape, cfg.half, cfg.half_y, cfg.half_z)[1])
+        rest_z = (None if self.sizes is not None or self.pool is not None
+                  else float(scene.obj_geom(cfg.shape, cfg.half, cfg.half_y, cfg.half_z)[1]))
         kp = (cfg.kp_len or cfg.half * cfg.kp_scale) * KP
+        pool = None
+        if self.pool is not None:                      # Play2Perfect: reward keypoints of a fixed size (its fixed_size
+            from handplay import p2p_objects           # x keypoint_scale / 2), observed keypoints of the object's scale
+            kp = (0.75 * np.array([0.141, 0.03025, 0.0271]) * KP_P2P).astype(np.float32)
+            blk, inert = scene.p2p_block(self.pool, self.p2p_g)
+            P = self.pool
+            pool = dict(P=P, blk=blk, inert=inert, rest_z=P["rest_z"].astype(np.float32),
+                        scale=P["scale"].astype(np.float32),
+                        kp_obs=(0.75 * p2p_objects.OBJECT_BASE_SIZE * P["scale"][:, None, :] * KP_P2P[None]).astype(np.float32),
+                        kp_scaled=cfg.obj_kp_reward == "scaled",
+                        cache={})
         models = None if self.sizes is None else scene.sized_models(m, self.sizes, cfg.mass, cfg.inertia != "fixed")
-        self._c = dict(L=L, site0=site0.astype(np.float32), palm_normal=site_mat, lo=lo, hi=hi, dscale=dscale,
+        self._c = dict(L=L, site0=site0.astype(np.float32), palm_normal=site_mat, lo=lo, hi=hi, dscale=dscale, fabs=fabs, arm_v=arm_v, fing_v=fing_v,
                        pose0=pose0, qlo=qlo, qhi=qhi, fingers=fingers, kp=kp, tips=tips, rest_z=rest_z,
-                       home=home, read=L["read"], pair_tip=None, sizes=self.sizes, models=models)
+                       home=home, read=L["read"], pair_tip=None, sizes=self.sizes, models=models, pool=pool)
         return self._c
 
     def pair_tip(self, env):
@@ -134,22 +303,33 @@ class HandPlay(Spec):
         b = self.consts(env)["L"]["obj_body"]
         return F.xpos[:, b], F.xmat[:, b]
 
-    def obj_kp(self, env, F):
+    def kp_world(self, env, oid):
+        """(B, 4, 3) reward keypoint offsets per world (task.obj_kp_reward=scaled: the object's), or None: c["kp"]."""
+        pool = self.consts(env)["pool"]
+        if pool is None or not pool["kp_scaled"]:
+            return None
+        return jnp.asarray(pool["kp_obs"])[jax.lax.stop_gradient(oid).astype(jnp.int32)]
+
+    def obj_kp(self, env, F, s=None):
         p, R = self.obj_pose(env, F)
-        return p[:, None, :] + jnp.einsum("bij,kj->bki", R, jnp.asarray(self.consts(env)["kp"]))
+        ko = self.kp_world(env, s.aux["oid"]) if s is not None and "oid" in s.aux else None
+        if ko is not None:
+            return p[:, None, :] + mv(R[:, None], ko)
+        assert self.consts(env)["pool"] is None or not self.consts(env)["pool"]["kp_scaled"], "obj_kp: the state's oid"
+        return p[:, None, :] + mv(R[:, None], jnp.asarray(self.consts(env)["kp"])[None])
 
     def tips(self, env, F):
         c = self.consts(env)
-        off = jnp.asarray(np.array(scene.TIP_OFFSET, np.float32))
-        return jnp.stack([F.xpos[:, b] + jnp.einsum("bij,j->bi", F.xmat[:, b], off) for b in c["L"]["tip_bodies"]], 1)
+        off = jnp.asarray(c["L"]["tip_offset"])
+        return jnp.stack([F.xpos[:, b] + mv(F.xmat[:, b], off) for b in c["L"]["tip_bodies"]], 1)
 
     def errors(self, env, s, F):
         """Per world: mean and max keypoint distance to the goal, position error (m), rotation error (rad)."""
-        kp = self.obj_kp(env, F)
+        kp = self.obj_kp(env, F, s)
         d = norm(kp - s.aux["goal_kp"].reshape(-1, 4, 3))
         p, R = self.obj_pose(env, F)
         Rg = s.aux["goal_R"].reshape(-1, 3, 3)
-        tr = jnp.einsum("bij,bij->b", R, Rg)
+        tr = jnp.sum(R * Rg, (1, 2))
         ang = jnp.arccos(jnp.clip((tr - 1.0) * 0.5, -1.0 + 1e-6, 1.0 - 1e-6))
         return d.mean(-1), d.max(-1), norm(p - s.aux["goal_pos"]), ang
 
@@ -166,7 +346,12 @@ class HandPlay(Spec):
         yaw = rnd.uniform((B,), -math.pi, math.pi)
         zero = jnp.zeros((B,), F32)
         extra = {}
-        if c["sizes"] is None:
+        if c["pool"] is not None:                       # pool objects in turn along the batch, from a random first one
+            N = len(c["pool"]["rest_z"])
+            oid = (jnp.arange(B) + jnp.floor(rnd.uniform((), 0.0, N)).astype(jnp.int32)) % N
+            rest = jnp.asarray(c["pool"]["rest_z"])[oid]
+            extra = {"oid": oid.astype(F32)}
+        elif c["sizes"] is None:
             rest = jnp.full((B,), c["rest_z"], F32)
         else:                                          # the sizes in turn along the batch, from a random first one
             K = len(c["sizes"])
@@ -195,12 +380,53 @@ class HandPlay(Spec):
         ax = ax / norm(ax)[:, None]
         ang = rnd.uniform((B,), math.radians(cfg.goal_angle_min), math.radians(cfg.goal_angle_max))
         R0 = rodrigues(jnp.broadcast_to(jnp.asarray([0.0, 0.0, 1.0], F32), (B, 3)), yaw)
-        Rg = rodrigues(ax, ang) @ R0
-        gkp = gpos[:, None, :] + jnp.einsum("bij,kj->bki", Rg, jnp.asarray(c["kp"]))
+        Rg = mm(rodrigues(ax, ang), R0)
+        if cfg.goals == "p2p":                         # Play2Perfect's first goal: anywhere in its volume, any orientation
+            lo, hi = jnp.asarray(P2P_VOL_LO, F32), jnp.asarray(P2P_VOL_HI, F32)
+            gpos = lo + (hi - lo) * rnd.uniform((B, 3), 0.0, 1.0)
+            Rg = quat_mat(rnd.normal((B, 4)))
+            if self._filtered():
+                K = GOAL_DRAWS
+                gpos, Rg = self._pick_goal(c, lo + (hi - lo) * rnd.uniform((K, B, 3), 0.0, 1.0),
+                                           quat_mat(rnd.normal((K * B, 4))).reshape(K, B, 3, 3), extra.get("oid"))
+            # since: steps since the last goal; goals: goals reached; near: steps near the goal (in total); tol: the
+            # curriculum's tolerance (-1 until the batch gives it); gema: goals per finished episode (moving mean, -1:
+            # none yet); clk: steps since the last tightening; gseed: the world's seed for its next goals
+            extra = {**extra, "since": zero, "goals": zero, "near": zero, "tol": zero - 1.0, "gema": zero - 1.0,
+                     "clk": zero, "gseed": rnd.uniform((B,), 0.0, 2.0 ** 24)}
+        ko = self.kp_world(env, extra["oid"]) if "oid" in extra else None
+        gkp = (gpos[:, None, :] + mv(Rg[:, None], ko) if ko is not None
+               else gpos[:, None, :] + mv(Rg[:, None], jnp.asarray(c["kp"])[None]))
         aux = {"tgt": tgt, "goal_pos": gpos, "goal_R": Rg.reshape(B, 9), "goal_kp": gkp.reshape(B, 12),
                "goal_angle": ang, "tipc": jnp.zeros((B, 5), F32), "hold": zero, "succ": zero, "lifted": zero,
                "regrasp": zero, "rest_z": rest, **extra}
+        if cfg.jump:                                   # the switch-time term's history (HandTask._step_x)
+            M = int(env.info["maxcon"])
+            aux.update(jq=jnp.repeat(q[:, None, :], 3, 1), jc_pair=jnp.full((B, M), -1.0, F32),
+                       jc_pos=jnp.zeros((B, M, 3), F32), jc_nrm=jnp.zeros((B, M, 3), F32),
+                       jc_dist=jnp.zeros((B, M), F32), jc_f=jnp.zeros((B, M, 3), F32))
+            if cfg.jump_local or cfg.jump_fine:
+                aux["jv"] = jnp.zeros((B, env.nv), F32)
+            if cfg.jump_fine:
+                aux["jctl"] = tgt
         return q, jnp.zeros((B, env.nv), F32), aux
+
+    @staticmethod
+    def _act_cost(c, action):
+        """Mean squared action. finger_action = absolute: a finger action is a position, not an effort, so only the
+        delta actions (arm or base) count, with the same divisor, which leaves their cost as it was."""
+        if not c["fabs"].any():
+            return jnp.mean(action ** 2, -1)
+        return jnp.sum(jnp.where(jnp.asarray(c["fabs"]), 0.0, action ** 2), -1) / action.shape[-1]
+
+    def _speed_cost(self, c, s2):
+        """Play2Perfect's joint-speed penalty (its reward_utils.action_penalty: an L1 norm of the joint velocities),
+        with the corner at zero rounded (quadratic below 0.05 rad/s) so that its slope is defined at rest."""
+        if c["arm_v"] is None:
+            return 0.0
+        sab = lambda v: jnp.sqrt(v * v + 0.05 ** 2) - 0.05
+        return (self.cfg.w_vel_arm * jnp.sum(sab(s2.qvel[:, jnp.asarray(c["arm_v"])]), -1)
+                + self.cfg.w_vel_hand * jnp.sum(sab(s2.qvel[:, jnp.asarray(c["fing_v"])]), -1))
 
     def after(self, env, s2, tgt, tipc):
         """The bookkeeping part of the state after a step (no gradient): servo targets, fingertip contacts, the
@@ -208,57 +434,235 @@ class HandPlay(Spec):
         cfg, a = self.cfg, s2.aux
         c_rest = a["rest_z"]
         F = env.frames(s2)
-        _, dmax, _, _ = self.errors(env, s2, F)
+        _, dmax, _, rot = self.errors(env, s2, F)
         z = self.obj_pose(env, F)[0][:, 2]
         sg = jax.lax.stop_gradient
         hold = jnp.where(sg(dmax) < cfg.tol, a["hold"] + 1.0, 0.0)
         up = (sg(z) > c_rest + 0.02).astype(F32)
         tipc = sg(tipc)
+        if cfg.goals == "p2p":
+            return self._chain(env, s2, a, sg(dmax), sg(rot), sg(z), tgt, tipc, up)
         return {**a, "tgt": tgt, "tipc": tipc, "hold": hold,
                 "succ": jnp.maximum(a["succ"], (hold >= cfg.hold_steps).astype(F32)),
                 "lifted": jnp.maximum(a["lifted"], (sg(z) > c_rest + 0.03).astype(F32)),
                 "regrasp": a["regrasp"] + up * jnp.sum(jnp.maximum(tipc - a["tipc"], 0.0), -1)}
 
-    def obs(self, env, s, F):
+    def _filtered(self):
+        return self.cfg.goal_reach > 0 or self.cfg.goal_clear
+
+    def _pick_goal(self, c, gpos, Rg, oid):
+        """Of K candidate goals per world, positions (K, B, 3) and rotations (K, B, 3, 3), the first that the arm reaches
+        (cfg.goal_reach: the goal's distance from the arm's shoulder) and whose tool clears the table's height
+        (cfg.goal_clear); where none does, the one that misses by the least."""
+        cfg = self.cfg
+        miss = jnp.zeros(gpos.shape[:2], F32)
+        if cfg.goal_reach > 0:
+            sh = jnp.asarray([cfg.arm_x, 0.0, cfg.arm_z + IIWA_SHOULDER_Z], F32)
+            miss = miss + jnp.maximum(norm(gpos - sh) - cfg.goal_reach, 0.0)
+        if cfg.goal_clear:
+            P, i, zr = c["pool"]["P"], oid.astype(jnp.int32), Rg[..., 2, :]        # zr: world height along the tool's axes
+            g = lambda k: jnp.asarray(np.asarray(P[k], np.float32))[i]
+            r, hl = g("cyl_size")[:, 0], g("cyl_size")[:, 1]
+            along = jnp.abs(zr[..., 0])
+            cyl = along * hl + r * (1.0 if cfg.obj_capsule else jnp.sqrt(jnp.maximum(1.0 - along ** 2, 0.0)))
+            down = jnp.where(g("cyl") > 0, cyl, jnp.sum(jnp.abs(zr) * g("box"), -1))   # how far the handle reaches below the centre
+            head = jnp.sum(jnp.abs(zr) * g("head"), -1) - zr[..., 0] * g("head_x")
+            down = jnp.where(g("head_on") > 0, jnp.maximum(down, head), down)
+            miss = miss + jnp.maximum(down - gpos[..., 2], 0.0)
+        j = jnp.argmin(miss, 0)                        # the first of equal ones
+        b = jnp.arange(gpos.shape[1])
+        return gpos[j, b], Rg[j, b]
+
+    def _near_goal(self, dmax, rot, tol):
+        """Play2Perfect's test (the farthest keypoint within 1.5 x the tolerance), and the angle limit if there is one."""
+        near = dmax <= 1.5 * tol
+        return near & (rot <= math.radians(self.cfg.p2p_rot_tol)) if self.cfg.p2p_rot_tol > 0 else near
+
+    def _chain(self, env, s2, a, dmax, rot, z, tgt, tipc, up):
+        """after() with Play2Perfect's goals (cfg.goals = p2p): goal hits, the next goal, the tolerance curriculum."""
+        cfg = self.cfg
+        B = dmax.shape[0]
+        # the batch's tolerance: the tightest any world has (new episodes carry -1); its goals per finished episode
+        known = a["tol"] > 0
+        tol = jnp.where(jnp.any(known), jnp.min(jnp.where(known, a["tol"], 1.0)), cfg.p2p_tol0)
+        near = a["near"] + self._near_goal(dmax, rot, tol).astype(F32)
+        hit = near >= cfg.hold_steps
+        goals = a["goals"] + hit
+        since = jnp.where(hit, 0.0, a["since"] + 1.0)
+        near = jnp.where(hit, 0.0, near)
+        # the next goal of each world that reached its goal, from the world's seed and its goal count
+        lo, hi = jnp.asarray(P2P_VOL_LO, F32), jnp.asarray(P2P_VOL_HI, F32)
+
+        def draw(seed, k):
+            key = jax.random.fold_in(jax.random.fold_in(jax.random.PRNGKey(17), seed.astype(jnp.uint32)), k.astype(jnp.uint32))
+            k1, k2, k3 = jax.random.split(key, 3)
+            return (jax.random.uniform(k1, (3,), F32, -P2P_DELTA_M, P2P_DELTA_M), jax.random.normal(k2, (3,), F32),
+                    jax.random.uniform(k3, (), F32, -math.radians(P2P_DELTA_DEG), math.radians(P2P_DELTA_DEG)))
+        Rp = a["goal_R"].reshape(B, 3, 3)
+        if self._filtered():                           # several candidates per world, the first one that fits
+            K = GOAL_DRAWS
+
+            def draws(seed, k):
+                key = jax.random.fold_in(jax.random.fold_in(jax.random.PRNGKey(17), seed.astype(jnp.uint32)), k.astype(jnp.uint32))
+                k1, k2, k3 = jax.random.split(key, 3)
+                return (jax.random.uniform(k1, (K, 3), F32, -P2P_DELTA_M, P2P_DELTA_M), jax.random.normal(k2, (K, 3), F32),
+                        jax.random.uniform(k3, (K,), F32, -math.radians(P2P_DELTA_DEG), math.radians(P2P_DELTA_DEG)))
+            dp, ax, ang = (jnp.swapaxes(x, 0, 1) for x in jax.vmap(draws)(a["gseed"], goals))      # (K, B, ...)
+            turn = rodrigues((ax / norm(ax)[..., None]).reshape(-1, 3), ang.reshape(-1)).reshape(K, B, 3, 3)
+            npos, nR = self._pick_goal(self.consts(env), jnp.clip(a["goal_pos"] + dp, lo, hi), mm(turn, Rp[None]), a.get("oid"))
+            gpos = jnp.where(hit[:, None], npos, a["goal_pos"])
+            Rg = jnp.where(hit[:, None, None], nR, Rp)
+        else:
+            dp, ax, ang = jax.vmap(draw)(a["gseed"], goals)
+            gpos = jnp.where(hit[:, None], jnp.clip(a["goal_pos"] + dp, lo, hi), a["goal_pos"])
+            Rg = jnp.where(hit[:, None, None], mm(rodrigues(ax / norm(ax)[:, None], ang), Rp), Rp)
+        ko = self.kp_world(env, a["oid"]) if "oid" in a else None
+        gkp = (gpos[:, None, :] + mv(Rg[:, None], ko) if ko is not None
+               else gpos[:, None, :] + mv(Rg[:, None], jnp.asarray(self.consts(env)["kp"])[None]))
+        # the curriculum: episodes that end now (10 s since the last goal, 50 goals, the object out of the workspace)
+        p = self.obj_pose(env, env.frames(s2))[0]
+        out = self._out(p)
+        end = (since >= round(10.0 / cfg.control_dt)) | (goals >= P2P_MAX_GOALS) | jax.lax.stop_gradient(out)
+        nend = jnp.sum(end)
+        g_known = a["gema"] >= 0
+        gema = jnp.where(jnp.any(g_known), jnp.sum(jnp.where(g_known, a["gema"], 0.0)) / jnp.maximum(jnp.sum(g_known), 1), 0.0)
+        w = 1.0 - 0.999 ** nend                        # each finished episode moves the mean by about 0.1%
+        gema = jnp.where(nend > 0, (1 - w) * jnp.where(jnp.any(g_known), gema, jnp.sum(goals * end) / jnp.maximum(nend, 1))
+                         + w * jnp.sum(goals * end) / jnp.maximum(nend, 1), gema)
+        clk = jnp.max(a["clk"]) + 1.0
+        tighten = (clk >= round(cfg.p2p_cur_s / cfg.control_dt)) & (gema >= cfg.p2p_cur_goals)
+        tol = jnp.where(tighten, jnp.maximum(0.9 * tol, cfg.p2p_tol1), tol)
+        clk = jnp.where(tighten, 0.0, clk)
+        one = jnp.ones((B,), F32)
+        return {**a, "tgt": tgt, "tipc": tipc, "hold": near, "since": since, "goals": goals.astype(F32), "near": near,
+                "tol": tol * one, "gema": jnp.where(jnp.any(g_known) | (nend > 0), gema, -1.0) * one, "clk": clk * one,
+                "goal_pos": gpos, "goal_R": Rg.reshape(B, 9), "goal_kp": gkp.reshape(B, 12),
+                "succ": jnp.maximum(a["succ"], hit.astype(F32)),
+                "lifted": jnp.maximum(a["lifted"], (z > a["rest_z"] + 0.03).astype(F32)),
+                "regrasp": a["regrasp"] + up * jnp.sum(jnp.maximum(tipc - a["tipc"], 0.0), -1)}
+
+    def _palm_quat(self, c, R):
+        """The palm's quaternion (w x y z). quat_sign = continuous: on the side of its start orientation (the palm
+        does not get 180 degrees away from it), in place of w >= 0."""
+        q = mat2quat(R)
+        if self.cfg.quat_sign == "positive":
+            return q
+        ref = mat2quat(jnp.asarray(c["palm_normal"], F32).reshape(1, 3, 3))
+        return q * jnp.where(jnp.sum(q * ref, -1, keepdims=True) < 0, -1.0, 1.0)
+
+    def _obj_quat(self, L, s, oR):
+        """The object's quaternion (w x y z). quat_sign = continuous: the free joint's own, which the simulator
+        integrates without a sign rule (Play2Perfect passes its simulator's on the same way)."""
+        if self.cfg.quat_sign == "positive":
+            return mat2quat(oR)
+        q = s.qpos[:, L["obj_q"] + 3:L["obj_q"] + 7]
+        return q / jnp.linalg.norm(q, axis=-1, keepdims=True)
+
+    def obs(self, env, s, F, seen=None):
+        """seen: (B, 7) position and quaternion (w x y z) of the object as the policy is told it (task.delay_obj, noise_obj_*)
+        in place of the true one."""
         c = self.consts(env)
         L = c["L"]
         hq, hv = jnp.asarray(L["hand_q"]), jnp.asarray(L["hand_v"])
         op, oR = self.obj_pose(env, F)
+        if seen is not None:
+            assert self.cfg.obs_set == "p2p" and not self.cfg.obs_objvel and not self.cfg.obj_kp_reward == "scaled"
+            op, oR = seen[:, :3], quat_mat(seen[:, 3:])
         palm = F.site_xpos(L["palm_site"])
         ov = L["obj_v"]
-        kp = self.obj_kp(env, F)
+        kp = self.obj_kp(env, F, s)
         held = s.qpos @ jnp.asarray(c["read"]).T
         # several sizes: the policy also sees the box's half extents (in the box's frame, in units of 10 cm)
         size = {"obj_size": 10.0 * s.aux["osize"]} if c["sizes"] is not None and self.cfg.size_obs else {}
+        if c["pool"] is not None:                       # Play2Perfect's object scale and keypoints of that scale
+            oid = s.aux["oid"].astype(jnp.int32)
+            ko = jnp.asarray(c["pool"]["kp_obs"])[oid]
+            Rg = s.aux["goal_R"].reshape(-1, 3, 3)
+            k_obj = op[:, None, :] + mv(oR[:, None], ko)
+            k_goal = s.aux["goal_pos"][:, None, :] + mv(Rg[:, None], ko)
+            size = {"obj_scale": jnp.asarray(c["pool"]["scale"])[oid], "kp_obs_rel": (k_obj - palm[:, None]).reshape(-1, 12),
+                    "kp_obs_err": (k_goal - k_obj).reshape(-1, 12),
+                    # Play2Perfect's actor fields in its own forms (ObsCfg.obs_list): prev_action_targets, palm_pos,
+                    # palm_rot, object_rot (quaternions x y z w, as P2P's), fingertip_pos_rel_palm
+                    "p2p_targets": s.aux["tgt"], "p2p_palm_pos": palm,
+                    "p2p_palm_rot": self._palm_quat(c, F.site_xmat(L["palm_site"]))[:, [1, 2, 3, 0]],   # x y z w, as P2P
+                    "p2p_obj_rot": (self._obj_quat(L, s, oR) if seen is None else seen[:, 3:])[:, [1, 2, 3, 0]],
+                    "p2p_tips_palm": (self.tips(env, F) - palm[:, None, :]).reshape(-1, 15)}
+        if c["pool"] is not None and self.cfg.obs_set == "p2p":   # exactly Play2Perfect's actor list (ObsCfg.obs_list)
+            vel = ({"object_vel": jnp.concatenate([s.qvel[:, ov:ov + 3], 0.1 * s.qvel[:, ov + 3:ov + 6]], -1)}
+                   if self.cfg.obs_objvel else {})
+            return {"joint_pos": s.qpos[:, hq], "joint_vel": s.qvel[:, hv], "prev_action_targets": size["p2p_targets"],
+                    "palm_pos": size["p2p_palm_pos"], "palm_rot": size["p2p_palm_rot"],
+                    "object_rot": size["p2p_obj_rot"], "fingertip_pos_rel_palm": size["p2p_tips_palm"],
+                    "keypoints_rel_palm": size["kp_obs_rel"], "keypoints_rel_goal": -size["kp_obs_err"],
+                    "object_scales": size["obj_scale"], **vel}
         return {"hand_q": s.qpos[:, hq], "hand_v": 0.1 * s.qvel[:, hv], "tgt_err": s.aux["tgt"] - held,
                 "obj_rel": op - palm, "obj_z": op[:, 2:3], "obj_R": oR[:, :, :2].reshape(-1, 6),
                 "obj_v": jnp.concatenate([s.qvel[:, ov:ov + 3], 0.1 * s.qvel[:, ov + 3:ov + 6]], -1),
                 "tips_rel": (self.tips(env, F) - op[:, None, :]).reshape(-1, 15),
                 "kp_err": (s.aux["goal_kp"].reshape(-1, 4, 3) - kp).reshape(-1, 12), **size}
 
+    def _progress(self, env, st, F, goal):
+        """What task.reward = changes pays differences of, against the goal fields `goal`: minus the summed fingertip
+        distances to the object (m), the share of the goal height reached, minus the mean keypoint distance (m); and the
+        largest keypoint distance."""
+        st = st._replace(aux={**st.aux, **goal})
+        op, _ = self.obj_pose(env, F)
+        d_kp, d_max, _, rot = self.errors(env, st, F)
+        rest = st.aux["rest_z"]
+        h = jnp.clip((op[:, 2] - rest) / (goal["goal_pos"][:, 2] - rest), 0.0, 1.0)
+        return (-jnp.sum(norm(self.tips(env, F) - op[:, None, :]), -1), h, -d_kp), (d_max, rot)
+
+    def _reward_changes(self, env, s2, s, F):
+        cfg, c = self.cfg, self.consts(env)
+        goal = {k: s.aux[k] for k in ("goal_pos", "goal_R", "goal_kp")}      # the goal in force during the step
+        new, err = self._progress(env, s2, F, goal)
+        old, _ = self._progress(env, s, env.frames(s), goal)
+        terms = {k: w * (b - a) for k, w, a, b in zip(("reach", "lift", "closer"), (cfg.c_reach, cfg.c_lift, cfg.c_goal), old, new)}
+        terms["act"] = -self._speed_cost(c, s2)
+        if cfg.goals == "p2p" and cfg.w_near > 0:
+            near = self._near_goal(*(jax.lax.stop_gradient(x) for x in (*err, s2.aux["tol"])))
+            terms["near"] = cfg.w_near * near.astype(F32)
+        return sum(terms.values()), terms
+
     def reward(self, env, s2, action, s, F):
+        if self.cfg.reward == "changes":
+            return self._reward_changes(env, s2, s, F)
         cfg, c = self.cfg, self.consts(env)
         op, _ = self.obj_pose(env, F)
         palm = F.site_xpos(c["L"]["palm_site"])
         d_tips = norm(self.tips(env, F) - op[:, None, :])
         d_reach = (jnp.sum(d_tips, -1) + norm(palm - op)) / 6.0
-        d_kp, d_max, _, _ = self.errors(env, s2, F)
-        gz, rest = s2.aux["goal_pos"][:, 2], s2.aux["rest_z"]
+        sg_ = s2
+        if cfg.goals == "p2p":                         # the goal in force during the step: s2 may hold the next one
+            sg_ = s2._replace(aux={**s2.aux, **{k: s.aux[k] for k in ("goal_pos", "goal_R", "goal_kp")}})
+        d_kp, d_max, _, rot = self.errors(env, sg_, F)
+        gz, rest = sg_.aux["goal_pos"][:, 2], s2.aux["rest_z"]
         lift = jnp.clip((op[:, 2] - rest) / (gz - rest), 0.0, 1.0)
         terms = {"reach": cfg.w_reach * (1.0 - jnp.tanh(d_reach / 0.08)), "lift": cfg.w_lift * lift,
                  "goal": cfg.w_goal * (1.0 - jnp.tanh(d_kp / 0.10)),
                  "bonus": cfg.w_bonus * jnp.exp(-(d_kp / 0.02) ** 2),
-                 "act": -cfg.w_act * jnp.mean(action ** 2, -1)}
+                 "act": -cfg.w_act * self._act_cost(c, action) - self._speed_cost(c, s2)}
+        if cfg.w_far > 0:
+            terms["far"] = cfg.w_far * jnp.maximum(0.6 - d_kp, 0.0)
+        if cfg.goals == "p2p" and cfg.w_near > 0:
+            near = self._near_goal(*(jax.lax.stop_gradient(x) for x in (d_max, rot, s2.aux["tol"])))
+            terms["near"] = cfg.w_near * near.astype(F32)
         return sum(terms.values()), terms
 
     def terminated(self, env, s, F):
         p, _ = self.obj_pose(env, F)
-        return (jnp.abs(p[:, 0]) > 0.4) | (jnp.abs(p[:, 1]) > 0.4) | (p[:, 2] > 0.7) | (p[:, 2] < -0.05)
+        out = self._out(p)
+        if self.cfg.goals == "p2p":                    # Play2Perfect ends the episode at max_consecutive_successes
+            out = out | (s.aux["goals"] >= P2P_MAX_GOALS)
+        return out
 
 
 class HandTask(EngineTask):
     """The engine task with relative actions: the servo targets move by dscale * clip(action, -1, 1) per control
-    step, inside the actuators' control ranges; the targets are part of the state (aux["tgt"])."""
+    step, inside the actuators' control ranges; the targets are part of the state (aux["tgt"]). With
+    task.finger_action = absolute the finger targets follow the action as a position in the control range instead
+    (Play2Perfect's hand action, upstream isaacsimenvs/tasks/play/utils/action_utils.py)."""
 
     def __init__(self, spec, **kw):
         self.P = spec.params()
@@ -276,7 +680,8 @@ class HandTask(EngineTask):
             lay = self.info["com_layout"]
             # columns of the com row: the size; the mass and three moments (body) or the three moments (torso)
             inert = {"body": ("params.body_inertial", 7, 0), "torso": ("params.torso_inertia", 3, 1), "fixed": None}[mode]
-            assert lay["params.object_size"][1] == 3 and (inert is None or lay[inert[0]][1] == inert[1]), lay
+            w_size = self.P.osize_width()
+            assert lay["params.object_size"][1] == w_size and (inert is None or lay[inert[0]][1] == inert[1]), lay
             self._com = (int(self.info["com_words"]), lay["params.object_size"][0],
                          None if inert is None else (lay[inert[0]][0], inert[2]))
         self.ctrl_lo, self.ctrl_hi = self.action_low, self.action_high
@@ -286,10 +691,32 @@ class HandTask(EngineTask):
     def clamp(self, action):
         return jnp.clip(action, -1.0, 1.0)
 
+    def obs_seen(self, state, seen):
+        """The observation vector with the object's pose replaced by seen (HandPlay.obs)."""
+        d = self.spec.obs(self, state, self.frames(state), seen=seen)
+        return jnp.concatenate([v.reshape(v.shape[0], -1) for v in d.values()], -1)
+
     def targets(self, state, action):
         c = self.spec.consts(self)
-        return jnp.clip(state.aux["tgt"] + jnp.asarray(c["dscale"]) * self.clamp(action), jnp.asarray(c["lo"]),
-                        jnp.asarray(c["hi"]))
+        a, tgt, lo, hi = self.clamp(action), state.aux["tgt"], jnp.asarray(c["lo"]), jnp.asarray(c["hi"])
+        delta = jnp.clip(tgt + jnp.asarray(c["dscale"]) * a, lo, hi)
+        if not c["fabs"].any():
+            return delta
+        k = self.spec.cfg.finger_ema                   # a convex mix of two points of the range: no clip, no flat part
+        return jnp.where(jnp.asarray(c["fabs"]), k * (lo + 0.5 * (a + 1.0) * (hi - lo)) + (1.0 - k) * tgt, delta)
+
+    def command(self, state, tgt):
+        """The position command the servos get for the target tgt. With task.arm_ff the arm's is shifted by arm_ff x damping /
+        gain x the target's speed, so that the servo's damping acts on (joint speed - arm_ff x target speed)."""
+        cfg = self.spec.cfg
+        if cfg.arm_ff == 0:
+            return tgt
+        c, m = self.spec.consts(self), self.original
+        assert cfg.arm, "task.arm_ff: needs task.arm"
+        act = np.asarray(c["L"]["base_act"])
+        lag = np.asarray(-m.actuator_biasprm[act, 2] / m.actuator_gainprm[act, 0], np.float32)       # damping / gain, s
+        u = tgt[:, act] + cfg.arm_ff * jnp.asarray(lag) * (tgt[:, act] - state.aux["tgt"][:, act]) / cfg.control_dt
+        return tgt.at[:, act].set(jnp.clip(u, jnp.asarray(c["lo"])[act], jnp.asarray(c["hi"])[act]))
 
     def tip_contacts(self, con):
         """(B, 5): 1 where the fingertip presses on the object in the step's last substep."""
@@ -303,6 +730,12 @@ class HandTask(EngineTask):
         if self.P is None:
             return None
         W, o_size, o_inert = self._com
+        pool = self.spec.consts(self)["pool"]
+        if pool is not None:                            # the world's pool object: geom blocks and inertial row
+            oid = jax.lax.stop_gradient(state.aux["oid"]).astype(jnp.int32)
+            blk, inert = jnp.asarray(pool["blk"])[oid], jnp.asarray(pool["inert"])[oid]
+            com = jnp.zeros((oid.shape[0], W), F32).at[:, o_size:o_size + blk.shape[1]].set(blk)
+            return com.at[:, o_inert[0]:o_inert[0] + 7].set(inert)
         size = jax.lax.stop_gradient(state.aux["osize"])
         B, mass = size.shape[0], float(self.spec.cfg.mass)
         com = jnp.zeros((B, W), F32).at[:, o_size:o_size + 3].set(size)
@@ -335,7 +768,457 @@ class HandTask(EngineTask):
 
     def step(self, state, action):
         tgt = self.targets(state, action)
-        q, v, w, con = self.physics(state.qpos, state.qvel, state.warm, tgt, self.n_sub * self.refine, contacts=True,
-                                    com=self.com(state))
-        s2 = self._attach(TaskState(q, v, w, state.t + 1, state.aux))
+        cfg = self.spec.cfg
+        if cfg.adapt > 1 or cfg.jump or cfg.calls or cfg.split:
+            assert self.P is None, "adapt, jump, calls, split: not with task.sizes"
+            assert cfg.arm_ff == 0, "adapt, jump, calls, split: not with task.arm_ff"
+            q, v, w, con, extra = self._step_x(state, tgt)
+            aux = {**state.aux, **extra}
+        else:
+            q, v, w, con = self.physics(state.qpos, state.qvel, state.warm, self.command(state, tgt),
+                                        self.n_sub * self.refine, contacts=True, com=self.com(state))
+            aux = state.aux
+        s2 = self._attach(TaskState(q, v, w, state.t + 1, aux))
         return self._attach(s2._replace(aux=self.spec.after(self, s2, tgt, self.tip_contacts(con))), s2)
+
+    # ------------------------------------------------------------------ contact switches: adaptive steps, switch time
+    def _one(self, q, v, w, ctrl, hs, com):
+        """One substep of hs (B,) times the model's timestep (forest_engine.hscale; hs = 1 without it) and its contact
+        table (the contacts found at the start positions, which act during the substep)."""
+        q, v, w, ctab = self._ffi.step(q, v, w, ctrl, hs, com, iterations=self.iterations, substeps=1, contacts=True)
+        return q, v, w, {k: jax.lax.stop_gradient(x) for k, x in self._ffi.contact_table(ctab).items()}
+
+    def _pattern(self, con):
+        """(B, npair): the number of contacts of every pair in a contact table."""
+        npair = int(self.model.npair)
+        idx = jnp.where(con["pair"] >= 0, con["pair"], npair)
+        return jnp.sum(jax.nn.one_hot(idx, npair + 1, dtype=jnp.int32), 1)[:, :npair]
+
+    def _adaptive(self, q, v, w, ctrl, R, com):
+        """One substep as one step and as R steps of a R-th of its length; the R steps are kept in the worlds where the
+        contact pattern changes at one of their starts (a contact starts or ends inside the substep). Returns the
+        state, the last contact table, the table at the substep's start and the refined worlds (B,)."""
+        B = q.shape[0]
+        one = jnp.ones((B,), F32)
+        qc, vc, wc, cc = self._one(q, v, w, ctrl, one, com)
+        p0 = self._pattern(cc)
+        qr, vr, wr, changed = q, v, w, jnp.zeros((B,), bool)
+        for r in range(R):
+            qr, vr, wr, cr = self._one(qr, vr, wr, ctrl, one / R, com)
+            if r:
+                changed = changed | jnp.any(self._pattern(cr) != p0, -1)
+
+        def sel(x, y):
+            return jnp.where(changed.reshape((B,) + (1,) * (x.ndim - 1)), x, y)
+        return sel(qr, qc), sel(vr, vc), sel(wr, wc), {k: sel(cr[k], cc[k]) for k in cc}, cc, changed
+
+    def _jconsts(self):
+        if getattr(self, "_jc", None) is None:
+            import mujoco
+            from nablaengine.envs.dmc import _pair_bodies
+            m0, c = self.original, self.spec.consts(self)
+            ob = int(c["L"]["obj_body"])
+            b1, b2 = _pair_bodies(self)
+            Ri = np.zeros(9)
+            mujoco.mju_quat2Mat(Ri, np.asarray(m0.body_iquat[ob], np.float64))
+            Ri = Ri.reshape(3, 3)
+            inertia = Ri @ np.diag(np.asarray(m0.body_inertia[ob], np.float64)) @ Ri.T
+            self._jc = dict(ob=ob, b1=np.maximum(b1, 0), b2=np.maximum(b2, 0), Iinv=np.linalg.inv(inertia).astype(np.float32),
+                            ipos=np.asarray(m0.body_ipos[ob], np.float32), mass=float(m0.body_mass[ob]),
+                            ov=int(c["L"]["obj_v"]), npair=int(self.model.npair))
+            # jump_exact: k/b of each pair's soft constraint (MuJoCo: b = 2/(dmax tc), k = d(r)/(dmax^2 tc^2 zeta^2),
+            # so k/b = d / (2 dmax tc zeta^2); d(r) taken at the end of the solimp width, i.e. dmax), and the slot past
+            # the last pair for unused table rows
+            pm = self.model                            # the engine's model, whose contacts are explicit pairs
+            tc, zeta = np.asarray(pm.pair_solref[:, 0], np.float64), np.asarray(pm.pair_solref[:, 1], np.float64)
+            assert (tc > 0).all() and (zeta > 0).all(), "jump_exact: the standard solref form only"
+            kb = 1.0 / (2.0 * tc * zeta ** 2)
+            self._jc["kb"] = np.append(kb, 0.0).astype(np.float32)
+        return self._jc
+
+    def _integrate(self, q, dq):
+        """q (B, nq) moved by the tangent dq (B, nv): slide and hinge joints add, free joints add the world linear part
+        and turn the quaternion by the body-frame rotation vector (as mj_integratePos)."""
+        if getattr(self, "_jmap", None) is None:
+            m0 = self.original
+            sq, sd, free = [], [], []
+            for j in range(m0.njnt):
+                ty, qa, da = int(m0.jnt_type[j]), int(m0.jnt_qposadr[j]), int(m0.jnt_dofadr[j])
+                assert ty in (0, 2, 3), "jump_local: free, slide and hinge joints only"
+                if ty == 0:
+                    free.append((qa, da))
+                else:
+                    sq.append(qa)
+                    sd.append(da)
+            self._jmap = (np.asarray(sq, np.int32), np.asarray(sd, np.int32), free)
+        sq, sd, free = self._jmap
+        q = q.at[:, sq].add(dq[:, sd])
+        for qa, da in free:
+            q = q.at[:, qa:qa + 3].add(dq[:, da:da + 3])
+            q = q.at[:, qa + 3:qa + 7].set(quat_mul(q[:, qa + 3:qa + 7], quat_exp(dq[:, da + 3:da + 6])))
+        return q
+
+    def _jump(self, X, Rm, now, prev, h, K, mot=None, fine=None):
+        """The switch-time term at the start of a substep: zero in value, its gradient that of moving each contact
+        switch of the object in time. X, Rm: body positions (B, nb, 3) and rotations (B, nb, 3, 3) at the substep's
+        start and the K before it (differentiable); now, prev: the contact tables there and one substep earlier. A
+        contact of now without a match in prev started between the two starts, one of prev without a match in now
+        ended there. Its gap over the K+1 starts (the contact point carried with both bodies) gives a polynomial of
+        degree K whose root t* in [-h, 0] dates the switch; t* is differentiated implicitly (dt* = -dg / g'(t*), |g'|
+        at least jump_vmin). Started contacts act for -t* longer, ended ones for h + t* shorter than the discrete step
+        has them: the term is (that time - its value) times the contact force's rate of change of the object's
+        velocity (linear, and angular in the object's frame). Returns (dv, dw), each (B, 3)."""
+        jc, cfg = self._jconsts(), self.spec.cfg
+        sg = jax.lax.stop_gradient
+        npair, ob = jc["npair"], jc["ob"]
+        b1a, b2a = jnp.asarray(jc["b1"]), jnp.asarray(jc["b2"])
+        tau = [-k * h for k in range(max(K, 1) + 1)]
+
+        def lag(t, g):                                 # the polynomial through (tau_k, g_k) at t
+            out = 0.0
+            for k in range(K + 1):
+                L = 1.0
+                for i in range(K + 1):
+                    if i != k:
+                        L = L * (t - tau[i]) / (tau[k] - tau[i])
+                out = out + g[k] * L
+            return out
+
+        def matched(a, b):
+            same = (a["pair"][:, :, None] == b["pair"][:, None, :]) & (b["pair"][:, None, :] >= 0)
+            d = jnp.sqrt(jnp.sum((a["pos"][:, :, None, :] - b["pos"][:, None, :, :]) ** 2, -1))
+            return jnp.any(same & (d < cfg.jump_match), -1)
+
+        dv = jnp.zeros((X[0].shape[0], 3), F32)
+        dw = jnp.zeros_like(dv)
+        for con, other, ref, started in ((now, prev, 0, True), (prev, now, 1, False)):
+            if (cfg.jump_onset or cfg.jump_exact) and not started:
+                continue
+            valid = con["pair"] >= 0
+            ev = valid & ~matched(con, other)
+            pr = jnp.where(valid, con["pair"], npair)
+            b1, b2 = b1a[pr], b2a[pr]
+            ev = ev & ((b1 == ob) | (b2 == ob)) & (pr < npair)
+            # the table's unused slots hold arbitrary numbers: replaced before any arithmetic, since a NaN in the branch
+            # jnp.where drops still turns its gradient into NaN
+            v3 = valid[..., None]
+            x, n = jnp.where(v3, con["pos"], 0.0), jnp.where(v3, con["normal"], 0.0)
+            d, f = jnp.where(valid, con["dist"], 1.0), jnp.where(v3, con["force"], 0.0)
+            ok = jnp.isfinite(d) & jnp.all(jnp.isfinite(x) & jnp.isfinite(n) & jnp.isfinite(f), -1)
+            x, n = jnp.where(ok[..., None], x, 0.0), jnp.where(ok[..., None], n, 0.0)
+            d, f = jnp.where(ok, d, 1.0), jnp.where(ok[..., None], f, 0.0)
+            ev = ev & ok
+            f_det, f_fine = f, jnp.zeros_like(f)
+
+            def at(k, b):
+                Xb = jnp.take_along_axis(X[k], b[..., None], 1)
+                Rb = jnp.take_along_axis(Rm[k], b[..., None, None], 1)
+                return Xb, Rb
+            if mot is None:
+                X1r, R1r = at(ref, b1)
+                X2r, R2r = at(ref, b2)
+                m1 = mtv(sg(R1r), sg(x - X1r))      # the contact point on each body
+                m2 = mtv(sg(R2r), sg(x - X2r))
+                P1r = sg(X1r + mv(R1r, m1))
+                P2r = sg(X2r + mv(R2r, m2))
+                g = []
+                for k in range(K + 1):
+                    X1, R1 = at(k, b1)
+                    X2, R2 = at(k, b2)
+                    P1, P2 = X1 + mv(R1, m1), X2 + mv(R2, m2)
+                    g.append(d + jnp.sum(n * ((P2 - P2r) - (P1 - P1r)), -1))
+                gv = [sg(x_) for x_ in g]
+
+                def fn(t, c):
+                    return lag(t, c)
+                cg, cs = g, gv
+            else:
+                # the local model: the same carried-point gap, as a function of time along the motion from this
+                # table's start (q there, the substep's velocity v0 and acceleration a), and its exact value, first
+                # and second time derivative there (forward-mode through forward kinematics); all three keep their
+                # gradient to the state
+                q0, qm1, v0, acc = mot
+                qa, tr = (q0, 0.0) if started else (qm1, -h)
+
+                def frames(s):
+                    F = self.kin.fk(self.o, self._integrate(qa, v0 * s + 0.5 * acc * (s * s)))
+                    return F.xpos, F.xmat
+
+                def take(Xs, Rs, b):
+                    return (jnp.take_along_axis(Xs, b[..., None], 1),
+                            jnp.take_along_axis(Rs, b[..., None, None], 1))
+                Xa, Ra = frames(jnp.zeros((), F32))
+                (X1r, R1r), (X2r, R2r) = take(sg(Xa), sg(Ra), b1), take(sg(Xa), sg(Ra), b2)
+                m1 = mtv(R1r, sg(x) - X1r)
+                m2 = mtv(R2r, sg(x) - X2r)
+                P1r, P2r = X1r + mv(R1r, m1), X2r + mv(R2r, m2)
+
+                def G(s):
+                    Xs, Rs = frames(s)
+                    (X1, R1), (X2, R2) = take(Xs, Rs, b1), take(Xs, Rs, b2)
+                    P1, P2 = X1 + mv(R1, m1), X2 + mv(R2, m2)
+                    return d + jnp.sum(n * ((P2 - P2r) - (P1 - P1r)), -1)
+
+                def dG(s):
+                    return jax.jvp(G, (s,), (jnp.ones_like(s),))[1]
+                s0 = jnp.zeros((), F32)
+                c0 = G(s0)
+                c1, c2 = jax.jvp(dG, (s0,), (jnp.ones_like(s0),))
+                cg, cs = (c0, c1, c2), (sg(c0), sg(c1), sg(c2))
+
+                def fn(t, c):
+                    u = t - tr
+                    return c[0] + c[1] * u + 0.5 * c[2] * u * u
+            lo, hi = jnp.full_like(d, tau[1]), jnp.zeros_like(d)
+            flo, fhi = fn(lo, cs), fn(hi, cs)
+            bracket = jnp.sign(flo) != jnp.sign(fhi)
+            def bis(_, c):
+                lo, hi, flo = c
+                mid = 0.5 * (lo + hi)
+                fm = fn(mid, cs)
+                left = jnp.sign(fm) == jnp.sign(flo)
+                return jnp.where(left, mid, lo), jnp.where(left, hi, mid), jnp.where(left, fm, flo)
+            lo, hi, flo = jax.lax.fori_loop(0, 30, bis, (lo, hi, flo))
+            f0, f1 = fn(jnp.zeros_like(d), cs), fn(jnp.full_like(d, tau[1]), cs)
+            lin = -f0 * h / jnp.where(jnp.abs(f0 - f1) > 1e-12, f0 - f1, 1e-12)
+            t0 = jnp.where(bracket, 0.5 * (lo + hi), jnp.clip(lin, tau[1], 0.0))
+            if fine is not None:
+                # the switch's time from the fine re-simulation of the substep: fine[j] is the contact table at
+                # -h + j h / R (j = 0..R); a started contact switches before the first fine start that has it, an
+                # ended one before the first that lacks it; no such start: the fine run has no switch here
+                Rf = len(fine) - 1
+                P = jnp.stack([matched(con, fine[j]) for j in range(1, Rf + 1)])          # (R, B, M)
+                hit = P if started else ~P
+                first = jnp.argmax(hit, 0)
+                bracket = jnp.any(hit, 0)
+                t0 = jnp.where(bracket, -h + (first + 0.5) * (h / Rf), t0)
+                if started and getattr(self, "_probe", None) is not None:
+                    # the force of this contact at the first fine start that has it: within h / Rf of the touch
+                    def mforce(tb):
+                        same = (con["pair"][:, :, None] == tb["pair"][:, None, :]) & (tb["pair"][:, None, :] >= 0)
+                        dd = jnp.sqrt(jnp.sum((con["pos"][:, :, None, :] - tb["pos"][:, None, :, :]) ** 2, -1))
+                        same = same & (dd < cfg.jump_match)
+                        oh = jax.nn.one_hot(jnp.argmax(same, -1), same.shape[-1]) * jnp.any(same, -1, keepdims=True)
+                        ff = jnp.where(jnp.isfinite(tb["force"]), tb["force"], 0.0)
+                        return jnp.einsum("bmk,bkc->bmc", oh, ff)
+                    Ff = jnp.stack([mforce(fine[j]) for j in range(1, Rf + 1)])              # (R, B, M, 3)
+                    f_fine = jnp.take_along_axis(Ff, first[None, ..., None], 0)[0]
+            if mot is None:
+                eps = 1e-3 * h
+                slope = (fn(t0 + eps, cs) - fn(t0 - eps, cs)) / (2 * eps)
+            else:
+                slope = cs[1] + cs[2] * (t0 - tr)                            # exact
+            slope_raw = slope
+            vmin = 1e-4 if cfg.jump_exact else cfg.jump_vmin
+            if cfg.jump_exact:                                               # the force jump at gap zero
+                kb = jnp.asarray(jc["kb"])[pr]
+                rate = sg(jnp.abs(slope))
+                f = f * (rate / (rate + kb * sg(jnp.maximum(-d, 0.0)) + 1e-12))[..., None]
+            slope = jnp.where(slope >= 0, jnp.maximum(slope, vmin), jnp.minimum(slope, -vmin))
+            if started and getattr(self, "_probe", None) is not None:
+                # tools/onsetprobe.py: the onset events of the object as numbers (no effect on the step)
+                jax.debug.callback(self._probe, dict(
+                    ev=ev & bracket, slope=sg(slope_raw), c2=sg(cs[2]) if mot is not None else jnp.zeros_like(d),
+                    d=sg(d), f_det=sg(f_det), f_fine=sg(f_fine), f_used=sg(f), n=sg(n), b1=b1, b2=b2))
+            pg = fn(t0, cg)
+            tst = t0 - (pg - sg(pg)) / slope                                 # value t0, implicit derivative
+            dur = -tst if started else tst + h                               # how long the contact acts in [-h, 0]
+            # only a gap that changes sign between the two starts is a switch (the collision routine also adds and
+            # drops points of a touching pair without a crossing; those get no term)
+            if cfg.jump_value:                                               # the missed (started) or extra
+                e = jnp.where(ev & bracket, dur if started else dur - h, 0.0)  # (ended) contact time
+            else:
+                e = jnp.where(ev & bracket, dur - sg(dur), 0.0)              # zero, with dur's gradient
+            fo = jnp.where((b2 == ob)[..., None], f, jnp.where((b1 == ob)[..., None], -f, 0.0))
+            dv = dv + jnp.sum(e[..., None] * fo, 1) / jc["mass"]
+            Xo, Ro = sg(X[ref][:, ob]), sg(Rm[ref][:, ob])
+            com_ = Xo + mv(Ro, jnp.asarray(jc["ipos"]))
+            tq = jnp.cross(x - com_[:, None, :], fo)
+            tl = mtv(Ro[:, None], tq)                          # torque in the object's frame
+            dw = dw + jnp.sum(e[..., None] * mv(jnp.asarray(jc["Iinv"]), tl), 1)
+        return cfg.jump_scale * dv, cfg.jump_scale * dw
+
+    def _one_hs(self, q, v, w, ctrl, hs, com):
+        """_one with a derivative with respect to the step scale hs (B,): the engine's backward gives none, so the
+        step's own rates stand in: dv'/dhs = (v' - v) / hs and dq'/dhs = (q' - q) / hs plus h (v' - v) moved into
+        position coordinates (semi-implicit Euler, the dependence of the acceleration on hs left out)."""
+        h = float(self.model.opt.timestep)
+        sgr = jax.lax.stop_gradient
+
+        @jax.custom_vjp
+        def f(q, v, w, ctrl, hs, com):                                   # com an argument: no closed-over tracer
+            q2, v2, w2, _ = self._one(q, v, w, ctrl, hs, com)
+            return q2, v2, w2
+
+        def fwd(q, v, w, ctrl, hs, com):
+            (q2, v2, w2), vjp = jax.vjp(lambda a, b, c, d: self._one(a, b, c, d, sgr(hs), sgr(com))[:3], q, v, w, ctrl)
+            return (q2, v2, w2), (vjp, q, v, q2, v2, hs, com)
+
+        def bwd(res, cot):
+            vjp, q, v, q2, v2, hs, com = res
+            dq, dv, dw, dc = vjp(cot)
+            hc = jnp.maximum(hs, 1e-3)[:, None]
+            dvh = (v2 - v) / hc
+            dqh = (q2 - q) / hc + (self._integrate(q2, h * (v2 - v)) - q2)
+            dhs = jnp.sum(cot[0] * dqh, -1) + jnp.sum(cot[1] * dvh, -1)
+            return dq, dv, dw, dc, dhs, jnp.zeros_like(com)
+        f.defvjp(fwd, bwd)
+        return f(q, v, w, ctrl, hs, com)
+
+    def _split_sub(self, q, v, w, ctrl, com, iters):
+        """One substep, redone as two steps meeting at the earliest switch of an object contact inside it (see
+        task.split). Returns q, v, w and the contact table at the substep's start."""
+        jc, cfg = self._jconsts(), self.spec.cfg
+        sgr = jax.lax.stop_gradient
+        npair, ob = jc["npair"], jc["ob"]
+        b1a, b2a = jnp.asarray(jc["b1"]), jnp.asarray(jc["b2"])
+        B = q.shape[0]
+        one = jnp.ones((B,), F32)
+        qa, va, wa, Ta = self._one(q, v, w, ctrl, one, com)                 # the plain substep, table at q
+        _, _, _, Tb = self._one(sgr(qa), sgr(va), sgr(wa), sgr(ctrl), one, com)   # the table at its end
+
+        def matched(A, Bt):
+            same = (A["pair"][:, :, None] == Bt["pair"][:, None, :]) & (Bt["pair"][:, None, :] >= 0)
+            d = jnp.sqrt(jnp.sum((A["pos"][:, :, None, :] - Bt["pos"][:, None, :, :]) ** 2, -1))
+            return jnp.any(same & (d < cfg.jump_match), -1)
+
+        def take(Xs, Rs, b):
+            return jnp.take_along_axis(Xs, b[..., None], 1), jnp.take_along_axis(Rs, b[..., None, None], 1)
+        F0, Fa = self.kin.fk(self.o, q), self.kin.fk(self.o, qa)
+        theta = jnp.ones((B,), F32)
+        for con, other, Fr in ((Tb, Ta, Fa), (Ta, Tb, F0)):                  # started (ref: end), ended (ref: start)
+            valid = con["pair"] >= 0
+            ev = valid & ~matched(con, other)
+            pr = jnp.where(valid, con["pair"], npair)
+            b1, b2 = b1a[pr], b2a[pr]
+            ev = ev & ((b1 == ob) | (b2 == ob)) & (pr < npair)
+            v3 = valid[..., None]
+            x, nn = jnp.where(v3, con["pos"], 0.0), jnp.where(v3, con["normal"], 0.0)
+            d = jnp.where(valid, con["dist"], 1.0)
+            ok = jnp.isfinite(d) & jnp.all(jnp.isfinite(x) & jnp.isfinite(nn), -1)
+            x, nn, d = jnp.where(ok[..., None], x, 0.0), jnp.where(ok[..., None], nn, 0.0), jnp.where(ok, d, 1.0)
+            ev = ev & ok
+            (X1r, R1r), (X2r, R2r) = take(sgr(Fr.xpos), sgr(Fr.xmat), b1), take(sgr(Fr.xpos), sgr(Fr.xmat), b2)
+            m1 = mtv(R1r, x - X1r)
+            m2 = mtv(R2r, x - X2r)
+            P1r, P2r = X1r + mv(R1r, m1), X2r + mv(R2r, m2)
+
+            def gap(F):
+                (X1, R1), (X2, R2) = take(F.xpos, F.xmat, b1), take(F.xpos, F.xmat, b2)
+                P1, P2 = X1 + mv(R1, m1), X2 + mv(R2, m2)
+                return d + jnp.sum(nn * ((P2 - P2r) - (P1 - P1r)), -1)
+            # the split aims 1 um past the switch (pressed in for a start, apart for an end), so that the second
+            # step's collision pass already has the new pattern
+            g0, g1 = gap(F0), gap(Fa)
+            br = ev & (jnp.sign(g0) != jnp.sign(g1))
+            tau = -1e-6 * jnp.sign(g0)
+            g0, g1 = g0 - tau, g1 - tau
+            den = jnp.where(jnp.abs(g0 - g1) > 1e-12, g0 - g1, 1e-12)
+            th = jnp.clip(g0 / den, 0.0, 1.0)
+            th_p = jnp.min(jnp.where(br, th, 1.0), -1)          # this pass's earliest switch, refined on its own
+            if iters > 1:
+                # regula falsi on the full simulator: step to theta, the gaps there, the bracket that keeps the sign
+                # change (for the earliest switch only, the world's split time)
+                k = jnp.argmin(jnp.where(br, th, 2.0), -1)
+                pick = lambda z: jnp.take_along_axis(z, k[:, None], 1)[:, 0]
+                gl, gr_, tl, tr_ = pick(g0), pick(g1), jnp.zeros((B,), F32), jnp.ones((B,), F32)
+                has = jnp.any(br, -1)
+                for _ in range(iters - 1):
+                    tm = jnp.clip(th_p, 1e-3, 1.0 - 1e-3)
+                    qm, _, _ = self._one_hs(q, v, w, ctrl, tm, com)
+                    gm = pick(gap(self.kin.fk(self.o, qm))) - pick(tau)
+                    left = jnp.sign(gm) != jnp.sign(gl)                     # root in [tl, tm]
+                    tr_, gr_ = jnp.where(left, tm, tr_), jnp.where(left, gm, gr_)
+                    tl, gl = jnp.where(left, tl, tm), jnp.where(left, gl, gm)
+                    dd = jnp.where(jnp.abs(gl - gr_) > 1e-12, gl - gr_, 1e-12)
+                    th_p = jnp.where(has, jnp.clip(tl + (tr_ - tl) * gl / dd, 0.0, 1.0), th_p)
+            theta = jnp.minimum(theta, th_p)                    # the earliest of the started and ended switches
+        split = theta < 1.0 - 1e-4
+        t1 = jnp.clip(theta, 1e-3, 1.0)
+        q1, v1, w1 = self._one_hs(q, v, w, ctrl, t1, com)
+        q2, v2, w2 = self._one_hs(q1, v1, w1, ctrl, jnp.clip(1.0 - t1, 1e-3, 1.0), com)
+
+        def sel(x, y):
+            return jnp.where(split.reshape((B,) + (1,) * (x.ndim - 1)), x, y)
+        return sel(q2, qa), sel(v2, va), sel(w2, wa), Ta
+
+    def _step_x(self, state, tgt):
+        """The control step one substep per engine call: with adapt the adaptive substeps, with jump the switch-time
+        term added to the object's velocity after every substep (zero in value). The first substep is traced on its
+        own (for the contact table's structure), the others in a lax.scan (a ten times smaller graph to compile).
+        Returns q, v, warm, the last contact table and the aux entries to update (jump's history)."""
+        cfg = self.spec.cfg
+        q, v, w, a = state.qpos, state.qvel, state.warm, state.aux
+        B = q.shape[0]
+        n = self.n_sub * self.refine
+        h = float(self.model.opt.timestep)
+        com = jnp.zeros((B, self._com_words), F32)
+        one = jnp.ones((B,), F32)
+        R, K = int(cfg.adapt), int(cfg.jump)
+        keys = ("pair", "pos", "normal", "dist", "force")
+        if K:
+            ov = self._jconsts()["ov"]
+            qh = a["jq"]                                                     # (B, 3, nq): the last three starts
+            prev = dict(pair=a["jc_pair"].astype(jnp.int32), pos=a["jc_pos"], normal=a["jc_nrm"], dist=a["jc_dist"],
+                        force=a["jc_f"])
+            if cfg.jump_local or cfg.jump_fine:
+                prev["vel"] = a["jv"]
+            if cfg.jump_fine:
+                prev["ctl"] = a["jctl"]
+        else:
+            qh, prev = jnp.zeros((B, 0), F32), {}
+
+        # body frames at the last K substep starts, carried (one forward kinematics per substep, not K + 1)
+        if K:
+            Fs0 = [self.kin.fk(self.o, qh[:, i]) for i in range(K)]
+            fh = (jnp.stack([F.xpos for F in Fs0], 1), jnp.stack([F.xmat for F in Fs0], 1))
+        else:
+            fh = (jnp.zeros((B, 0), F32), jnp.zeros((B, 0), F32))
+
+        def sub(q, v, w, qh, fh, prev):
+            if cfg.split:
+                q2, v2, w2, con = self._split_sub(q, v, w, tgt, com, int(cfg.split))
+                return q2, v2, w2, qh, fh, prev, con
+            if R > 1:
+                q2, v2, w2, con, start, _ = self._adaptive(q, v, w, tgt, R, com)
+            else:
+                q2, v2, w2, con = self._one(q, v, w, tgt, one, com)
+                start = con
+            if K:
+                F0 = self.kin.fk(self.o, q)
+                X = [F0.xpos] + [fh[0][:, i] for i in range(K)]
+                Rm = [F0.xmat] + [fh[1][:, i] for i in range(K)]
+                mot = (q, qh[:, 0], v, (v - prev["vel"]) / h) if cfg.jump_local else None
+                fine = None
+                if cfg.jump_fine:
+                    # the substep before this start again, in Rf steps of h / Rf from its start (no gradient); one
+                    # more call for the table at its end
+                    Rf, sgr = int(cfg.jump_fine), jax.lax.stop_gradient
+                    qf, vf, wf, fine = sgr(qh[:, 0]), sgr(prev["vel"]), sgr(w), []
+                    for j in range(Rf + 1):
+                        qn, vn, wn, cj = self._one(qf, vf, wf, sgr(prev["ctl"]), one / Rf, com)
+                        fine.append(cj)
+                        qf, vf, wf = qn, vn, wn
+                dv, dw = self._jump(X, Rm, start, prev, h, K, mot, fine)
+                v2 = v2.at[:, ov:ov + 3].add(dv).at[:, ov + 3:ov + 6].add(dw)
+                qh = jnp.concatenate([q[:, None], qh[:, :2]], 1)
+                fh = (jnp.concatenate([F0.xpos[:, None], fh[0][:, :K - 1]], 1),
+                      jnp.concatenate([F0.xmat[:, None], fh[1][:, :K - 1]], 1))
+                prev = {**{k: start[k] for k in keys}, **({"vel": v} if cfg.jump_local or cfg.jump_fine else {}),
+                        **({"ctl": tgt} if cfg.jump_fine else {})}
+            return q2, v2, w2, qh, fh, prev, con
+
+        q, v, w, qh, fh, prev, con = sub(q, v, w, qh, fh, prev)
+        if n > 1:
+            def body(c, _):
+                return sub(*c[:6]), None
+            (q, v, w, qh, fh, prev, con), _ = jax.lax.scan(body, (q, v, w, qh, fh, prev, con), None, length=n - 1)
+        extra = {}
+        if K:
+            extra = dict(jq=qh, jc_pair=prev["pair"].astype(F32), jc_pos=prev["pos"], jc_nrm=prev["normal"],
+                         jc_dist=prev["dist"], jc_f=prev["force"])
+            if cfg.jump_local or cfg.jump_fine:
+                extra["jv"] = prev["vel"]
+            if cfg.jump_fine:
+                extra["jctl"] = prev["ctl"]
+        return q, v, w, con, extra

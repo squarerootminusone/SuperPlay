@@ -1,0 +1,3 @@
+# GPU NAME DK_FP64 command: free flight of an anisotropic box compiled into the build (no per-world fields)
+0 f_aniso_build 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/f_aniso_build.json --cube --boxdims 0.04,0.03,0.015 --per 2 --steps 20 --grad 0 --free 8
+1 f_aniso_build32 0 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/f_aniso_build32.json --cube --boxdims 0.04,0.03,0.015 --per 2 --steps 20 --grad 0 --free 8

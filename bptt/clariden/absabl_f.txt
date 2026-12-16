@@ -1,0 +1,10 @@
+# 2 h on the 1,200 tools, round 5 of the audit (16 Dec), CONFIG=configs/p2p_tools.toml with TASKO=' ', CODE=code-m13 and
+# ENVF=code-m13/bptt/clariden/env-m13.sh (NablaEngine m13; rounds 1-4 ran on legacy/p2p-objects 92cd978): the default of
+# 16 Dec with our old scene (endless plane, arm base 0.9 m away and level with the table, our start pose) and with
+# Play2Perfect's table, arm base and start pose. Each run is evaluated in its own scene. Nothing else differs: all four have
+# the real iiwa's torque limits (until 19:00 on 16 Dec, before the job started, "before" was planned with 300 N m).
+# All four draw only goals within 0.99 m of the arm's shoulder whose tool clears the table (goal_reach, goal_clear).
+0 before_s0 nm eval.every=100|run.seed=0|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.table=plane|task.arm_x=-0.9|task.arm_z=0.0|task.arm_pose=free bench 120
+1 before_s1 nm eval.every=100|run.seed=1|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.table=plane|task.arm_x=-0.9|task.arm_z=0.0|task.arm_pose=free bench 120
+2 after_s0 nm eval.every=100|run.seed=0|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 120
+3 after_s1 nm eval.every=100|run.seed=1|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 120

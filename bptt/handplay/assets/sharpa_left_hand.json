@@ -1,0 +1,18 @@
+{
+ "root": "left_hand_C_MC",
+ "tips": [
+  "left_index_DP",
+  "left_middle_DP",
+  "left_ring_DP",
+  "left_pinky_DP",
+  "left_thumb_DP"
+ ],
+ "tip_offset": [
+  0.02,
+  0.002,
+  0.0
+ ],
+ "mount_pos": "0 0 0.095",
+ "mount_quat": "0.793352 0 0 -0.608763",
+ "floating_quat": "0.714248 1.17255e-06 0.699892 3.65469e-07"
+}

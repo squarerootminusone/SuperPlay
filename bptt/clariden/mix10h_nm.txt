@@ -1,0 +1,4 @@
+# 10 h of NablaMimic on the Sharpa (iiwa14) with 300 of P2P's tools (25 per distribution) plus 25 plain cuboids
+# (30-80 mm, 0.1 kg) as a 13th distribution, from scratch, seeds 0 and 1
+0 mix_10h_s0 nm learner.num_envs=1024|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.cone=pyramidal|task.goal_angle_min=0|task.goal_angle_max=180|eval.every=25|task.objects=p2p|task.invweight=per_world|task.obj_per_type=25|task.obj_cuboids=true|run.seed=0 bench 600
+1 mix_10h_s1 nm learner.num_envs=1024|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.cone=pyramidal|task.goal_angle_min=0|task.goal_angle_max=180|eval.every=25|task.objects=p2p|task.invweight=per_world|task.obj_per_type=25|task.obj_cuboids=true|run.seed=1 bench 600

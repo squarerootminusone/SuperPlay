@@ -1,0 +1,47 @@
+diff --git a/isaacsimenvs/tasks/play/utils/generate_objects.py b/isaacsimenvs/tasks/play/utils/generate_objects.py
+index a0450f6..0e7248a 100644
+--- a/isaacsimenvs/tasks/play/utils/generate_objects.py
++++ b/isaacsimenvs/tasks/play/utils/generate_objects.py
+@@ -337,6 +337,9 @@ def generate_handle_head_urdfs(
+ 
+     np.random.seed(seed)
+ 
++    import os  # not upstream's: P2P_CUBOIDS=1 adds the plain-cuboid distribution (Isaac Lab's config refuses longer tuples)
++    if os.environ.get("P2P_CUBOIDS") == "1" and "cuboid" not in handle_head_types:
++        handle_head_types = tuple(handle_head_types) + ("cuboid",)
+     type_set = set(handle_head_types)
+     matching = [d for d in OBJECT_SIZE_DISTRIBUTIONS if d.type in type_set]
+     if not matching:
+@@ -361,6 +364,8 @@ def generate_handle_head_urdfs(
+             h_scale = tuple(float(x) for x in handle_scales[idx])
+             head = tuple(float(x) for x in head_scales[idx]) if head_scales is not None else None
+             h_d = float(handle_densities[idx])
++            if dist.type == "cuboid":  # not upstream's: every cuboid weighs 0.1 kg
++                h_d = 0.1 / float(np.prod(h_scale))
+             head_d = float(head_densities[idx]) if head_densities is not None else None
+ 
+             fname = (
+diff --git a/isaacsimenvs/tasks/play/utils/object_size_distributions.py b/isaacsimenvs/tasks/play/utils/object_size_distributions.py
+index 3a0b904..72f479d 100644
+--- a/isaacsimenvs/tasks/play/utils/object_size_distributions.py
++++ b/isaacsimenvs/tasks/play/utils/object_size_distributions.py
+@@ -227,6 +227,19 @@ OBJECT_SIZE_DISTRIBUTIONS: list[ObjectSizeDistribution] = [
+         head_min_density=LOW_DENSITY_MIN,
+         head_max_density=LOW_DENSITY_MAX,
+     ),
++    # Not upstream's (p2p-objects 14 Dec 2026): plain cuboids, full lengths 30-80 mm, no head. Only used when
++    # handle_head_types names "cuboid"; generate_objects.py sets each one's density so that it weighs 0.1 kg.
++    ObjectSizeDistribution(
++        type="cuboid",
++        handle_min_lengths=(0.03, 0.03, 0.03),
++        handle_max_lengths=(0.08, 0.08, 0.08),
++        head_min_lengths=None,
++        head_max_lengths=None,
++        handle_min_density=LOW_DENSITY_MIN,
++        handle_max_density=LOW_DENSITY_MAX,
++        head_min_density=None,
++        head_max_density=None,
++    ),
+ ]
+ 
+ 

@@ -1,0 +1,26 @@
+# Round a11 (13 Dec): soft onset (2 mm) first, then the default contact: switch after 1, 2.5 or 4 of 5 minutes,
+# look-ahead 16, 180 deg, 6 seeds; plain seeds 9-14 (0-8 in a1/a9). Judged in the default physics at matched updates.
+0 sw1_s0 1 task.obj_solimp=0,0.95,0.002,0.5,2 run.seed=0
+0 sw25_s0 2.5 task.obj_solimp=0,0.95,0.002,0.5,2 run.seed=0
+1 sw4_s0 4 task.obj_solimp=0,0.95,0.002,0.5,2 run.seed=0
+1 b16_s9 0 run.seed=9
+2 sw1_s1 1 task.obj_solimp=0,0.95,0.002,0.5,2 run.seed=1
+2 sw25_s1 2.5 task.obj_solimp=0,0.95,0.002,0.5,2 run.seed=1
+3 sw4_s1 4 task.obj_solimp=0,0.95,0.002,0.5,2 run.seed=1
+3 b16_s10 0 run.seed=10
+0 sw1_s2 1 task.obj_solimp=0,0.95,0.002,0.5,2 run.seed=2
+0 sw25_s2 2.5 task.obj_solimp=0,0.95,0.002,0.5,2 run.seed=2
+1 sw4_s2 4 task.obj_solimp=0,0.95,0.002,0.5,2 run.seed=2
+1 b16_s11 0 run.seed=11
+2 sw1_s3 1 task.obj_solimp=0,0.95,0.002,0.5,2 run.seed=3
+2 sw25_s3 2.5 task.obj_solimp=0,0.95,0.002,0.5,2 run.seed=3
+3 sw4_s3 4 task.obj_solimp=0,0.95,0.002,0.5,2 run.seed=3
+3 b16_s12 0 run.seed=12
+0 sw1_s4 1 task.obj_solimp=0,0.95,0.002,0.5,2 run.seed=4
+0 sw25_s4 2.5 task.obj_solimp=0,0.95,0.002,0.5,2 run.seed=4
+1 sw4_s4 4 task.obj_solimp=0,0.95,0.002,0.5,2 run.seed=4
+1 b16_s13 0 run.seed=13
+2 sw1_s5 1 task.obj_solimp=0,0.95,0.002,0.5,2 run.seed=5
+2 sw25_s5 2.5 task.obj_solimp=0,0.95,0.002,0.5,2 run.seed=5
+3 sw4_s5 4 task.obj_solimp=0,0.95,0.002,0.5,2 run.seed=5
+3 b16_s14 0 run.seed=14

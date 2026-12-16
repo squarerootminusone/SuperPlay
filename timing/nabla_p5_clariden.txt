@@ -1,0 +1,6 @@
+# phase 5 on Clariden (Shadow scene): 1,024 training envs instead of 2,048, a bigger actor and critic
+# ([1024,1024,512,512] each, the original's MLP size, vs [512,256,128]), and both; 20 min each, evals every 50 updates
+0 shnm_base20 shnm - plain 20
+1 shnm_e1024 shnm learner.num_envs=1024 plain 20
+2 shnm_big shnm learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512] plain 20
+3 shnm_e1024big shnm learner.num_envs=1024|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512] plain 20

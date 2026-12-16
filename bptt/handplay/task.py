@@ -3,9 +3,10 @@ evaluators (the deterministic policy in NablaEngine, and the same policy in MuJo
 import dataclasses
 from dataclasses import dataclass
 
+import jax.numpy as jnp
 import numpy as np
 from nablapo.config.schema import opt
-from nablapo.tasks.api import Built, SamplerSpace, Term
+from nablapo.tasks.api import Built, ObsLayout, SamplerSpace, Segment, Term
 from nablapo.tasks.bench.config import BenchConfig
 from nablapo.tasks.bench.env import BenchEnv
 from nablapo.tasks.bench.task import BenchTask
@@ -35,24 +36,115 @@ class HandplayConfig(BenchConfig):
                     "per-world parameters, so task.sizes, need pyramidal)", choices=("elliptic", "pyramidal"),
                     bitwise=True)
     size_obs: bool = opt(True, "with sizes: the policy and the critic see the box's half extents", bitwise=True)
+    objects: str = opt("", "p2p: Play2Perfect's procedural handle-and-head objects in place of the cube, one per world "
+                       "(world i gets pool object (i + offset) % N; needs cone=pyramidal; reward and success on "
+                       "Play2Perfect's fixed-size keypoints; the policy sees its object scale and scaled keypoints)",
+                       choices=("", "p2p"), bitwise=True)
+    obj_per_type: int = opt(100, "objects: pool objects per distribution (Play2Perfect: 100 x 12 = 1,200)", min=1,
+                            bitwise=True)
+    obj_kp_reward: str = opt("scaled", "objects: the reward and success keypoints, scaled per world to the object "
+                             "(the box corners of its scale x 0.04 x 0.75, the keypoints P2P observes) or fixed "
+                             "(Play2Perfect's default config, fixed_size_keypoint_reward: one 0.141 x 0.030 x 0.027 box "
+                             "x 0.75 for every object)", choices=("scaled", "fixed"), bitwise=True)
+    obs_set: str = opt("p2p", "objects: the policy's observations: p2p (exactly Play2Perfect's actor list: joint_pos, joint_vel, "
+                       "prev_action_targets, palm_pos, palm_rot, object_rot, fingertip_pos_rel_palm, keypoints_rel_palm, "
+                       "keypoints_rel_goal, object_scales; the default) or all (the port's own fields, Play2Perfect's in its forms beside "
+                       "them)", choices=("p2p", "all"), bitwise=True)
+    obj_cyl: bool = opt(True, "objects: keep the cylinder-handle objects (else only cuboid handles)", bitwise=True)
+    obj_capsule: bool = opt(False, "objects: collide the round handles as capsules (radius and cylinder length as "
+                            "in the pool, so one diameter longer with round ends), as Play2Perfect's Isaac Lab import "
+                            "does (replace_cylinders_with_capsules=True); else as cylinders", bitwise=True)
+    remat_names: bool = opt(False, "with learner.window.remat: the window step keeps only the engine's named "
+                            "residuals (its tape, outputs and kinematics) for the backward and recomputes the "
+                            "rest (observations, rewards, networks); one stored array per name instead of "
+                            "every intermediate, i.e. far fewer copies per step", bitwise=True)
+    obj_cuboids: bool = opt(False, "objects: add a 13th distribution of plain cuboids (not Play2Perfect's): full lengths "
+                            "30-80 mm, no head, 0.1 kg each, obj_per_type of them", bitwise=True)
+    obj_mass_scale: float = opt(1.0, "objects: every object's mass and moments of inertia times this", min=1e-3,
+                                bitwise=True)
     kp_len: float = opt(0.0, "keypoint distance from the object centre along each axis, m (0: half * kp_scale)",
                         bitwise=True)
     arm: str = opt("", "arm under the hand in place of the six-joint servo base", choices=("", "iiwa14"),
                    bitwise=True)
+    hand: str = opt("shadow", "the hand: Menagerie's right Shadow hand, or Play2Perfect's left Sharpa hand",
+                    choices=("shadow", "sharpa"), bitwise=True)
+    arm_table: bool = opt(False, "the arm's links 3-7 touch the table (their collision spheres against the table "
+                          "plane), so the arm cannot pass through it", bitwise=True)
+    table: str = opt("plane", "the table. plane: an endless plane. p2p: Play2Perfect's, 0.4 m towards the arm x 0.475 m "
+                     "sideways x 0.3 m thick, its top at the plane's height; an object can fall off, and the episode "
+                     "then ends 0.43 m below the top, as there", choices=("plane", "p2p"), bitwise=True)
     arm_x: float = opt(-1.1, "arm base position along x, m (the table centre is the origin)", bitwise=True)
     arm_z: float = opt(0.0, "arm base height above the table, m", bitwise=True)
     d_arm: float = opt(0.02, "arm joint target change per step at action 1, rad", bitwise=True)
+    arm_d: str = opt("", "the arm's target change per step at action 1 for each joint from the base, rad, comma separated, in "
+                         "place of d_arm (which then does nothing)", bitwise=True)
+    arm_ff: float = opt(0.0, "velocity feed-forward: the arm servo's damping acts on (joint speed - this x the target's "
+                        "speed) in place of the joint speed, by shifting the command the servo gets by this x "
+                        "damping / gain x target speed. 1 removes the lag of a steadily moving target (0: off)",
+                        min=0.0, bitwise=True)
+    arm_pose: str = opt("free", "the arm's configuration at the start, for the same palm pose. free: of several solutions the "
+                        "one farthest from the joint limits. p2p: the one next to Play2Perfect's start pose (its base is "
+                        "at arm_x = -0.8, arm_z = -0.53)", choices=("free", "p2p"), bitwise=True)
     reset_arm_noise: float = opt(0.05, "start: arm joint noise, rad", bitwise=True)
+    arm_servo: str = opt("menagerie", "the arm's position servos. menagerie: the published iiwa 14 model's (gain 2000 "
+                         "N m/rad, damping 200 N m s/rad on every joint, no torque limit). p2p: Play2Perfect's "
+                         "(robots.py: gains 600, 600, 500, 400, 200, 200, 200, dampings 27.0, 27.0, 24.7, 22.1, 9.75, "
+                         "9.15, 9.15, and its URDF's torque limit of 300 N m)", choices=("menagerie", "p2p"),
+                         bitwise=True)
+    arm_damping_ratio: float = opt(0.0, "arm_servo = p2p: dampings 2 x this x sqrt(gain x inertia) in place of "
+                                   "Play2Perfect's; inertia: the joint's diagonal entry of the mass matrix at the "
+                                   "start pose, hand included, the other joints held (0: Play2Perfect's dampings)",
+                                   min=0.0, bitwise=True)
+    arm_damping_joints: int = opt(7, "arm_damping_ratio > 0: the ratio holds for the first this many arm joints, "
+                                  "counted from the base; the others keep Play2Perfect's dampings", min=1, bitwise=True)
+    arm_torque: str = opt("p2p", "arm_servo = p2p: the arm's torque limits. p2p: Play2Perfect's 300 N m on every joint. "
+                          "real: the iiwa 14's rated 320, 320, 176, 176, 110, 40, 40 N m", choices=("p2p", "real"),
+                          bitwise=True)
+    w_vel_arm: float = opt(0.0, "penalty weight on the arm's joint speeds, per rad/s and joint and control step (a "
+                           "smoothed absolute value, quadratic below 0.05 rad/s). Play2Perfect: 0.03 (its 'action "
+                           "penalty' is this speed penalty). Counted in the reward term act", min=0.0, bitwise=True)
+    w_vel_hand: float = opt(0.0, "the same for the finger joints. Play2Perfect: 0.003", min=0.0, bitwise=True)
+    quat_sign: str = opt("positive", "sign of the palm's and the object's quaternions in the policy's input "
+                         "(obs_set = p2p). positive: w >= 0, so all four numbers change sign when the rotation "
+                         "passes 180 degrees. continuous: the object's as the simulator integrates it (as "
+                         "Play2Perfect), the palm's on the side of its start orientation; no jump",
+                         choices=("positive", "continuous"), bitwise=True)
+    value_grad: float = opt(1.0, "weight of the critic's value in the actor's gradient: the gradient that reaches the "
+                            "window's actions through the critic (at the window end and at truncations) is scaled by "
+                            "this; the values themselves, and so the critic's targets, are unchanged (1: the learner "
+                            "as it is). Ported from the grab-play branch, where 0.1 won", min=0.0, bitwise=True)
+    critic_extra: str = opt("none", "what the critic sees beyond the policy's input. objvel: the object's linear "
+                            "(m/s) and angular (0.1 rad/s) velocity, which Play2Perfect's critic also gets",
+                            choices=("none", "objvel"), bitwise=True)
     mass: float = opt(0.1, "cube mass, kg", bitwise=True)
     mu: float = opt(1.0, "sliding friction of table and cube", bitwise=True)
     self_collide: bool = opt(False, "hand parts collide with each other", bitwise=True)
+    nativeccd: bool = opt(False, "MuJoCo's native CCD on in the scene (box-box by GJK/EPA); off: box-box by the "
+                          "separating-axis routine, and MuJoCo C (the evaluator, the checks) collides cylinder pairs "
+                          "with libccd, unlike the engine (native CCD); on is the setting that matches with cylinders",
+                          bitwise=True)
+    ccd_tol: float = opt(0.0, "the convex collision's (GJK/EPA) tolerance, MuJoCo's opt.ccd_tolerance; 0: MuJoCo's "
+                         "default (1e-6)", bitwise=True)
+    ccd_iters: int = opt(0, "the convex collision's iterations, MuJoCo's opt.ccd_iterations; 0: MuJoCo's default (35)",
+                         bitwise=True)
     obj_first: bool = opt(False, "the cube's free joint first in the state (the world model needs it there)",
                           bitwise=True)
     control_dt: float = opt(0.02, "control step, s (physics step 0.002 s)", bitwise=True)
+    timestep: float = opt(0.002, "physics substep, s; control_dt must be a whole multiple of it", min=1e-5,
+                          bitwise=True)
     episode_s: float = opt(4.0, "episode length, s", bitwise=True)
     d_lin: float = opt(0.01, "base translation target change per step at action 1, m", bitwise=True)
     d_rot: float = opt(0.05, "base rotation target change per step at action 1, rad", bitwise=True)
     d_fing: float = opt(0.1, "finger and wrist target change per step at action 1, rad", bitwise=True)
+    finger_action: str = opt("delta", "what a finger action is. delta: a change of the servo target, d_fing per step "
+                             "at action 1, stopped at the joint range (a command pushed against the range end does "
+                             "nothing and has zero gradient). absolute: Play2Perfect's hand action, a position in the "
+                             "joint range (-1 its lower end, 1 its upper end), which the target follows with the "
+                             "moving average finger_ema; every action inside (-1, 1) moves the target. The arm or "
+                             "base stays a delta either way", choices=("delta", "absolute"), bitwise=True)
+    finger_ema: float = opt(0.12, "finger_action = absolute: target = finger_ema x commanded + (1 - finger_ema) x "
+                            "previous, per control step. Play2Perfect uses 0.1 at 60 Hz, which is 0.12 at 50 Hz "
+                            "(1 - 0.9^1.2)", min=1e-3, max=1.0, bitwise=True)
     obj_xy: float = opt(0.06, "start: half width of the cube's position range on the table, m", bitwise=True)
     hand_xy: float = opt(0.03, "start: half width of the palm's offset from the cube, m", bitwise=True)
     hand_z_lo: float = opt(0.11, "start: lowest palm height, m", bitwise=True)
@@ -66,11 +158,112 @@ class HandplayConfig(BenchConfig):
     kp_scale: float = opt(1.7, "keypoint distance from the cube centre along each axis, in half edges", bitwise=True)
     tol: float = opt(0.02, "success: every keypoint within this distance of its goal, m", bitwise=True)
     hold_steps: int = opt(10, "success: for this many control steps in a row", bitwise=True)
+    goals: str = opt("", "p2p: Play2Perfect's play goals in training (upstream play_env_cfg, reset_utils, termination_utils): "
+                     "the first goal anywhere in its target volume (here x +-0.2, y +-0.35, 0.07-0.42 m above the table) "
+                     "with a random orientation, then on each goal reached the next one up to 10 cm per axis and 90 deg "
+                     "from the last; reached once its fixed-size keypoints (needs obj_kp_reward=fixed) have been within "
+                     "1.5 x the tolerance for hold_steps steps in total; the episode is truncated 10 s after the last "
+                     "goal and ends at 50 goals (episode_s is then only a cap); a step is rewarded against the goal in "
+                     "force during it, also the step that reaches it; the tolerance follows P2P's curriculum "
+                     "(p2p_tol0 down to p2p_tol1, x 0.9 whenever finished episodes average p2p_cur_goals goals, at most "
+                     "once per p2p_cur_s of simulated time), shared by the batch", choices=("", "p2p"), bitwise=True)
+    goal_reach: float = opt(0.0, "goals=p2p: only goals at most this far from the arm's shoulder, m (0: any). With a straight "
+                            "arm the centre of a held tool gets to about 1.10 m; 0.99 is 90% of that", min=0.0, bitwise=True)
+    goal_clear: bool = opt(False, "goals=p2p: only goals whose tool, turned as the goal asks, is nowhere below the table's "
+                           "height (Play2Perfect's rule allows up to 17 cm)", bitwise=True)
+    p2p_rot_tol: float = opt(0.0, "goals=p2p: a goal also needs the object's orientation within this angle of it, deg, at "
+                             "every step that counts towards reaching it and for w_near (0: no limit of its own; the "
+                             "keypoints alone allow 16 deg of tilt and 59 deg of roll at 2 cm)", min=0.0, bitwise=True)
+    p2p_tol0: float = opt(0.02, "goals=p2p: the tolerance at the start of the curriculum, m", bitwise=True)
+    p2p_tol1: float = opt(0.01, "goals=p2p: the curriculum's floor, m", bitwise=True)
+    p2p_cur_goals: float = opt(3.0, "goals=p2p: goals per finished episode that tighten the tolerance", bitwise=True)
+    p2p_cur_s: float = opt(50.0, "goals=p2p: simulated seconds between tightenings at most (P2P: 3000 frames of "
+                           "16.7 ms)", bitwise=True)
     w_reach: float = opt(0.5, "reward weight: fingertips and palm near the cube", bitwise=True)
     w_lift: float = opt(1.0, "reward weight: cube height up to the goal height", bitwise=True)
     w_goal: float = opt(2.0, "reward weight: keypoint distance to the goal", bitwise=True)
     w_bonus: float = opt(1.5, "reward weight: keypoints within about 2 cm of the goal", bitwise=True)
+    w_far: float = opt(0.0, "reward weight, per m: w_far x max(0.6 - mean keypoint distance, 0), a slope that does not "
+                       "fade far from the goal (Play2Perfect's keypoint reward pays 200 per m of progress everywhere)",
+                       min=0.0, bitwise=True)
+    w_near: float = opt(0.0, "goals=p2p: reward of each step that counts towards a goal (keypoints within 1.5 x the "
+                        "tolerance; hold_steps of them reach it). Play2Perfect: 100, half a metre of its progress reward",
+                        min=0.0, bitwise=True)
+    reward: str = opt("levels", "levels: every step pays for how good its state is (w_reach, w_lift, w_goal, w_bonus, w_far, "
+                      "w_act). changes: every step pays for what it changed, c_reach x metres the fingertips got closer to the "
+                      "tool (summed over the five), c_lift x the share of the goal height gained, c_goal x metres the "
+                      "keypoints got closer to the goal (moving back costs the same, holding still pays nothing). w_near and "
+                      "w_vel_arm, w_vel_hand count in both", choices=("levels", "changes"), bitwise=True)
+    c_reach: float = opt(50.0, "reward=changes: per metre and fingertip (Play2Perfect's 50)", min=0.0, bitwise=True)
+    c_lift: float = opt(100.0, "reward=changes: for the whole way from the table up to the goal's height", min=0.0, bitwise=True)
+    c_goal: float = opt(200.0, "reward=changes: per metre of mean keypoint distance (Play2Perfect's 200)", min=0.0, bitwise=True)
     w_act: float = opt(0.05, "penalty weight: mean squared action", bitwise=True)
+    # contact switches (engine with forest_engine.hscale, DK_HSCALE=1, for adapt)
+    adapt: int = opt(0, "adaptive steps: each substep also as this many shorter steps, kept where a contact starts "
+                     "or ends inside the substep (0 or 1: off; needs DK_HSCALE=1)", min=0, bitwise=True)
+    jump: int = opt(0, "switch-time term: order of the gap polynomial over the last substeps that dates each contact "
+                    "switch; the gradient then also moves the switch (0: off; 1 linear; 2; 3 cubic)", min=0,
+                    bitwise=True)
+    jump_vmin: float = opt(0.02, "switch-time term: floor on the gap's rate of change, m/s (grazing contacts)",
+                           bitwise=True)
+    jump_match: float = opt(0.004, "switch-time term: a contact of the previous substep within this distance on the "
+                            "same pair is the same contact, m", bitwise=True)
+    jump_scale: float = opt(1.0, "switch-time term: weight of the term in the gradient", bitwise=True)
+    jump_local: bool = opt(False, "switch-time term: date each switch from the gap's exact second-order Taylor at the "
+                           "contact (first and second time derivatives through forward kinematics, along the motion "
+                           "with the substep's velocity and acceleration) instead of the polynomial through past "
+                           "substep starts (needs jump >= 1)", bitwise=True)
+    jump_fine: int = opt(0, "switch-time term: date each switch by re-simulating the substep before it in this many "
+                         "fine steps (the switch's time from the first fine step that has the new contact pattern, "
+                         "its gradient from the gap model; 0: off; needs jump >= 1 and DK_HSCALE=1)", min=0,
+                         bitwise=True)
+    jump_onset: bool = opt(False, "switch-time term: only contacts that start (a release has no force jump, so no "
+                           "correction)", bitwise=True)
+    jump_exact: bool = opt(False, "switch-time term, the exact saltation form at contact onsets only: the force jump "
+                           "is the force the contact has at gap zero (the detected force with its spring part removed: "
+                           "times |g'| / (|g'| + k/b |r|), k and b from the pair's solref and solimp, r the detected "
+                           "penetration), no correction at releases, and no floor on the gap rate beyond 1e-4 m/s "
+                           "(the onset force goes to zero with the closing speed, so the product stays bounded)",
+                           bitwise=True)
+    jump_value: bool = opt(False, "switch-time term with a value: the contact acts from its dated start instead of "
+                           "from the next substep start (its force times the missed time is added to the object's "
+                           "velocity; ended contacts, unless jump_onset, have the extra time removed). Changes the "
+                           "simulation: the outcome becomes continuous across the switch, and the gradient of the "
+                           "dated time comes from autodiff (event-time correction as in DiffTaichi's time-of-impact "
+                           "fix)", bitwise=True)
+    split: int = opt(0, "event-split substeps: a substep in which a contact of the object starts or ends is redone "
+                     "as two steps that meet at the switch (the earliest one of the world), dated by the gap line "
+                     "between the substep's ends and refined by split - 1 regula-falsi re-simulations; the split time "
+                     "is differentiable (the engine call's step length gets a derivative). 0: off (needs DK_HSCALE=1)",
+                     min=0, bitwise=True)
+    obj_solimp: str = opt("", "solimp of every contact of the object (the object geom gets priority 1), e.g. "
+                          "'0,0.95,0.001,0.5,2' (commas or spaces): d0 = 0 removes the force jump at contact onset "
+                          "(empty: the model's)",
+                          bitwise=True)
+    obj_solref: str = opt("", "solref of every contact of the object (with priority 1, like obj_solimp), e.g. "
+                          "'0.0134,1': time constant (s, at least 2 physics substeps) and damping ratio (empty: the "
+                          "model's, 0.02 and 1)", bitwise=True)
+    memory: int = opt(0, "> 0: an LSTM of this many units in front of the actor's MLP (Play2Perfect: 1024); needs the "
+                         "learner copy with bptt/nablapo_patches/memory.patch", min=0, bitwise=True)
+    obs_objvel: bool = opt(False, "obs_set=p2p: the object's linear and angular velocity at the end of the observation "
+                                  "(actor and critic)", bitwise=True)
+    delay_act: int = opt(0, "the simulator gets the policy's action 0 to this many control steps late, drawn anew for every "
+                            "world and step (Play2Perfect: 2, i.e. action_delay_max = 3 queue entries)", min=0, bitwise=True)
+    delay_obs: int = opt(0, "the policy's whole observation is 0 to this many control steps old, drawn the same way "
+                            "(Play2Perfect: 2). The critic and the reward always have the true state", min=0, bitwise=True)
+    delay_obj: int = opt(0, "the object pose in the policy's observation is 0 to this many control steps old, on top of "
+                            "delay_obs (Play2Perfect: 9)", min=0, bitwise=True)
+    noise_obj_pos: float = opt(0.0, "the object position in the policy's observation: normal noise of this standard "
+                                    "deviation per axis, m, new at every step (Play2Perfect: 0.01)", min=0.0, bitwise=True)
+    noise_obj_rot: float = opt(0.0, "the object rotation in the policy's observation: turned about a random axis by an angle "
+                                    "uniform within +- this, degrees, new at every step (Play2Perfect: 5)", min=0.0, bitwise=True)
+    calls: bool = opt(False, "one engine call per substep (as adapt and jump do), for their overhead", bitwise=True)
+
+
+def lstm_obs(o, units):
+    """The observation layout of a recurrent actor: the memory [h, c] takes the goal's place."""
+    mem = (Segment("memory", 2 * units, 1.0, 0.0, "the LSTM's hidden and cell state"),)
+    return ObsLayout(o.history, o.history_len, mem, 0, o.critic, actor_norm=o.actor_norm, current=o.current)
 
 
 class HandEnv(BenchEnv):
@@ -79,6 +272,140 @@ class HandEnv(BenchEnv):
     predicted state, the fingertip contact flags are not predicted (kept); nothing ends an imagined episode."""
 
     wm_ctx_dim = 8
+
+    def __init__(self, task, cfg):
+        super().__init__(task, cfg)
+        if cfg.critic_extra == "objvel":
+            # nablapo's trainer copies the critic's normaliser into the mlp actor (trainer.py: "the mlp actor reads
+            # the critic normaliser's statistics"), so a critic input wider than the actor's fails there (job 4197271)
+            raise NotImplementedError("task.critic_extra=objvel: needs a learner that keeps the actor's and the "
+                                      "critic's normalisers apart; nablapo e5ff5c1 shares them")
+            o = self.obs
+            extra = (Segment("obj_vel", 6, 1.0, 0.0, "the object's linear and angular velocity (critic only)"),)
+            self.obs = ObsLayout(o.history, o.history_len, o.goal, o.decoder_tail, o.critic + extra,
+                                 actor_norm=o.actor_norm, current=o.current)
+        self.mem_dim = 2 * cfg.memory
+        if cfg.memory:
+            self.obs = lstm_obs(self.obs, cfg.memory)
+        self.late = any((cfg.delay_act, cfg.delay_obs, cfg.delay_obj, cfg.noise_obj_pos, cfg.noise_obj_rot))
+        assert not self.late or cfg.goals == "p2p", "task.delay_*, noise_obj_*: need task.goals=p2p (the world's seed)"
+
+    # ---- task.memory: the actor's LSTM state travels with the environment's state (aux["mem"], zero at an episode's
+    # start), so windows, replay and evaluators carry it like any other state; the policy's action is [command, new
+    # memory] and the simulator sees the command only
+    def batch_reset(self, key, n):
+        s = super().batch_reset(key, n)
+        if self.late:
+            s = self._late_reset(s)
+        return self._with_mem(s, jnp.zeros((n, self.mem_dim))) if self.mem_dim else s
+
+    def _with_mem(self, s, mem):
+        return self._with_aux(s, {"mem": mem})
+
+    def _with_aux(self, s, new):
+        ts = s.ts._replace(aux={**s.ts.aux, **new})
+        return s._replace(ts=self.task._attach(ts, s.ts) if getattr(s.ts, "_frames", None) is not None else ts)
+
+    # ---- task.delay_*, noise_obj_*: Play2Perfect's queues (upstream obs_utils._sample_delay, action_utils): the last
+    # object poses (lq_pose), noisy observations (lq_obs) and actions (lq_act), newest first, travel in aux; lq_n counts the
+    # episode's steps. Lags and noise follow from the world's seed and lq_n, so a stored state always shows the same.
+    LATE = ("lq_pose", "lq_obs", "lq_act", "lq_n")
+
+    def _late_draws(self, aux):
+        """This step's lags (B,) of the action, the observation and the object pose, position noise (B, 3), rotation
+        noise as a quaternion (B, 4)."""
+        import jax
+        c, f32 = self.cfg, jnp.float32
+
+        def draw(seed, k):
+            key = jax.random.fold_in(jax.random.fold_in(jax.random.PRNGKey(29), seed.astype(jnp.uint32)), k.astype(jnp.uint32))
+            k = jax.random.split(key, 6)
+            lag = [jax.random.randint(k[i], (), 0, m + 1) for i, m in enumerate((c.delay_act, c.delay_obs, c.delay_obj))]
+            ax = jax.random.normal(k[4], (3,), f32)
+            half = 0.5 * np.pi / 180.0 * c.noise_obj_rot * jax.random.uniform(k[5], (), f32, -1.0, 1.0)
+            q = jnp.concatenate([jnp.cos(half)[None], jnp.sin(half) * ax / jnp.sqrt(jnp.sum(ax * ax) + 1e-12)])
+            return (*lag, c.noise_obj_pos * jax.random.normal(k[3], (3,), f32), q)
+        return jax.vmap(draw)(aux["gseed"], aux["lq_n"])
+
+    def _late_obs(self, ts, pose_q, draws):
+        """The observation of state ts with a pose of the queue pose_q (B, K, 7), late and noisy."""
+        from .env import quat_mul
+        _, _, lag, dp, dq = draws
+        p = pose_q[jnp.arange(lag.shape[0]), lag]
+        quat = quat_mul(dq, p[:, 3:] / jnp.linalg.norm(p[:, 3:], axis=-1, keepdims=True))
+        return self.task.obs_seen(ts, jnp.concatenate([p[:, :3] + dp, quat], -1))
+
+    def _pose(self, ts):
+        a = self.task.spec.consts(self.task)["L"]["obj_q"]
+        return ts.qpos[:, a:a + 7]
+
+    def _late_reset(self, s):
+        c, B = self.cfg, s.ts.qpos.shape[0]
+        n = jnp.zeros((B,), jnp.float32)
+        pq = jnp.repeat(self._pose(s.ts)[:, None], c.delay_obj + 1, 1)
+        o = self._late_obs(s.ts, pq, self._late_draws({**s.ts.aux, "lq_n": n}))
+        return self._with_aux(s, {"lq_pose": pq, "lq_obs": jnp.repeat(o[:, None], c.delay_obs + 1, 1),
+                                  "lq_act": jnp.zeros((B, c.delay_act + 1, self.action_dim)), "lq_n": n})
+
+    def _late_act(self, aux, action):
+        """(the action the simulator gets, the new queue); at an episode's first step the queue holds that action."""
+        a = action[..., :self.action_dim]
+        q = jnp.concatenate([a[:, None], aux["lq_act"][:, :-1]], 1)
+        q = jnp.where((aux["lq_n"] == 0)[:, None, None], a[:, None], q)
+        return q[jnp.arange(a.shape[0]), self._late_draws(aux)[0]], q
+
+    def _late_step(self, s, aux, aq):
+        n = aux["lq_n"] + 1.0
+        pq = jnp.concatenate([self._pose(s.ts)[:, None], aux["lq_pose"][:, :-1]], 1)
+        o = self._late_obs(s.ts, pq, self._late_draws({**s.ts.aux, "lq_n": n}))
+        return self._with_aux(s, {"lq_pose": pq, "lq_obs": jnp.concatenate([o[:, None], aux["lq_obs"][:, :-1]], 1),
+                                  "lq_act": aq, "lq_n": n})
+
+    def policy_obs(self, state, key=None):
+        if self.late:
+            aux = state.ts.aux
+            o = aux["lq_obs"][jnp.arange(aux["lq_n"].shape[0]), self._late_draws(aux)[1]]
+            g = jnp.zeros((o.shape[0], 0), o.dtype)
+        else:
+            o, g = super().policy_obs(state, key)
+        return (o, state.ts.aux["mem"]) if self.mem_dim else (o, g)
+
+    def applied(self, action):
+        return super().applied(action[..., :self.action_dim])
+
+    def batch_step(self, state, action):
+        if not self.mem_dim and not self.late:
+            return super().batch_step(state, action)
+        aux, own = state.ts.aux, ("mem",) + self.LATE
+        bare = state._replace(ts=state.ts._replace(aux={k: v for k, v in aux.items() if k not in own}))
+        if self.late:
+            act, aq = self._late_act(aux, action)
+            s = self._late_step(super().batch_step(bare, act), aux, aq)
+        else:
+            s = super().batch_step(bare, action)
+        return self._with_mem(s, action[..., self.action_dim:]) if self.mem_dim else s
+
+    def compact(self, state):
+        row = super().compact(state)
+        if self.mem_dim:                               # half precision in the replay
+            row = {**row, "aux": {**row["aux"], "mem": row["aux"]["mem"].astype(jnp.bfloat16)}}
+        if self.late:
+            row = {**row, "aux": {**row["aux"], **{k: row["aux"][k].astype(jnp.float16) for k in self.LATE[:3]}}}
+        return row
+
+    def restore(self, row):
+        s = super().restore(row)
+        if self.late:
+            s = self._with_aux(s, {k: s.ts.aux[k].astype(jnp.float32) for k in self.LATE[:3]})
+        return self._with_mem(s, s.ts.aux["mem"].astype(jnp.float32)) if self.mem_dim else s
+
+    def critic_obs(self, state):
+        import jax.numpy as jnp
+        o = self.task.obs(state.ts)
+        if self.cfg.critic_extra == "none":
+            return o
+        ov, v = self.task.spec.consts(self.task)["L"]["obj_v"], state.ts.qvel
+        return jnp.concatenate([o, v[:, ov:ov + 3], 0.1 * v[:, ov + 3:ov + 6]], -1)
 
     def wm_ctx(self, state):
         """The cube's horizontal position and the first two columns of its rotation, in the world frame. The
@@ -99,6 +426,13 @@ class HandEnv(BenchEnv):
 
     def _targets(self, state, action):
         return self.task.targets(state.ts, self.applied(action))
+
+    def truncated(self, state):
+        """goals=p2p: also 10 s after the last goal reached (Play2Perfect zeroes its episode counter on each goal)."""
+        out = state.ts.t >= self.time_limit
+        if self.cfg.goals == "p2p":
+            out = out | (state.ts.aux["since"] >= round(10.0 / self.cfg.control_dt))
+        return out
 
     def wm_action(self, state, action):
         import jax.numpy as jnp
@@ -121,7 +455,7 @@ class HandEnv(BenchEnv):
 class HandplayTask(BenchTask):
     name = "handplay"
     Config = HandplayConfig
-    actor_family = "mlp"
+    actor_family = property(lambda self: "lstm" if self.cfg.memory else "mlp")
     reward_terms = (Term("reach"), Term("lift"), Term("goal"), Term("bonus"), Term("act"))
     termination_terms = (Term("terminated", help="the cube left the workspace"),)
     dr_terms = ()
@@ -136,13 +470,21 @@ class HandplayTask(BenchTask):
         return self._task
 
     def build(self, ctx):
+        if self.cfg.value_grad != 1.0:
+            install_value_grad(float(self.cfg.value_grad))
         task = self.make_task()
         env = HandEnv(task, self.cfg)
         info = task.info if isinstance(task.info, dict) else {}
         rec = {"physics": {"backend": "engine", "engine": str(info.get("engine")), "version": str(info.get("version"))},
                "env": "handplay-cube", "obs_dim": task.obs_dim, "action_dim": task.nu,
                "iterations": task.iterations, "pairs": int(task.model.npair)}
-        return Built(env=env, space=SamplerSpace("env", 0), record=rec, batch_sizes=tuple(ctx["batch_sizes"]))
+        pol = None
+        if self.cfg.remat_names:
+            import jax
+            from nablaengine.jax_ffi import REMAT_NAMES
+            pol = jax.checkpoint_policies.save_only_these_names(*REMAT_NAMES)
+        return Built(env=env, space=SamplerSpace("env", 0), record=rec, batch_sizes=tuple(ctx["batch_sizes"]),
+                     remat_policy=pol)
 
     def library(self):
         return None
@@ -152,9 +494,30 @@ class HandplayTask(BenchTask):
 
     def evaluator(self, protocol, ctx):
         env = ctx.get("env") or self.make_env()
+        if str(protocol.get("scenario", "")).startswith("p2p_chain"):
+            return ChainEvaluator(self, env, protocol, ctx["actor_spec"])
         if protocol.get("physics", "engine") == "mujoco":
+            assert not self.cfg.memory and not env.late, "the MuJoCo evaluator carries neither the LSTM's memory nor delays"
             return MujocoEvaluator(self, env, protocol, ctx["actor_spec"])
         return EngineEvaluator(self, env, protocol, ctx["actor_spec"])
+
+
+def install_value_grad(w):
+    """Scale the gradient that the trainer's window takes through the critic by w (task.value_grad). The trainer
+    builds its window with nablapo.core.trainer.make_window; the critic it is handed is wrapped so that its output
+    keeps its value and passes w times its gradient."""
+    import jax
+    from nablapo.core import trainer
+    orig = getattr(trainer.make_window, "_orig", trainer.make_window)
+
+    def make_window(env, cfg, gamma, actor_fns, critic_apply, *args, **kw):
+        def scaled(critic, x):
+            v = critic_apply(critic, x)
+            return w * v + (1.0 - w) * jax.lax.stop_gradient(v)
+        print(f"handplay: critic gradient in the actor's window scaled by {w}", flush=True)
+        return orig(env, cfg, gamma, actor_fns, scaled, *args, **kw)
+    make_window._orig = orig
+    trainer.make_window = make_window
 
 
 def _actor(actor_spec, protocol):
@@ -162,8 +525,9 @@ def _actor(actor_spec, protocol):
     return actor_net.make(dataclasses.replace(actor_spec, precision=protocol.get("precision", actor_spec.precision)))[0]
 
 
-def summary(m):
-    """Episode records (dict of (n,) arrays) to the result row."""
+def summary(m, pool=None):
+    """Episode records (dict of (n,) arrays) to the result row (pool: the spec's pool consts, for success per object
+    type and per distribution in place of per object)."""
     n = len(m["succ"])
     lifted = m["lifted"] > 0
     f = lambda x: float(np.mean(x))
@@ -175,7 +539,26 @@ def summary(m):
             "return_std": float(np.std(m["ret"])), "alive_frac": f(m["alive"]), "episodes": n,
             # several sizes: success per size, in the order of task.sizes
             **({f"success_obj{k}": f(m["succ"][m["oid"] == k]) for k in np.unique(m["oid"]).astype(int)}
-               if "oid" in m else {})}
+               if "oid" in m and pool is None else {}),
+            **(_pool_rows(m, pool) if pool is not None else {})}
+
+
+def _pool_rows(m, pool):
+    """Success and lift per Play2Perfect object type and distribution (pool objects of the episodes' oid)."""
+    from handplay import p2p_objects
+    oid = m["oid"].astype(int)
+    typ, dist, cyl = pool["P"]["type"][oid], pool["P"]["dist"][oid], pool["P"]["cyl"][oid]
+    out = {}
+    for k, t in enumerate(p2p_objects.TYPES):
+        if (typ == k).any():
+            out[f"success_{t}"] = float(np.mean(m["succ"][typ == k]))
+            out[f"lifted_{t}"] = float(np.mean(m["lifted"][typ == k] > 0))
+    for d in np.unique(dist):
+        out[f"success_dist{int(d)}"] = float(np.mean(m["succ"][dist == d]))
+    out["success_cyl_handle"] = float(np.mean(m["succ"][cyl])) if cyl.any() else None
+    out["success_box_handle"] = float(np.mean(m["succ"][~cyl])) if (~cyl).any() else None
+    out["objects_seen"] = int(len(np.unique(oid)))
+    return out
 
 
 class EngineEvaluator:
@@ -216,7 +599,8 @@ class EngineEvaluator:
 
     def evaluate(self, actor):
         import jax
-        return summary({k: np.asarray(v) for k, v in jax.device_get(self.fn(actor, self.key)).items()})
+        return summary({k: np.asarray(v) for k, v in jax.device_get(self.fn(actor, self.key)).items()},
+                       self.env.task.spec.consts(self.env.task)["pool"])
 
 
 class MujocoEvaluator:
@@ -235,7 +619,8 @@ class MujocoEvaluator:
         def policy(actor, s):
             o, g = env.policy_obs(s)
             a = act(actor, o, g)
-            return a, tk.targets(s.ts, env.applied(a))
+            tgt = tk.targets(s.ts, env.applied(a))
+            return a, tgt, tk.command(s.ts, tgt)
 
         @jax.jit
         def after(s, q, v, tgt, tipc, a):
@@ -261,8 +646,18 @@ class MujocoEvaluator:
         c = tk.spec.consts(tk)
         ob, tips = c["L"]["obj_body"], c["L"]["tip_bodies"]
         s = jax.jit(lambda k: env.batch_reset(k, n))(self.key)
-        # several sizes: each world on the copy of the model with its box
-        ms = [m] * n if c["models"] is None else [c["models"][int(k)] for k in np.asarray(s.ts.aux["oid"])]
+        # several sizes: each world on the copy of the model with its box; pool objects: with its object
+        if c["pool"] is not None:
+            from handplay import scene as _scene
+            cache = c["pool"]["cache"]
+            for k in np.unique(np.asarray(s.ts.aux["oid"]).astype(int)):
+                if int(k) not in cache:
+                    cache[int(k)] = _scene.p2p_model(m, c["pool"]["P"], int(k))
+            ms = [cache[int(k)] for k in np.asarray(s.ts.aux["oid"]).astype(int)]
+        elif c["models"] is None:
+            ms = [m] * n
+        else:
+            ms = [c["models"][int(k)] for k in np.asarray(s.ts.aux["oid"])]
         datas = [mujoco.MjData(mi) for mi in ms]
         q, v = np.array(s.ts.qpos, np.float64), np.array(s.ts.qvel, np.float64)
         for i, d in enumerate(datas):
@@ -270,8 +665,8 @@ class MujocoEvaluator:
         ret, alive, tsum = np.zeros(n), np.ones(n, bool), np.zeros(n)
         f6 = np.zeros(6)
         for _ in range(env.time_limit):
-            a, tgt = self.policy(actor, s)
-            u = np.asarray(tgt, np.float64)
+            a, tgt, u = self.policy(actor, s)
+            u = np.asarray(u, np.float64)
             tipc = np.zeros((n, 5), np.float32)
             for i, d in enumerate(datas):
                 d.ctrl[:] = u[i]
@@ -295,4 +690,132 @@ class MujocoEvaluator:
         return summary(dict(succ=a["succ"], lifted=a["lifted"], regrasp=a["regrasp"], kp_end=kp, pos_end=pos,
                             rot_end=rot, z_end=z, z_lift=a["rest_z"] + 0.03, ret=ret,
                             alive=alive.astype(np.float32), tips_mean=tsum / env.time_limit,
-                            **({"oid": a["oid"]} if "oid" in a else {})))
+                            **({"oid": a["oid"]} if "oid" in a else {})), c["pool"])
+
+
+class ChainEvaluator:
+    """Play2Perfect's play protocol in NablaEngine (upstream isaacsimenvs/tasks/play: reset_utils._reset_goal_pose,
+    goal_sampling, obs_utils, termination_utils), for policies of either learner to be scored alike:
+      - the first goal anywhere in P2P's target volume with a uniformly random orientation ("absolute");
+      - on each goal reached, the next one 10 cm per axis at most from the last (clamped to the volume) and turned by
+        up to 90 deg about a random axis ("delta");
+      - a goal is reached once the farthest of P2P's fixed-size keypoints (run with task.obj_kp_reward=fixed) has
+        been within keypoint_scale (1.5) x the tolerance of its goal for 10 control steps, counted in total, not in a
+        row (force_consecutive_near_goal_steps = False); the tolerance is pinned (P2P's eval_success_tolerance);
+      - the episode ends 10 s after the last goal reached (the timer restarts on each), at 50 goals, or when the
+        object leaves the workspace (P2P: falls below the table).
+    P2P's volume, x +-0.35, y +-0.2, z 0.6-0.95 in a frame with the robot at +y and the table top at z 0.53, becomes
+    x +-0.2 (towards the arm), y +-0.35, z 0.07-0.42 above the table top here. Starts are this task's (on the table),
+    not P2P's (dropped from 10 cm with a random orientation). One episode per world, run until all have ended."""
+
+    def __init__(self, task, env, protocol, actor_spec):
+        import math
+        import jax
+        import jax.numpy as jnp
+        from .env import mm, mv, norm, rodrigues
+        self.env, self.n = env, int(protocol.get("envs", 256))
+        self.key = jax.random.PRNGKey(int(protocol.get("seed", 1)))
+        self.names = ["handplay-p2pchain"]
+        act = _actor(actor_spec, protocol)
+        sp, tk, n, cfg = env.task.spec, env.task, self.n, task.cfg
+        assert not (sp.consts(tk)["pool"] or {}).get("kp_scaled", False), "run with --set task.obj_kp_reward=fixed"
+        dt = cfg.episode_s / env.time_limit
+        self.dt = dt
+        T = int(round(10.0 / dt))                      # P2P: 600 steps of 16.7 ms
+        K, need = 50, 10                               # max_consecutive_successes, success_steps
+        tol = float(protocol["scenario"].split(":")[1]) * 1.5      # scenario "p2p_chain:<tolerance m>"; keypoint_scale
+        cap = K * T
+        lo = jnp.asarray([-0.2, -0.35, 0.07], jnp.float32)
+        hi = jnp.asarray([0.2, 0.35, 0.42], jnp.float32)
+        dd, drot = 0.1, math.radians(90.0)
+
+        def quat_mat(q):                               # unit quaternions (w x y z) to rotation matrices
+            q = q / norm(q)[:, None]
+            w, x, y, z = q[:, 0], q[:, 1], q[:, 2], q[:, 3]
+            return jnp.stack([jnp.stack([1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)], -1),
+                              jnp.stack([2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)], -1),
+                              jnp.stack([2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)], -1)], -2)
+
+        def with_goal(a, gpos, Rg):
+            ko = sp.kp_world(tk, a["oid"]) if "oid" in a else None
+            gkp = (gpos[:, None, :] + mv(Rg[:, None], ko) if ko is not None
+                   else gpos[:, None, :] + mv(Rg[:, None], jnp.asarray(sp.consts(tk)["kp"])[None]))
+            return {**a, "goal_pos": gpos, "goal_R": Rg.reshape(-1, 9), "goal_kp": gkp.reshape(-1, 12)}
+
+        def set_aux(s, a):
+            return s._replace(ts=s.ts._replace(aux=a))
+
+        chained = cfg.goals == "p2p"                   # the env chains the goals itself: pin its tolerance, read its count
+
+        @jax.jit
+        def run(actor, key):
+            k0, k1, k2, key = jax.random.split(key, 4)
+            s = env.batch_reset(k0, n)
+            if chained:
+                s = set_aux(s, {**s.ts.aux, "tol": jnp.full((n,), tol / 1.5), "clk": jnp.full((n,), -1e9)})
+            else:
+                s = set_aux(s, with_goal(s.ts.aux, lo + (hi - lo) * jax.random.uniform(k1, (n, 3)),
+                                         quat_mat(jax.random.normal(k2, (n, 4)))))
+            z = jnp.zeros(n)
+            c0 = (s, key, z, z, z, jnp.zeros(n, bool), z - 1.0, z, jnp.int32(0))
+
+            def cond(c):
+                return (c[-1] < cap) & ~jnp.all(c[5])
+
+            def body(c):
+                s, key, goals, near, timer, done, t1, length, i = c
+                o, g = env.policy_obs(s)
+                s2 = env.batch_step(s, act(actor, o, g))
+                live = ~done
+                if chained:
+                    a = s2.ts.aux
+                    goals = jnp.where(live, a["goals"], goals)
+                    hit = live & (a["since"] == 0)
+                    t1 = jnp.where((t1 < 0) & hit, (i + 1) * dt, t1)
+                    end = live & (env.terminated(s2) | (a["since"] >= T) | (goals >= K))
+                    length = jnp.where(live, (i + 1) * dt, length)
+                    return (s2, key, goals, near, a["since"], done | end, t1, length, i + 1)
+                F = tk.frames(s2.ts)
+                _, dmax, _, _ = sp.errors(tk, s2.ts, F)
+                near = near + (dmax <= tol)
+                hit = (near >= need) & live
+                goals = goals + hit
+                t1 = jnp.where((t1 < 0) & hit, (i + 1) * dt, t1)
+                timer = jnp.where(hit, 0.0, timer + 1.0)
+                near = jnp.where(hit, 0.0, near)
+                key, ka, kb, kc = jax.random.split(key, 4)
+                a = s2.ts.aux
+                Rp = a["goal_R"].reshape(-1, 3, 3)
+                npos = jnp.clip(a["goal_pos"] + jax.random.uniform(ka, (n, 3), minval=-dd, maxval=dd), lo, hi)
+                ax = jax.random.normal(kb, (n, 3))
+                nR = mm(rodrigues(ax / norm(ax)[:, None], jax.random.uniform(kc, (n,), minval=-drot, maxval=drot)), Rp)
+                s2 = set_aux(s2, with_goal(a, jnp.where(hit[:, None], npos, a["goal_pos"]),
+                                           jnp.where(hit[:, None, None], nR, Rp)))
+                end = live & (env.terminated(s2) | (timer >= T) | (goals >= K))
+                length = jnp.where(live, (i + 1) * dt, length)
+                return (s2, key, goals, near, timer, done | end, t1, length, i + 1)
+
+            s, _, goals, _, _, done, t1, length, i = jax.lax.while_loop(cond, body, c0)
+            a = s.ts.aux
+            return dict(goals=goals, ended=done.astype(jnp.float32), t_first=t1, length=length,
+                        lifted=a["lifted"], steps=i, **({"oid": a["oid"]} if "oid" in a else {}))
+        self.fn = run
+
+    def evaluate(self, actor):
+        import jax
+        m = {k: np.asarray(v) for k, v in jax.device_get(self.fn(actor, self.key)).items()}
+        g = m["goals"]
+        f = lambda x: float(np.mean(x))
+        out = {"goals_per_episode": f(g), "goals_median": float(np.median(g)), "goals_max": float(np.max(g)),
+               "share_1_goal": f(g >= 1), "share_5_goals": f(g >= 5), "share_50_goals": f(g >= 50),
+               "first_goal_s": f(m["t_first"][g >= 1]) if (g >= 1).any() else None,
+               "episode_s": f(m["length"]), "lifted": f(m["lifted"] > 0), "ended": f(m["ended"]),
+               "steps": int(m["steps"]), "episodes": len(g), "goals_hist": np.bincount(g.astype(int)).tolist()}
+        pool = self.env.task.spec.consts(self.env.task)["pool"]
+        if pool is not None and "oid" in m:
+            from handplay import p2p_objects
+            typ = pool["P"]["type"][m["oid"].astype(int)]
+            for k, t in enumerate(p2p_objects.TYPES):
+                if (typ == k).any():
+                    out[f"goals_{t}"] = f(g[typ == k])
+        return out

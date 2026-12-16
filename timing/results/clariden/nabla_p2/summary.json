@@ -1,0 +1,87 @@
+{
+ "shnm_at4": {
+  "kind": "nabla",
+  "updates": 12,
+  "last_update": 130,
+  "update_s": 1.3634123802185059,
+  "env_steps_per_s": 95964.63709406553,
+  "stages_s": {},
+  "config": {
+   "num_envs": null,
+   "horizon": null,
+   "collector_envs": null
+  },
+  "rew_mean_last": 0.16212129592895508
+ },
+ "shnm_nsys": {
+  "kind": "nabla",
+  "updates": 5,
+  "last_update": 60,
+  "update_s": 1.346632719039917,
+  "env_steps_per_s": 95115.11971981934,
+  "stages_s": {
+   "actor_step": 1.297457,
+   "collector": 0.044286,
+   "critic": 0.014276,
+   "ema": 0.000503,
+   "sampler": 6.2e-05,
+   "stats": 0.000352,
+   "task_update": 1.1e-05
+  },
+  "config": {
+   "num_envs": null,
+   "horizon": null,
+   "collector_envs": null
+  },
+  "rew_mean_last": 0.1397416889667511
+ },
+ "shnm_plain": {
+  "kind": "nabla",
+  "updates": 16,
+  "last_update": 170,
+  "update_s": 1.3734805583953857,
+  "env_steps_per_s": 95256.91215883102,
+  "stages_s": {},
+  "config": {
+   "num_envs": null,
+   "horizon": null,
+   "collector_envs": null
+  },
+  "rew_mean_last": 0.1793886423110962
+ },
+ "shref_nsys": {
+  "kind": "nabla",
+  "updates": 5,
+  "last_update": 60,
+  "update_s": 0.23532629013061523,
+  "env_steps_per_s": 61595.491552145824,
+  "stages_s": {
+   "actor_step": 0.220428,
+   "critic": 0.009634,
+   "ema": 0.000858,
+   "sampler": 6.6e-05,
+   "stats": 0.000439,
+   "task_update": 9e-06
+  },
+  "config": {
+   "num_envs": null,
+   "horizon": null,
+   "collector_envs": null
+  },
+  "rew_mean_last": 0.14365263283252716
+ },
+ "shref_plain": {
+  "kind": "nabla",
+  "updates": 96,
+  "last_update": 970,
+  "update_s": 0.2442007064819336,
+  "env_steps_per_s": 66837.39671284046,
+  "stages_s": {},
+  "config": {
+   "num_envs": null,
+   "horizon": null,
+   "collector_envs": null
+  },
+  "rew_mean_last": 0.6106786131858826
+ }
+}

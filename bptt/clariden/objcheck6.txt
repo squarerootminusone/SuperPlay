@@ -1,0 +1,5 @@
+# GPU NAME DK_FP64 command: engine vs MuJoCo C, 50 iterations, float64 rows; tails split by equal contact counts
+0 c6_eraser 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/c6_eraser.json --dists 7 --per 24 --steps 45 --invweight per_world --grad 0
+1 c6_eraser_build 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/c6_eraser_build.json --dists 7 --per 24 --steps 45 --invweight model --mjinvw build --grad 0
+2 c6_cube 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/c6_cube.json --cube --per 2 --steps 45 --grad 0
+3 c6_all 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/c6_all.json --cyl 1 --per 4 --steps 45 --invweight per_world --grad 0
