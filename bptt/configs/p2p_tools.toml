@@ -11,6 +11,8 @@
 # the start (before: 0.9 m, level with the table, the solution farthest from the joint limits).
 # And since 16 Dec goals the arm can reach: none beyond 90% of its reach or with the tool in the table (Play2Perfect draws
 # such goals; rounds 1-4 and the bench page's clips had them).
+# Since the evening of 16 Dec: arm targets move at up to 1.0 rad/s (d_arm 0.02, before 0.003 = 0.15 rad/s), which
+# reached 17.3 goals per episode against 5.0 on Lyra (damping study, branch damping, 2 seeds).
 # bptt.toml plus timing/nabla_runs.sh's settings. Before: delta, 0.02, menagerie, 0, 0, positive, 1.0.
 techniques = []
 
@@ -34,7 +36,7 @@ goal_angle_max = 180
 objects = "p2p"
 invweight = "per_world_mass"
 finger_action = "absolute"
-d_arm = 0.003
+d_arm = 0.02
 arm_servo = "p2p"
 arm_damping_ratio = 0.8
 arm_damping_joints = 4
