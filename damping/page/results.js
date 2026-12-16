@@ -13,3 +13,9 @@ if ($('f12')) {
 leg('l12', LT.map(([k, c]) => [D.curves.find(r => r.key === k).name, c]));
 chart($('f12'), { w: 640, h: 300, x: { min: -2, max: 62, ticks: [0, 20, 40, 60], label: 'commands late by (ms)' }, y: { min: 0, max: yTop, ticks: [0, 3, 6, 9, 12, 15, 18].filter(v => v <= yTop), label: 'goals per episode' }, series: LT.map(([k, c]) => ({ name: D.curves.find(r => r.key === k).name, color: c, marks: true, pts: [0, 1, 2, 3].map(d => [20 * d, ...D.late[k][d]]) })) });
 }
+// ---- Figure 13: scored with Play2Perfect's delays and noise, trained without and with them
+if ($('f13') && D.p2p && D.p2p.length) {
+leg('l13', [['trained without delays', 'var(--mute)'], ['trained with delays', 'var(--ppo)']]);
+const M13 = Math.ceil(Math.max(...D.p2p.flatMap(r => r.vals)) + 1);
+bars($('f13'), { rows: D.p2p.map(r => ({ name: r.name, vals: r.vals, mean: r.mean, text: r.text, color: r.w ? 'var(--ppo)' : 'var(--mute)' })), max: M13, ticks: [0, 2, 4, 6, 8, 10, 12, 14].filter(v => v <= M13), label: 'goals per episode with Play2Perfect’s delays and noise', left: 330, w: 800 });
+}
