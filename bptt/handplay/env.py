@@ -166,6 +166,9 @@ class HandPlay(Spec):
         if ratio > 0 and self._kd is None:
             I = scene.arm_inertia(xml, 0.5 * (self.cfg.hand_z_lo + self.cfg.hand_z_hi))[0]
             self._kd = [round(float(2 * ratio * np.sqrt(k * i)), 4) for k, i in zip(scene.P2P_ARM_KP, np.diag(I))]
+            n = self.cfg.arm_damping_joints
+            assert n <= 7, "task.arm_damping_joints: the arm has 7 joints"
+            self._kd[n:] = scene.P2P_ARM_KD[n:]
         return scene.p2p_arm_servo(xml, self._kd)
 
     def notes(self, task):

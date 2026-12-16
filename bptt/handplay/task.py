@@ -76,6 +76,8 @@ class HandplayConfig(BenchConfig):
                                    "Play2Perfect's; inertia: the joint's diagonal entry of the mass matrix at the "
                                    "start pose, hand included, the other joints held (0: Play2Perfect's dampings)",
                                    min=0.0, bitwise=True)
+    arm_damping_joints: int = opt(7, "arm_damping_ratio > 0: the ratio holds for the first this many arm joints, "
+                                  "counted from the base; the others keep Play2Perfect's dampings", min=1, bitwise=True)
     w_vel_arm: float = opt(0.0, "penalty weight on the arm's joint speeds, per rad/s and joint and control step (a "
                            "smoothed absolute value, quadratic below 0.05 rad/s). Play2Perfect: 0.03 (its 'action "
                            "penalty' is this speed penalty). Counted in the reward term act", min=0.0, bitwise=True)
