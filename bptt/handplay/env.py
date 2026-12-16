@@ -533,11 +533,16 @@ class HandPlay(Spec):
         q = s.qpos[:, L["obj_q"] + 3:L["obj_q"] + 7]
         return q / jnp.linalg.norm(q, axis=-1, keepdims=True)
 
-    def obs(self, env, s, F):
+    def obs(self, env, s, F, seen=None):
+        """seen: (B, 7) position and quaternion (w x y z) of the object as the policy is told it (task.delay_obj, noise_obj_*)
+        in place of the true one."""
         c = self.consts(env)
         L = c["L"]
         hq, hv = jnp.asarray(L["hand_q"]), jnp.asarray(L["hand_v"])
         op, oR = self.obj_pose(env, F)
+        if seen is not None:
+            assert self.cfg.obs_set == "p2p" and not self.cfg.obs_objvel and not self.cfg.obj_kp_reward == "scaled"
+            op, oR = seen[:, :3], quat_mat(seen[:, 3:])
         palm = F.site_xpos(L["palm_site"])
         ov = L["obj_v"]
         kp = self.obj_kp(env, F, s)
@@ -556,7 +561,7 @@ class HandPlay(Spec):
                     # palm_rot, object_rot (quaternions x y z w, as P2P's), fingertip_pos_rel_palm
                     "p2p_targets": s.aux["tgt"], "p2p_palm_pos": palm,
                     "p2p_palm_rot": self._palm_quat(c, F.site_xmat(L["palm_site"]))[:, [1, 2, 3, 0]],   # x y z w, as P2P
-                    "p2p_obj_rot": self._obj_quat(L, s, oR)[:, [1, 2, 3, 0]],
+                    "p2p_obj_rot": (self._obj_quat(L, s, oR) if seen is None else seen[:, 3:])[:, [1, 2, 3, 0]],
                     "p2p_tips_palm": (self.tips(env, F) - palm[:, None, :]).reshape(-1, 15)}
         if c["pool"] is not None and self.cfg.obs_set == "p2p":   # exactly Play2Perfect's actor list (ObsCfg.obs_list)
             vel = ({"object_vel": jnp.concatenate([s.qvel[:, ov:ov + 3], 0.1 * s.qvel[:, ov + 3:ov + 6]], -1)}
@@ -635,6 +640,11 @@ class HandTask(EngineTask):
 
     def clamp(self, action):
         return jnp.clip(action, -1.0, 1.0)
+
+    def obs_seen(self, state, seen):
+        """The observation vector with the object's pose replaced by seen (HandPlay.obs)."""
+        d = self.spec.obs(self, state, self.frames(state), seen=seen)
+        return jnp.concatenate([v.reshape(v.shape[0], -1) for v in d.values()], -1)
 
     def targets(self, state, action):
         c = self.spec.consts(self)
