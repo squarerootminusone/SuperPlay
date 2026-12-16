@@ -131,7 +131,7 @@ def _advance(p, s, u):
 
 
 # ---------------------------------------------------------------- a demonstrator that moves alike on every servo
-WR = 14.0                                              # reference model's natural frequency (critically damped)
+# p.wr: the reference model's natural frequency (critically damped); 14 by default, lower for a gentle demonstrator
 
 
 def expert(p, s, ref):
@@ -143,7 +143,7 @@ def expert(p, s, ref):
 
     def f(c, _):
         qr, vr = c
-        ar = WR ** 2 * (qg - qr) - 2 * WR * vr
+        ar = p["wr"] ** 2 * (qg - qr) - 2 * p["wr"] * vr
         vr = vr + h / 4 * ar
         return (qr + h / 4 * vr, vr), ar
     (qr2, vr2), ar = jax.lax.scan(f, (qr, vr), None, length=4)
