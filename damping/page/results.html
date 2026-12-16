@@ -1,0 +1,8 @@
+<h3>What happened</h3>
+<figure class="wide"><div id="f10"></div>
+<figcaption>Figure 10. Goals per episode at the end of training, three seeds per setup. Dots are the seeds. The dashed line is the default. Every run had about 9,200 policy updates on the same tools and goals.</figcaption></figure>
+<p>The speed limits decide the outcome. With limits computed from the goals the policies reach %%r_capfit%% goals per episode, against %%r_default%% for the default, and the worst seed is far above the best seed of every setup that keeps the old limit. Adding the fitted gains and torque limits gives %%r_fit%%, which is the same within the spread of the seeds.</p>
+<p>At the old speed limit the servo still matters, but less. Play2Perfect's gains give %%r_p2pgain%% goals and the plain damping fix gives %%r_default%%. A stiff servo lands at the same place as the fix. Feed-forward adds about one goal. Keeping the damping ratio constant over poses and tools gave %%r_modal%%, which is too close to the default to call a gain. A stiffness chosen by the policy gave %%r_span%%, below the default. Faster fingers gave %%r_ema25%%, and one of the three seeds carries most of that difference.</p>
+<figure><div class="leg" id="l11"></div><div id="f11"></div>
+<figcaption>Figure 11. Learning curves, mean of three seeds.</figcaption></figure>
+<p>The gradient through the simulator pointed the same way before any of these trainings finished. With a trained policy held fixed, it pushed all seven speed limits up, and on joints 1 to 4, where stiffness was tuned as well, the push on the speed limit was 1.4 to 7 times as strong for the same relative change. The tuned servo has about twice the stiffness and a damping ratio of 0.78 on the first joint.</p>
