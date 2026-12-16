@@ -1,7 +1,7 @@
 
 // ---- Figure 10: final scores
 const hue = { default: '#333333', capfit: 'var(--ppo)', fit: 'var(--bc)', p2pgain: 'var(--bptt)' };
-bars($('f10'), { rows: D.runs.map(r => ({ name: r.name, vals: r.vals, mean: r.mean, color: r.key === 'default' ? '#777' : 'var(--mute)', note: r.desc })), max: Math.ceil(Math.max(...D.runs.flatMap(r => r.vals)) + 1), ticks: [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20].filter(v => v <= Math.max(...D.runs.flatMap(r => r.vals)) + 1), label: 'goals per episode', left: 270, w: 760, ref: D.runs.find(r => r.key === 'default').mean });
+bars($('f10'), { rows: D.runs.map(r => ({ name: r.name, vals: r.vals, mean: r.mean, text: r.mean.toFixed(1), color: r.key === 'default' ? '#777' : 'var(--mute)', note: r.desc })), max: Math.ceil(Math.max(...D.runs.flatMap(r => r.vals)) + 1), ticks: [0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20].filter(v => v <= Math.max(...D.runs.flatMap(r => r.vals)) + 1), label: 'goals per episode', left: 270, w: 760, ref: D.runs.find(r => r.key === 'default').mean });
 // ---- Figure 11: learning curves
 const LC = [['capfit', 'var(--ppo)'], ['ff08', 'var(--bc)'], ['default', '#4a4a4a'], ['p2pgain', 'var(--bptt)']];
 leg('l11', LC.map(([k, c]) => [D.curves.find(r => r.key === k).name, c]));
