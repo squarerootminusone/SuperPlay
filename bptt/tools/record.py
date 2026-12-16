@@ -188,7 +188,7 @@ def export(a):
     out = Path(a.out)
     rp = out / "replay"
     rp.mkdir(exist_ok=True)
-    z = np.load(out / "record.npz")
+    z = dict(np.load(out / "record.npz"))              # (once: the archive would decompress an array at each access)
     meta = json.loads((out / "record.json").read_text())
     m0 = mujoco.MjModel.from_binary_path(str(out / "model.mjb"))
     mv = mujoco.MjModel.from_binary_path(str(out / "model_vis.mjb"))
