@@ -69,7 +69,7 @@ arm() {  # arm GPU NAME LEARNER CHANGES MODE MIN
   local out=$RUN/$nm t0=$SECONDS
   rm -rf $out
   echo "arm $nm gpu $g start $(date +%T) learner=$lr changes=[$ch] mode=$mode min=$min"
-  env "${unsets[@]}" CUDA_VISIBLE_DEVICES=$g "${envs[@]}" timeout --kill-after=30 $(python -c "print(int($min * 60 + 900))") \
+  env "${unsets[@]}" CUDA_VISIBLE_DEVICES=$g "${envs[@]}" timeout --kill-after=30 $(python -c "print(int($min * 90 + 900))") \
     "${pre[@]}" nablapo-train ${CONFIG:-configs/bptt.toml} --out $out \
     --set run.hours=$(python -c "print($min / 60)") $TASK $COMMON "${sets[@]}" > $out.log 2>&1 < /dev/null
   echo "arm $nm gpu $g rc=$? $((SECONDS - t0)) s $(date +%T) $(grep -m1 'compiled the update' $out.log)"
