@@ -246,7 +246,7 @@ def roll(x, trace=False):
     kt = np.linspace(0, n - 1, KNOTS)
     X = np.stack([np.interp(np.arange(n), kt, x[:, j]) for j in range(11)], 1)
     z, touch, dist, rel, vj, pv, tr = [], [], [], [], 0.0, [], []
-    t_wall, t_table, gap, away, px, near = None, None, 1.0, 1.0, [], []
+    t_wall, t_table, gap, away, px, near, tab = None, None, 1.0, 1.0, [], [], []
     for k in range(n):
         tgt = np.clip(tgt + np.clip(X[k, :7], -1, 1) * vmax * DT, lo, hi)
         f = c["ema"] * fingers(m, L, np.asarray(c["start"]["cup"]) + X[k, 7:]) + (1 - c["ema"]) * f
@@ -255,6 +255,7 @@ def roll(x, trace=False):
         for _ in range(5):
             mujoco.mj_step(m, d, 2)
             z.append(d.qpos[oq + 2])
+            tab.append(on(d, W["tab_g"]))
             near.append(np.linalg.norm(d.qpos[oq:oq + 3] - d.site_xpos[site]))   # (the site lags mj_step by one substep)
             touch.append(in_hand(m, d))
             if c.get("wall"):
@@ -314,7 +315,11 @@ def roll(x, trace=False):
     elif c["goal"] == "max":
         r["score"] = h - 0.2 * max(0.0, float(np.mean(dist)) - 1.0)
     else:
-        r["score"] = -10 * abs(h - c["goal"]) - 6 * miss(top) - 2 * min(r["dist_end"], 1.0) - 0.3 * min(r["speed_end"], 3) + (1.0 if r["caught"] else 0.0)
+        # a catch: the ball does not touch the table after its release, and the toss has about the asked height (jobs
+        # 42869987/8 scored without this: their "caught" tosses were balls dropped and picked up from the table)
+        r["table"] = bool(np.any(tab[a:]))
+        r["caught"] = bool(r["caught"] and not r["table"] and abs(h - c["goal"]) < 0.3 * c["goal"])
+        r["score"] = -3 * abs(h - c["goal"]) / c["goal"] - (1.0 if r["table"] else 0.0) - 6 * miss(top) - 2 * min(r["dist_end"], 1.0) - 0.3 * min(r["speed_end"], 3) + (1.0 if r["caught"] else 0.0)
     r["score"] -= 5 * max(0.0, vj - 1.0)                     # the joints themselves stay inside the rated speeds, not only
     # their targets (the servos overshoot while they catch up)
     return (r, tr) if trace else r
