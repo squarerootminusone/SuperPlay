@@ -1,5 +1,0 @@
-# check of round r15: one arm per setup for 2 minutes (CHECK=1)
-0 r15ff_s0 nm run.seed=0|eval.every=200|run.updates=9200|task.arm_d=0.00421,0.00504,0.00587,0.00816,0.01394,0.00891,0.01346|task.delay_act=2|task.delay_obs=2|task.delay_obj=9|task.noise_obj_pos=0.01|task.noise_obj_rot=5|task.p2p_rot_tol=15.0|task.arm_ff=0.8 bench 240
-1 r15one_s0 nm run.seed=0|eval.every=200|run.updates=9200|task.d_arm=0.02|task.delay_act=2|task.delay_obs=2|task.delay_obj=9|task.noise_obj_pos=0.01|task.noise_obj_rot=5|task.p2p_rot_tol=15.0|task.arm_ff=0.8 bench 240
-2 r15two_s0 nm run.seed=0|eval.every=200|run.updates=9200|task.d_arm=0.04|task.delay_act=2|task.delay_obs=2|task.delay_obj=9|task.noise_obj_pos=0.01|task.noise_obj_rot=5|task.p2p_rot_tol=15.0|task.arm_ff=0.8 bench 240
-3 r15two_s1 nm run.seed=1|eval.every=200|run.updates=9200|task.d_arm=0.04|task.delay_act=2|task.delay_obs=2|task.delay_obj=9|task.noise_obj_pos=0.01|task.noise_obj_rot=5|task.p2p_rot_tol=15.0|task.arm_ff=0.8 bench 240
