@@ -51,7 +51,8 @@ def one(d):
     jo = [j for j in range(m.njnt) if m.jnt_bodyid[j] == mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "obj")][0]
     qa = m.jnt_qposadr[jo]
     T = 1001
-    G, kp = z["goals"][:T], np.asarray(z["kpts"], float)
+    G, kp = z["goals"][:T], np.asarray(z["kpts"], float)            # each array read once: every z[...] decompresses it again
+    km, kpm = z["kpmax"][:T], z["kp"][:T]
     p, R = z["qpos"][:T, :, qa:qa + 3].astype(float), quat_R(z["qpos"][:T, :, qa + 3:qa + 7].astype(float))
     gp, gR = z["goal_pos"][:T].astype(float), z["goal_R"][:T].reshape(T, -1, 3, 3).astype(float)
     ax, ang = axis_angle(np.swapaxes(R, -1, -2) @ gR)                  # missing turn in the tool frame
@@ -95,13 +96,13 @@ def one(d):
             if kind == "stall":
                 w = slice(a + 350, a + 500)
                 stalls.append((np.median(ang[w, e]), np.median(long[w, e]), np.median(100 * dk[w, e]), np.median(pull_cm[w, e]), np.median(pull_deg[w, e]),
-                               np.median(z["kpmax"][w, e]) * 100))
+                               np.median(km[w, e]) * 100))
             if kind == "reached":
                 for t in range(a + 1, c):
                     if 40 <= ang[t, e] <= 70:
-                        reached_steps.append((ang[t, e], long[t, e], 100 * dk[t, e], pull_cm[t, e], pull_deg[t, e], z["kpmax"][t, e] * 100))
+                        reached_steps.append((ang[t, e], long[t, e], 100 * dk[t, e], pull_cm[t, e], pull_deg[t, e], km[t, e] * 100))
     S = np.array([s[1:] for s in starts], float); K = np.array([s[0] for s in starts])
-    out = {"dir": d.name, "check_dkp_vs_recorded_cm": round(float(100 * np.abs(dk[:-1] - z["kp"][:T - 1]).max()), 4), "attempts": len(K), "share": {k: round(float((K == k).mean()), 3) for k in ("reached", "stall", "fall")}}
+    out = {"dir": d.name, "check_dkp_vs_recorded_cm": round(float(100 * np.abs(dk[:-1] - kpm[:T - 1]).max()), 4), "attempts": len(K), "share": {k: round(float((K == k).mean()), 3) for k in ("reached", "stall", "fall")}}
     tab = []
     for lo, hi in ((0, 30), (30, 60), (60, 90), (90, 180)):
         sel = (S[:, 0] >= lo) & (S[:, 0] < hi) & S[:, 5].astype(bool)
