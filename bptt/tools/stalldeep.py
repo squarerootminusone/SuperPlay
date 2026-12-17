@@ -40,7 +40,13 @@ class Probe:
         self.obj = bid("obj")
         self.tips = [bid(n) for n in TIPS]
         names = [mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, b) or "" for b in range(m.nbody)]
-        self.palm = next(b for b, n in enumerate(names) if "palm" in n)
+        def chain(x):                                  # x and its ancestors, deepest first
+            out = []
+            while x > 0:
+                out.append(x); x = m.body_parentid[x]
+            return out
+        common = set.intersection(*(set(chain(t)) for t in self.tips))
+        self.palm = next(x for x in chain(self.tips[0]) if x in common)          # deepest common ancestor of the tips
         self.hand = {b for b, n in enumerate(names) if n.startswith("rh_")}
         self.table = {0} | {b for b, n in enumerate(names) if "table" in n}
 
