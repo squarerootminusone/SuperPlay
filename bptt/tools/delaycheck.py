@@ -113,9 +113,10 @@ def main():
     res["all"] = dict(replay_err=float(e.max()), seen_finite=bool(np.isfinite(r["seen"]).all()), grad_finite=float(np.isfinite(g).mean()),
                       grad_zero_share=float((g == 0).mean()))
     L, no = res["lags"], res["noise"]
-    flat = lambda h: max(abs(x * len(h) - 1) for x in h)
+    flat = lambda h, n: max(abs(x * len(h) - 1) for x in h) / np.sqrt((len(h) - 1) / n)       # worst bin, standard errors
+    rows = (T - 12) * N
     ok = (L["unmatched_obs"] == L["unmatched_obj"] == L["unmatched_act"] == 0 and L["critic_true"] == 0
-          and flat(L["share_obs"]) < 0.1 and flat(L["share_act"]) < 0.1 and flat(L["share_obj"]) < 0.25
+          and flat(L["share_obs"], rows) < 4 and flat(L["share_act"], rows) < 4 and flat(L["share_obj"], L["moving_rows"]) < 4
           and all(abs(x / cfg.noise_obj_pos - 1) < 0.05 for x in no["pos_std"]) and abs(no["step_to_step_corr"]) < 0.05
           and no["rot_max_deg"] < cfg.noise_obj_rot + 0.05 and abs(no["rot_mean_deg"] / cfg.noise_obj_rot - 0.5) < 0.03
           and no["robot_fields"] < 1e-5 and res["all"]["replay_err"] < 2e-3 and res["all"]["seen_finite"]

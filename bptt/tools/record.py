@@ -79,7 +79,7 @@ def rollout(a):
             F = tk.frames(s.ts)
             kp, kpmax, pos, rot = sp.errors(tk, s.ts, F)
             x = s.ts
-            return s2, dict(qpos=x.qpos, qvel=x.qvel, ctrl=s2.ts.aux["tgt"], goal_pos=x.aux["goal_pos"],
+            return s2, dict(qpos=x.qpos, qvel=x.qvel, ctrl=tk.command(x, s2.ts.aux["tgt"]), goal_pos=x.aux["goal_pos"],
                             goal_R=x.aux["goal_R"], act=act_, rew=r, terms=jnp.stack([terms[k] for k in sorted(terms)], -1),
                             kp=kp, kpmax=kpmax, pos=pos, rot=rot, succ=x.aux["succ"], tipc=x.aux["tipc"].sum(-1),
                             goals=x.aux["goals"] if chain else x.aux["succ"])
@@ -188,7 +188,7 @@ def export(a):
     out = Path(a.out)
     rp = out / "replay"
     rp.mkdir(exist_ok=True)
-    z = np.load(out / "record.npz")
+    z = dict(np.load(out / "record.npz"))              # (once: the archive would decompress an array at each access)
     meta = json.loads((out / "record.json").read_text())
     m0 = mujoco.MjModel.from_binary_path(str(out / "model.mjb"))
     mv = mujoco.MjModel.from_binary_path(str(out / "model_vis.mjb"))

@@ -6,8 +6,20 @@
 # payment for reaching one (w_near) and a slope that reaches far goals (w_far); before: one goal per 4 s episode (round 1).
 # Since 16 Dec: damping ratio 0.8 on arm joints 1-4 (5-7 keep Play2Perfect's dampings: 0.8 on every joint made joint 7
 # rattle above 8 Hz in round 2) and critic weight 0.2. Rounds 2-4 ran with Play2Perfect's dampings and 0.1.
+# Also since 16 Dec: the real iiwa's torque limits (before: 300 N m on every joint) and Play2Perfect's 0.4 x 0.475 m table
+# (before: an endless plane), with its arm base 0.8 m from the centre and 0.53 m below the top, and its arm configuration at
+# the start (before: 0.9 m, level with the table, the solution farthest from the joint limits).
+# And since 16 Dec goals the arm can reach: none beyond 90% of its reach or with the tool in the table (Play2Perfect draws
+# such goals; rounds 1-4 and the bench page's clips had them).
 # Since the evening of 16 Dec: arm targets move at up to 1.0 rad/s (d_arm 0.02, before 0.003 = 0.15 rad/s), which
-# reached 17.3 goals per episode against 5.0 on Lyra (damping study, 2 seeds).
+# reached 17.3 goals per episode against 5.0 on Lyra (damping study, branch damping, 2 seeds).
+# Since 17 Dec: a speed limit per arm joint, computed from the goals, 0.21, 0.25, 0.29, 0.41, 0.70, 0.45, 0.67 rad/s (arm_d;
+# d_arm does nothing with it), 80% velocity feed-forward (arm_ff), and a goal counts only within 15 deg (p2p_rot_tol). Damping
+# study, 2 seeds: 14.2 goals per episode, and 11.1 with commands 40 ms late, where one limit of 1.0 rad/s keeps 0.4. The
+# study's runs had no angle limit, and scores with it do not compare with earlier ones.
+# Also since 17 Dec: friction 1.0 at the five fingertips and 0.5 on everything else (mu_tip, mu_rest; before 1.0 everywhere),
+# which gives every contact the value Play2Perfect's has. 4 h on Lyra, 2 seeds, goals in the first 20 s: 17.1 and 17.5, and
+# 16.4 and 18.6 at the old friction; policies trained at the old one 16.9 and 16.8 there, 13.3 and 13.5 here.
 # bptt.toml plus timing/nabla_runs.sh's settings. Before: delta, 0.02, menagerie, 0, 0, positive, 1.0.
 techniques = []
 
@@ -19,24 +31,35 @@ clamp_grad = "ste"
 iterations = 10
 arm = "iiwa14"
 hand = "sharpa"
-arm_x = -0.9
+arm_x = -0.8
+arm_z = -0.53
+arm_pose = "p2p"
 arm_table = true
+table = "p2p"
+mu_tip = 1.0
+mu_rest = 0.5
 timestep = 0.006666666666666667
 cone = "pyramidal"
 goal_angle_min = 0
 goal_angle_max = 180
 objects = "p2p"
-invweight = "per_world"
+invweight = "per_world_mass"
+obj_capsule = true  # round handles as capsules, as Play2Perfect imports them (replace_cylinders_with_capsules)
 finger_action = "absolute"
-d_arm = 0.02
+arm_d = "0.00421,0.00504,0.00587,0.00816,0.01394,0.00891,0.01346"
+arm_ff = 0.8
 arm_servo = "p2p"
 arm_damping_ratio = 0.8
 arm_damping_joints = 4
+arm_torque = "real"
 w_vel_arm = 0.03
 w_vel_hand = 0.003
 quat_sign = "continuous"
 value_grad = 0.2
 goals = "p2p"
+goal_reach = 0.99
+goal_clear = true
+p2p_rot_tol = 15.0
 obj_kp_reward = "fixed"
 episode_s = 120.0
 w_far = 2.0
@@ -123,4 +146,4 @@ log_every = 10
 
 [eval]
 protocol = "configs/eval_p2pchain_2cm.toml"
-every = 100
+every = 500

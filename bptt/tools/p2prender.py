@@ -66,7 +66,7 @@ def write_replay(rp, m, c, cl, poses, gpose, meta, goals=None):
     nul = [None] * T
     g = [int(x) for x in goals[:T]] if goals is not None else None
     info = dict(k=c, env=cl["env"], success=bool(g and g[-1] > 0), positions_only=True, frames=T, every=2, dt=dt,
-                goals=g, kind=cl.get("kind"),
+                goals=g, kind=cl.get("kind"), tool=cl.get("tool"),
                 offsets=dict(poses=offs[0], contacts=offs[1], cgeoms=offs[2], cstart=offs[3]), ncontacts=0,
                 rot_deg=[round(x, 2) for x in rot], kp_cm=nul, pos_cm=[round(x, 2) for x in pos], succ=[0] * T,
                 goal_pos=[[round(float(x), 5) for x in g[0]] for g in gpose],

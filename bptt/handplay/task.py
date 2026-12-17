@@ -51,6 +51,13 @@ class HandplayConfig(BenchConfig):
                        "keypoints_rel_goal, object_scales; the default) or all (the port's own fields, Play2Perfect's in its forms beside "
                        "them)", choices=("p2p", "all"), bitwise=True)
     obj_cyl: bool = opt(True, "objects: keep the cylinder-handle objects (else only cuboid handles)", bitwise=True)
+    obj_capsule: bool = opt(False, "objects: collide the round handles as capsules (radius and cylinder length as "
+                            "in the pool, so one diameter longer with round ends), as Play2Perfect's Isaac Lab import "
+                            "does (replace_cylinders_with_capsules=True); else as cylinders", bitwise=True)
+    remat_names: bool = opt(False, "with learner.window.remat: the window step keeps only the engine's named "
+                            "residuals (its tape, outputs and kinematics) for the backward and recomputes the "
+                            "rest (observations, rewards, networks); one stored array per name instead of "
+                            "every intermediate, i.e. far fewer copies per step", bitwise=True)
     obj_cuboids: bool = opt(False, "objects: add a 13th distribution of plain cuboids (not Play2Perfect's): full lengths "
                             "30-80 mm, no head, 0.1 kg each, obj_per_type of them", bitwise=True)
     obj_mass_scale: float = opt(1.0, "objects: every object's mass and moments of inertia times this", min=1e-3,
@@ -63,9 +70,21 @@ class HandplayConfig(BenchConfig):
                     choices=("shadow", "sharpa"), bitwise=True)
     arm_table: bool = opt(False, "the arm's links 3-7 touch the table (their collision spheres against the table "
                           "plane), so the arm cannot pass through it", bitwise=True)
+    table: str = opt("plane", "the table. plane: an endless plane. p2p: Play2Perfect's, 0.4 m towards the arm x 0.475 m "
+                     "sideways x 0.3 m thick, its top at the plane's height; an object can fall off, and the episode "
+                     "then ends 0.43 m below the top, as there", choices=("plane", "p2p"), bitwise=True)
     arm_x: float = opt(-1.1, "arm base position along x, m (the table centre is the origin)", bitwise=True)
     arm_z: float = opt(0.0, "arm base height above the table, m", bitwise=True)
     d_arm: float = opt(0.02, "arm joint target change per step at action 1, rad", bitwise=True)
+    arm_d: str = opt("", "the arm's target change per step at action 1 for each joint from the base, rad, comma separated, in "
+                         "place of d_arm (which then does nothing)", bitwise=True)
+    arm_ff: float = opt(0.0, "velocity feed-forward: the arm servo's damping acts on (joint speed - this x the target's "
+                        "speed) in place of the joint speed, by shifting the command the servo gets by this x "
+                        "damping / gain x target speed. 1 removes the lag of a steadily moving target (0: off)",
+                        min=0.0, bitwise=True)
+    arm_pose: str = opt("free", "the arm's configuration at the start, for the same palm pose. free: of several solutions the "
+                        "one farthest from the joint limits. p2p: the one next to Play2Perfect's start pose (its base is "
+                        "at arm_x = -0.8, arm_z = -0.53)", choices=("free", "p2p"), bitwise=True)
     reset_arm_noise: float = opt(0.05, "start: arm joint noise, rad", bitwise=True)
     arm_servo: str = opt("menagerie", "the arm's position servos. menagerie: the published iiwa 14 model's (gain 2000 "
                          "N m/rad, damping 200 N m s/rad on every joint, no torque limit). p2p: Play2Perfect's "
@@ -93,6 +112,9 @@ class HandplayConfig(BenchConfig):
     arm_gain_span: float = opt(1.0, "> 1: the policy sets the arm's stiffness each step, between 1/this and this times "
                                "its gains, with damping x sqrt of the same (constant damping ratio), through the "
                                "action entry of the hand scene's unused pad servo (1: off)", min=1.0, bitwise=True)
+    arm_torque: str = opt("p2p", "arm_servo = p2p: the arm's torque limits. p2p: Play2Perfect's 300 N m on every joint. "
+                          "real: the iiwa 14's rated 320, 320, 176, 176, 110, 40, 40 N m", choices=("p2p", "real"),
+                          bitwise=True)
     w_vel_arm: float = opt(0.0, "penalty weight on the arm's joint speeds, per rad/s and joint and control step (a "
                            "smoothed absolute value, quadratic below 0.05 rad/s). Play2Perfect: 0.03 (its 'action "
                            "penalty' is this speed penalty). Counted in the reward term act", min=0.0, bitwise=True)
@@ -111,6 +133,11 @@ class HandplayConfig(BenchConfig):
                             choices=("none", "objvel"), bitwise=True)
     mass: float = opt(0.1, "cube mass, kg", bitwise=True)
     mu: float = opt(1.0, "sliding friction of table and cube", bitwise=True)
+    mu_rest: float = opt(0.0, "> 0: sliding friction of everything but the fingertips (table, object, palm, other finger "
+                         "links, arm); 0: task.mu and the hand's own 1.0", min=0.0, bitwise=True)
+    mu_tip: float = opt(1.0, "mu_rest > 0: of the five fingertip links. A contact has the larger of its two values; "
+                        "Play2Perfect's 1.5 on tips and 0.5 elsewhere are averaged, which makes 1.0 at a fingertip", min=0.0,
+                        bitwise=True)
     self_collide: bool = opt(False, "hand parts collide with each other", bitwise=True)
     nativeccd: bool = opt(False, "MuJoCo's native CCD on in the scene (box-box by GJK/EPA); off: box-box by the "
                           "separating-axis routine, and MuJoCo C (the evaluator, the checks) collides cylinder pairs "
@@ -160,6 +187,13 @@ class HandplayConfig(BenchConfig):
                      "force during it, also the step that reaches it; the tolerance follows P2P's curriculum "
                      "(p2p_tol0 down to p2p_tol1, x 0.9 whenever finished episodes average p2p_cur_goals goals, at most "
                      "once per p2p_cur_s of simulated time), shared by the batch", choices=("", "p2p"), bitwise=True)
+    goal_reach: float = opt(0.0, "goals=p2p: only goals at most this far from the arm's shoulder, m (0: any). With a straight "
+                            "arm the centre of a held tool gets to about 1.10 m; 0.99 is 90% of that", min=0.0, bitwise=True)
+    goal_clear: bool = opt(False, "goals=p2p: only goals whose tool, turned as the goal asks, is nowhere below the table's "
+                           "height (Play2Perfect's rule allows up to 17 cm)", bitwise=True)
+    p2p_rot_tol: float = opt(0.0, "goals=p2p: a goal also needs the object's orientation within this angle of it, deg, at "
+                             "every step that counts towards reaching it and for w_near (0: no limit of its own; the "
+                             "keypoints alone allow 16 deg of tilt and 59 deg of roll at 2 cm)", min=0.0, bitwise=True)
     p2p_tol0: float = opt(0.02, "goals=p2p: the tolerance at the start of the curriculum, m", bitwise=True)
     p2p_tol1: float = opt(0.01, "goals=p2p: the curriculum's floor, m", bitwise=True)
     p2p_cur_goals: float = opt(3.0, "goals=p2p: goals per finished episode that tighten the tolerance", bitwise=True)
@@ -183,6 +217,25 @@ class HandplayConfig(BenchConfig):
     w_near: float = opt(0.0, "goals=p2p: reward of each step that counts towards a goal (keypoints within 1.5 x the "
                         "tolerance; hold_steps of them reach it). Play2Perfect: 100, half a metre of its progress reward",
                         min=0.0, bitwise=True)
+    reward: str = opt("levels", "levels: every step pays for how good its state is (w_reach, w_lift, w_goal, w_bonus, w_far, "
+                      "w_act). changes: every step pays for what it changed, c_reach x metres the fingertips got closer to the "
+                      "tool (summed over the five), c_lift x the share of the goal height gained, c_goal x metres the "
+                      "keypoints got closer to the goal (moving back costs the same, holding still pays nothing). w_near and "
+                      "w_vel_arm, w_vel_hand count in both", choices=("levels", "changes", "p2p"), bitwise=True)
+    p2p_rew_scale: float = opt(0.3, "reward=p2p: Play2Perfect's own reward (progress beyond the best so far, 300 for lifting, "
+                               "100 for each of the 10 steps that reach a goal) times this. 0.3 makes the last one our "
+                               "w_near of 30", min=0.0, bitwise=True)
+    near: str = opt("flat", "reward=levels: flat: each step that counts towards a goal pays w_near. curve: it pays w_near x "
+                    "c(mean keypoint distance), and every step near_steps x w_near x the change of c, so that coming closer "
+                    "pays, backing off costs as much and waiting pays nothing. c rises from 0 at near_from to 1 at near_full, "
+                    "ln(near_from / d) / ln(near_from / near_full) to the power near_pow", choices=("flat", "curve"), bitwise=True)
+    near_from: float = opt(0.05, "near=curve: m", bitwise=True)
+    near_full: float = opt(0.005, "near=curve: m", bitwise=True)
+    near_pow: float = opt(1.5, "near=curve: 1: the plain logarithm; above: flatter far away, steeper close", min=1.0, bitwise=True)
+    near_steps: float = opt(10.0, "near=curve: the weight of the change, in steps", min=0.0, bitwise=True)
+    c_reach: float = opt(50.0, "reward=changes: per metre and fingertip (Play2Perfect's 50)", min=0.0, bitwise=True)
+    c_lift: float = opt(100.0, "reward=changes: for the whole way from the table up to the goal's height", min=0.0, bitwise=True)
+    c_goal: float = opt(200.0, "reward=changes: per metre of mean keypoint distance (Play2Perfect's 200)", min=0.0, bitwise=True)
     w_act: float = opt(0.05, "penalty weight: mean squared action", bitwise=True)
     # contact switches (engine with forest_engine.hscale, DK_HSCALE=1, for adapt)
     adapt: int = opt(0, "adaptive steps: each substep also as this many shorter steps, kept where a contact starts "
@@ -464,7 +517,13 @@ class HandplayTask(BenchTask):
         rec = {"physics": {"backend": "engine", "engine": str(info.get("engine")), "version": str(info.get("version"))},
                "env": "handplay-cube", "obs_dim": task.obs_dim, "action_dim": task.nu,
                "iterations": task.iterations, "pairs": int(task.model.npair)}
-        return Built(env=env, space=SamplerSpace("env", 0), record=rec, batch_sizes=tuple(ctx["batch_sizes"]))
+        pol = None
+        if self.cfg.remat_names:
+            import jax
+            from nablaengine.jax_ffi import REMAT_NAMES
+            pol = jax.checkpoint_policies.save_only_these_names(*REMAT_NAMES)
+        return Built(env=env, space=SamplerSpace("env", 0), record=rec, batch_sizes=tuple(ctx["batch_sizes"]),
+                     remat_policy=pol)
 
     def library(self):
         return None
@@ -599,7 +658,8 @@ class MujocoEvaluator:
         def policy(actor, s):
             o, g = env.policy_obs(s)
             a = act(actor, o, g)
-            return a, tk.targets(s.ts, env.applied(a))
+            tgt = tk.targets(s.ts, env.applied(a))
+            return a, tgt, tk.command(s.ts, tgt)
 
         @jax.jit
         def after(s, q, v, tgt, tipc, a):
@@ -644,8 +704,8 @@ class MujocoEvaluator:
         ret, alive, tsum = np.zeros(n), np.ones(n, bool), np.zeros(n)
         f6 = np.zeros(6)
         for _ in range(env.time_limit):
-            a, tgt = self.policy(actor, s)
-            u = np.asarray(tgt, np.float64)
+            a, tgt, u = self.policy(actor, s)
+            u = np.asarray(u, np.float64)
             tipc = np.zeros((n, 5), np.float32)
             for i, d in enumerate(datas):
                 d.ctrl[:] = u[i]
@@ -691,7 +751,7 @@ class ChainEvaluator:
         import math
         import jax
         import jax.numpy as jnp
-        from .env import norm, rodrigues
+        from .env import mm, mv, norm, rodrigues
         self.env, self.n = env, int(protocol.get("envs", 256))
         self.key = jax.random.PRNGKey(int(protocol.get("seed", 1)))
         self.names = ["handplay-p2pchain"]
@@ -717,8 +777,8 @@ class ChainEvaluator:
 
         def with_goal(a, gpos, Rg):
             ko = sp.kp_world(tk, a["oid"]) if "oid" in a else None
-            gkp = (gpos[:, None, :] + jnp.einsum("bij,bkj->bki", Rg, ko) if ko is not None
-                   else gpos[:, None, :] + jnp.einsum("bij,kj->bki", Rg, jnp.asarray(sp.consts(tk)["kp"])))
+            gkp = (gpos[:, None, :] + mv(Rg[:, None], ko) if ko is not None
+                   else gpos[:, None, :] + mv(Rg[:, None], jnp.asarray(sp.consts(tk)["kp"])[None]))
             return {**a, "goal_pos": gpos, "goal_R": Rg.reshape(-1, 9), "goal_kp": gkp.reshape(-1, 12)}
 
         def set_aux(s, a):
@@ -771,7 +831,7 @@ class ChainEvaluator:
                 Rp = a["goal_R"].reshape(-1, 3, 3)
                 npos = jnp.clip(a["goal_pos"] + jax.random.uniform(ka, (n, 3), minval=-dd, maxval=dd), lo, hi)
                 ax = jax.random.normal(kb, (n, 3))
-                nR = rodrigues(ax / norm(ax)[:, None], jax.random.uniform(kc, (n,), minval=-drot, maxval=drot)) @ Rp
+                nR = mm(rodrigues(ax / norm(ax)[:, None], jax.random.uniform(kc, (n,), minval=-drot, maxval=drot)), Rp)
                 s2 = set_aux(s2, with_goal(a, jnp.where(hit[:, None], npos, a["goal_pos"]),
                                            jnp.where(hit[:, None, None], nR, Rp)))
                 end = live & (env.terminated(s2) | (timer >= T) | (goals >= K))

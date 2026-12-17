@@ -133,7 +133,10 @@ def p2p_body(b, mu, obj_solimp=""):
     g = [f'<geom name="obj_handle" type="box" size="{b["box"][0]} {b["box"][1]} {b["box"][2]}" {att} '
          'rgba="0.55 0.27 0.07 1"/>']
     if b["cyl"] is not None:
-        g.append(f'<geom name="obj_hcyl" type="cylinder" size="{b["cyl"][0]} {b["cyl"][1]}" quat="{LYING}" {att} '
+        # capsule (bounds["capsule"]): Play2Perfect's own collision shape for these handles; the same radius and
+        # half length (of the cylindrical part), as the Isaac Sim URDF importer makes from the cylinder
+        typ = "capsule" if b.get("capsule") else "cylinder"
+        g.append(f'<geom name="obj_hcyl" type="{typ}" size="{b["cyl"][0]} {b["cyl"][1]}" quat="{LYING}" {att} '
                  'rgba="0.55 0.27 0.07 1"/>')
     g.append(f'<geom name="obj_head" type="box" size="{b["head"][0]} {b["head"][1]} {b["head"][2]}" '
              f'pos="{b["head_x"]} 0 0" {att} rgba="0.5 0.5 0.5 1"/>')
@@ -190,7 +193,8 @@ def p2p_model(m, P, k):
     put(gid("obj_handle"), P["box"][k], P["box"][k], [0, 0, 0], not P["cyl"][k])
     if gid("obj_hcyl") >= 0:
         r, hl = P["cyl_size"][k]
-        put(gid("obj_hcyl"), [r, hl, 0.0], [r, r, hl], [0, 0, 0], bool(P["cyl"][k]))
+        cap = m.geom_type[gid("obj_hcyl")] == mujoco.mjtGeom.mjGEOM_CAPSULE
+        put(gid("obj_hcyl"), [r, hl, 0.0], [r, r, hl + r if cap else hl], [0, 0, 0], bool(P["cyl"][k]))
     else:
         assert not P["cyl"][k], "a cylinder-handle object in a scene without the cylinder geom"
     put(gid("obj_head"), P["head"][k], P["head"][k], [P["head_x"][k], 0, 0], bool(P["head_on"][k]))
@@ -268,16 +272,23 @@ P2P_ARM_KP = (600.0, 600.0, 500.0, 400.0, 200.0, 200.0, 200.0)
 P2P_ARM_KD = (27.027026473513512, 27.027026473513512, 24.672186769721083, 22.067474708266914, 9.752538131173853,
               9.147747263670984, 9.147747263670984)
 P2P_ARM_EFFORT = 300.0
+# Play2Perfect's start pose of the arm (robots.py arm_default_joint_pos), joint 1 turned by its robot's placement (there the
+# table lies along -y of the base, here along +x)
+P2P_ARM_POSE = (0.0, 1.571, 0.0, 1.376, 0.0, 1.485, 1.308)
+REAL_ARM_EFFORT = (320.0, 320.0, 176.0, 176.0, 110.0, 40.0, 40.0)   # the iiwa 14's rated joint torques, N m
+# Play2Perfect's table (assets/urdf/table_narrow.urdf: 0.475 x 0.4 x 0.3 m, the 0.4 m side towards the robot), turned to
+# this scene (the arm along -x): half extents, the top at z = 0
+P2P_TABLE = (0.2, 0.2375, 0.15)
 
 
-def arm_inertia(xml, hand_z):
+def arm_inertia(xml, hand_z, seed=None):
     """The arm's block (7, 7) of the mass matrix at the start pose (palm down, hand_z above the table centre), and
-    that pose's joint angles."""
+    that pose's joint angles (seed: arm_home's)."""
     import mujoco
     m = mujoco.MjModel.from_xml_string(xml)
     L = layout(m)
     q0 = pose0(m, L)
-    q, ep, er = arm_home(m, L, q0, np.array([0.0, 0.0, hand_z]), palm_down())
+    q, ep, er = arm_home(m, L, q0, np.array([0.0, 0.0, hand_z]), palm_down(), seed)
     assert ep < 2e-3 and er < 2e-2, (ep, er)
     q0[L["base_q"]] = q
     d = mujoco.MjData(m)
@@ -300,9 +311,9 @@ def arm_modes(M, kp, kd):
     return sorted((float(-x.real / abs(x)), float(abs(x))) for x in osc), sorted(float(-1 / x.real) for x in w if abs(x.imag) <= 1e-9)
 
 
-def p2p_arm_servo(xml, kd_set=None, kp_set=None, effort=None):
-    """The scene's MJCF text with Play2Perfect's arm servos in place of the published model's (kd_set, kp_set, effort:
-    other dampings, gains, torque limits)."""
+def p2p_arm_servo(xml, kd_set=None, effort=None, kp_set=None):
+    """The scene's MJCF text with Play2Perfect's arm servos in place of the published model's (kd_set: other
+    dampings; effort: torque limits per joint in place of its 300 N m; kp_set: other gains)."""
     root = ET.fromstring(xml)
     acts = {a.get("name"): a for a in root.find("actuator")}
     for n, kp, kd, f in zip(ARM_ACTS, kp_set or P2P_ARM_KP, kd_set or P2P_ARM_KD, effort or (P2P_ARM_EFFORT,) * 7):
@@ -311,6 +322,32 @@ def p2p_arm_servo(xml, kd_set=None, kp_set=None, effort=None):
         a.set("biasprm", f"0 {-kp} {-kd}")
         a.set("forcelimited", "true")
         a.set("forcerange", f"{-f} {f}")
+    return ET.tostring(root, encoding="unicode")
+
+
+def set_friction(xml, rest, tip):
+    """The scene's MJCF text with sliding friction tip on the five fingertip bodies' geoms and rest on all others (MuJoCo
+    gives a contact the larger value of its two geoms)."""
+    root = ET.fromstring(xml)
+    tips = set(json.loads(SHARPA_META.read_text())["tips"])
+    n = 0
+    for b in root.find("worldbody").iter():
+        for g in b.findall("geom"):
+            on = b.get("name") in tips
+            n += on and g.get("class") != "sharpa_visual"
+            g.set("friction", f"{tip if on else rest} 0.005 0.0001")
+    assert n == 5, f"{n} fingertip geoms"
+    return ET.tostring(root, encoding="unicode")
+
+
+def p2p_table(xml):
+    """The scene's MJCF text with Play2Perfect's table (a box, P2P_TABLE) in place of the endless plane."""
+    root = ET.fromstring(xml)
+    g = next(g for g in root.iter("geom") if g.get("name") == "table")
+    assert g.get("type") == "plane"
+    g.set("type", "box")
+    g.set("size", " ".join(map(str, P2P_TABLE)))
+    g.set("pos", f"0 0 {-P2P_TABLE[2]}")
     return ET.tostring(root, encoding="unicode")
 
 
@@ -547,9 +584,9 @@ def pose0(m, L):
     return q
 
 
-def arm_home(m, L, q0, pos, mat):
+def arm_home(m, L, q0, pos, mat, pose=None):
     """Arm joint angles that put the palm site at pos with orientation mat (3, 3), by least squares inside the joint
-    limits from several starts. Returns the angles, the position error (m) and the orientation error (rad)."""
+    limits from several starts, or only from pose where given (its arm configuration is then kept). Returns the angles, the position error (m) and the orientation error (rad)."""
     import mujoco
     from scipy.optimize import least_squares
     d = mujoco.MjData(m)
@@ -567,9 +604,10 @@ def arm_home(m, L, q0, pos, mat):
         p, R = fk(x)
         return np.concatenate([p - pos, 0.2 * (R - mat).ravel(), 1e-3 * (x - seed)])
     best = None
-    for s2 in (1.0, -1.0):
-        for s7 in (0.0, 1.57, -1.57, 3.0, -3.0):
-            seed = mid * np.array([1, s2, 1, s2, 1, s2, 1]) + np.array([0, 0, 0, 0, 0, 0, s7])
+    for s2 in (1.0, -1.0) if pose is None else (1.0,):
+        for s7 in (0.0, 1.57, -1.57, 3.0, -3.0) if pose is None else (0.0,):
+            seed = (mid * np.array([1, s2, 1, s2, 1, s2, 1]) + np.array([0, 0, 0, 0, 0, 0, s7]) if pose is None
+                    else np.array(pose))
             seed = np.clip(seed, lim[:, 0] + 0.15, lim[:, 1] - 0.15)
             r = least_squares(res, seed, args=(seed,), bounds=(lim[:, 0] + 0.1, lim[:, 1] - 0.1))
             p, R = fk(r.x)
