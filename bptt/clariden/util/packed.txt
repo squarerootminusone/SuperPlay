@@ -1,0 +1,6 @@
+# Four trainings of the default at once (as rounds run), 5 min each: two plain, two with the learner's host running one
+# update ahead (NABLAPO_HOST_AHEAD=1). Same seed everywhere: equal losses mean equal computations.
+0 base_g0 nm run.seed=0|eval.every=1000000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 5
+1 base_g1 nm run.seed=0|eval.every=1000000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 5
+2 ahead_g2 nm run.seed=0|eval.every=1000000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%NABLAPO_HOST_AHEAD=1 bench 5
+3 ahead_g3 nm run.seed=0|eval.every=1000000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%NABLAPO_HOST_AHEAD=1 bench 5
