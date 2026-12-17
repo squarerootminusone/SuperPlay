@@ -61,7 +61,16 @@ def main():
         return jnp.sum(s_.ts.qpos) + jnp.sum(s_.ts.qvel)
     gr = np.asarray(jax.jit(jax.grad(ret))(0.1 * jnp.ones((N, env.action_dim))))
     fired_f = np.linalg.norm(f, axis=-1) > 0
-    out = dict(fired_force=round(float(fired_f.mean()), 3), fired_torque=round(float(fired_t.mean()), 3),
+    bad = err_v > 0.02
+    diag = dict(lin_rel_err_median=round(float(np.median(err_v)), 4), lin_bad_share=round(float(bad.mean()), 3),
+                lin_bad_share_unfired=round(float(bad[~fired_f].mean()), 3) if (~fired_f).any() else None,
+                lin_bad_share_fired=round(float(bad[fired_f].mean()), 3) if fired_f.any() else None,
+                bad_examples=[dict(v=np.round(v1[i, :3], 3).tolist(), want=np.round(want_v[i], 3).tolist(), m=round(float(m[i, 0]), 4),
+                                   f=np.round(f[i], 2).tolist(), oid=int(np.asarray(s0.ts.aux["oid"])[i]),
+                                   pos=np.round(np.asarray(up.ts.qpos[i, aq:aq + 3]), 3).tolist(),
+                                   pos1=np.round(np.asarray(s1.ts.qpos[i, aq:aq + 3]), 3).tolist())
+                              for i in np.flatnonzero(bad)[:4]])
+    out = dict(**diag, fired_force=round(float(fired_f.mean()), 3), fired_torque=round(float(fired_t.mean()), 3),
                mean_chance=round(float(p.mean()), 3), chance_range=[round(float(p.min()), 4), round(float(p.max()), 4)],
                force_per_kg_std=round(float((f[fired_f] / m[fired_f]).std()), 2), lin_rel_err_max=round(float(err_v.max()), 4),
                ang_rel_err_median_fired=round(float(np.median(err_w[fired_t])), 4) if fired_t.any() else None,
