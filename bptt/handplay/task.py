@@ -209,9 +209,10 @@ class HandplayConfig(BenchConfig):
     w_rot: float = opt(0.0, "reward=levels: w_rot x (1 - tanh(sin(angle / 2) / sin(rot_scale / 2))), the angle between the tool's "
                        "and the goal's orientation (about 0.023 per degree near zero with rot_scale 45)", min=0.0, bitwise=True)
     rot_scale: float = opt(45.0, "w_rot's angle scale, deg", min=1.0, bitwise=True)
-    near_rot: float = opt(0.0, "goals=p2p: if > 0, w_near is paid while the farthest keypoint is in the zone, in full within "
-                          "p2p_rot_tol and times exp(-((angle - p2p_rot_tol) / near_rot)^2) beyond it, deg (goals still need the "
-                          "angle limit)", min=0.0, bitwise=True)
+    near_rot: float = opt(0.0, "goals=p2p: if > 0, a term rotin = w_near x the step's change of g, g = 1 within p2p_rot_tol and "
+                          "exp(-((angle - p2p_rot_tol) / near_rot)^2) beyond it while the farthest keypoint is in the zone, else 0; "
+                          "deg. Closing the angle towards the limit pays up to w_near in all, holding still pays nothing",
+                          min=0.0, bitwise=True)
     reward_kp: str = opt("goal", "reward=levels: the keypoints of the goal, bonus and far terms. goal: the goal test's own. sphere6: "
                          "+-r on the tool's three axes, r half the handle's length; sphere12: those and the same at r / 2. "
                          "The goal test, the near payment and the observations keep the goal test's keypoints",

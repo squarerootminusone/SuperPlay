@@ -12,6 +12,7 @@ srun --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "source $C/bptt/clariden/e
   CUDA_VISIBLE_DEVICES=0 XLA_PYTHON_CLIENT_PREALLOCATE=false python tools/rewardcheck.py configs/p2p_tools.toml --which variants > $O/check12.log 2>&1 &
   CUDA_VISIBLE_DEVICES=1 XLA_PYTHON_CLIENT_PREALLOCATE=false python tools/rewardcheck.py configs/p2p_tools.toml --which variants --set task.reward_kp=sphere6 > $O/check6.log 2>&1 &
   python tools/rewardvariants.py $R2/runs/absabl_rec/h2_base_s0 $R2/runs/absabl_rec/h2_base_s1 > $O/variants.jsonl 2> $O/variants.err; wait" < /dev/null 2>&1 | grep -v skybox
-for f in check12 check6; do grep -a '^{"check"' $O/$f.log || tail -15 $O/$f.log; done
-cat $O/variants.jsonl; tail -5 $O/variants.err
-echo "VARCHECK_DONE $(date +%T)"
+bad=0
+for f in check12 check6; do grep -a '^{"check"' $O/$f.log || tail -15 $O/$f.log; grep -qa '"pass": true' $O/$f.log || bad=1; done
+cat $O/variants.jsonl; tail -5 $O/variants.err; [ -s $O/variants.jsonl ] || bad=1
+echo "VARCHECK_DONE bad=$bad $(date +%T)"; exit $bad

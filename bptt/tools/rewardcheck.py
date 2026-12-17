@@ -3,7 +3,7 @@ its goal (so that tools get lifted, pass their goals, reach some and fall).
   p2p:      every reward and the records the policy sees against upstream's reward_utils, followed step by step in numpy
   p2pstep:  the same with task.p2p_progress=step: each step's change of distance, both signs, and last step's distances seen
   curve:    near and closer against the formula in numpy; closer adds up to 10 steps' worth of the curve's change per goal
-  variants: the angle term (w_rot), the near payment's fall beyond the angle limit (near_rot) and the goal, bonus and far
+  variants: the angle term (w_rot), the change of the angle-aware near payment (near_rot, term rotin) and the goal, bonus and far
             terms on sphere keypoints (reward_kp; sphere12 unless --set task.reward_kp=sphere6), against numpy, from starts
             turned up to 40 deg off the goal
   friction: a tool sliding on the table slows down as in MuJoCo C, where the table's impulses give mu with the elliptic cone; the friction of every contact pair of the model
@@ -138,9 +138,10 @@ def main():
         R, G = mat(r["b"]["q"][..., oq + 3:oq + 7]), r["a"]["gR"].reshape(T, N, 3, 3)
         sh = np.sqrt(np.maximum((3 - np.einsum("...ij,...ij->...", R, G)) / 4, 0) + 1e-6)
         want_rot = cfg.w_rot * (1 - np.tanh(sh / math.sin(math.radians(cfg.rot_scale) / 2)))
-        kin = d1.max(-1) <= 1.5 * r["b"]["tol"]
-        want_near = cfg.w_near * kin * np.exp(-(np.maximum(ang - cfg.p2p_rot_tol, 0) / cfg.near_rot) ** 2)
-        kedge = np.abs(d1.max(-1) - 1.5 * r["b"]["tol"]) > 1e-5
+        _, ang0 = dist(r["a"], r["a"]["gp"], r["a"]["gR"])
+        gfun = lambda dd, aa, tol: (dd.max(-1) <= 1.5 * tol) * np.exp(-(np.maximum(aa - cfg.p2p_rot_tol, 0) / cfg.near_rot) ** 2)
+        want_rotin = cfg.w_near * (gfun(d1, ang, r["b"]["tol"]) - gfun(d0, ang0, r["b"]["tol"]))
+        kedge = (np.abs(d1.max(-1) - 1.5 * r["b"]["tol"]) > 1e-5) & (np.abs(d0.max(-1) - 1.5 * r["b"]["tol"]) > 1e-5)
         rr = 0.02 * np.asarray(c["pool"]["scale"])[np.asarray(aux["oid"]).astype(int), 0]
         K = np.concatenate([np.eye(3), -np.eye(3)])
         K = np.concatenate([K, 0.5 * K]) if cfg.reward_kp == "sphere12" else K
@@ -150,12 +151,13 @@ def main():
         want = dict(rot=want_rot, goal=cfg.w_goal * (1 - np.tanh(dr / 0.1)), bonus=cfg.w_bonus * np.exp(-(dr / 0.02) ** 2),
                     far=cfg.w_far * np.maximum(0.6 - dr, 0))
         err = {n: float(np.abs(r["terms"][n] - v).max()) for n, v in want.items()}
-        err["near"] = float(np.abs(r["terms"]["near"] - want_near)[kedge].max())
+        err["rotin"] = float(np.abs(r["terms"]["rotin"] - want_rotin)[kedge].max())
+        err["near"] = float(np.abs(r["terms"]["near"] - cfg.w_near * near)[sure].max())
         ok["terms"] = bool(max(err.values()) < 2e-3)
         dk = np.linalg.norm(r["b"]["q"][..., None, oq:oq + 3] + np.einsum("...ij,kj->...ki", R, KP) - r["a"]["gp"][..., None, :] - np.einsum("...ij,kj->...ki", G, KP), axis=-1).mean(-1)
         out.update(err=err, keypoints=cfg.reward_kp, radius_cm=[round(float(100 * rr.min()), 1), round(float(100 * np.median(rr)), 1), round(float(100 * rr.max()), 1)],
                    angle_deg=[round(float(np.percentile(ang, q)), 1) for q in (5, 50, 95)],
-                   near_partly_paid=int(((want_near > 0) & (want_near < cfg.w_near - 1e-3)).sum()),
+                   rotin_paid_steps=int((np.abs(want_rotin) > 1e-3).sum()),
                    sphere_vs_box_mean_cm=[round(float(100 * np.median(dr)), 2), round(float(100 * np.median(dk)), 2)])
     if a.which == "friction":
         yaw = rng.uniform(0, 2 * np.pi, N)

@@ -3,7 +3,8 @@
 speed terms are the same in all) is computed in numpy for:
   default   the box keypoints of the goal test (task defaults)
   rot       + w_rot 1 x (1 - tanh(sin(angle/2) / sin(22.5 deg)))
-  nearrot   near paid while the farthest box keypoint is in the zone, x exp(-((angle - 15) / 30)^2) beyond 15 deg
+  nearrot   + 30 x the step's change of g, g = exp(-((angle - 15) / 30)^2) beyond 15 deg (1 within) while the farthest box
+            keypoint is in the zone (its per-step and scale numbers here count 30 x g, which a step is not paid)
   sphere6   goal, bonus and far on 6 keypoints at +-r on the tool axes, r = half the handle's length
   sphere12  those and 6 more at r / 2
 Reported per variant:
@@ -55,8 +56,10 @@ def variants(p, R, gp, G, r):
     lv = lambda d: 2 * (1 - np.tanh(d / 0.1)) + 1.5 * np.exp(-(d / 0.02) ** 2) + 2 * np.maximum(0.6 - d, 0)
     base = lv(dkp)
     sh = np.sqrt(np.maximum((3 - tr) / 4, 0) + 1e-6)
+    # nearrot pays the step's change of g = kin x exp(-((angle - 15) / 30)^2); as a per-state quantity (paths, pulls,
+    # the change from one state to the next) it adds 30 x g, whose differences are what a step is paid
     out = {"default": base + near, "rot": base + near + (1 - np.tanh(sh / math.sin(math.radians(22.5)))),
-           "nearrot": base + 30.0 * kin * np.exp(-(np.maximum(ang - ROT_TOL, 0) / 30.0) ** 2)}
+           "nearrot": base + near + 30.0 * kin * np.exp(-(np.maximum(ang - ROT_TOL, 0) / 30.0) ** 2)}
     for nm, K in (("sphere6", SPH), ("sphere12", np.concatenate([SPH, 0.5 * SPH]))):
         k = r[..., None, None] * K
         out[nm] = lv(dists(p, R, gp, G, k).mean(-1)) + near
@@ -128,6 +131,20 @@ def one(d, scales):
                       "worst_drop": round(float(drop.max()), 3), "goal_minus_here": round(float(np.median(pk[:, -1] - pk[:, 0])), 2)}
         out[nm] = res
     out["scale"] = {k: [round(float(v.mean()), 2), round(float(v.std()), 2)] for k, v in V.items()}
+    out["scale"]["nearrot"] = out["scale"]["default"]           # a step is paid the change of 30 x g, which sums to nothing while holding
+    return out
+
+
+def hover():
+    """Holding still at the goal position rolled a fixed angle about the long axis (r 6 cm): reward per step. A step of
+    nearrot pays only the change of 30 x g, so holding earns what the default pays there."""
+    gp, G = np.zeros((1, 3)), np.eye(3)[None]
+    out = {}
+    for deg in (10, 16, 25, 45, 60):
+        R = rodrigues(np.array([[1.0, 0, 0]]), np.radians([deg])) @ G
+        V, _ = variants(gp, R, gp, G, np.array([0.06]))
+        out[f"{deg} deg"] = {k: round(float(v[0]), 2) for k, v in V.items() if k != "nearrot"}
+    out["note"] = "nearrot holding = default holding"
     return out
 
 
@@ -135,5 +152,6 @@ if __name__ == "__main__":
     from handplay import p2p_objects
     P = p2p_objects.pool(per_type=100, cylinders=True, types=p2p_objects.P2P_TYPES)
     scales = np.asarray(P["scale"], float)
+    print(json.dumps({"hover": hover()}), flush=True)
     for x in sys.argv[1:]:
         print(json.dumps(one(x, scales)), flush=True)

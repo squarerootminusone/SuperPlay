@@ -1,0 +1,5 @@
+# Reward variants for the long-axis stalls, 1 h each on the default of 17 Dec evening (capsule handles, m17): near paid beyond the angle limit, 6 sphere keypoints
+0 v1_nearrot_s0 nm run.seed=0|eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.near_rot=30 bench 60
+1 v1_nearrot_s1 nm run.seed=1|eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.near_rot=30 bench 60
+2 v1_sph6_s0 nm run.seed=0|eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.reward_kp=sphere6 bench 60
+3 v1_sph6_s1 nm run.seed=1|eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.reward_kp=sphere6 bench 60

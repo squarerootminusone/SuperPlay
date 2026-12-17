@@ -723,10 +723,12 @@ class HandPlay(Spec):
         if cfg.goals == "p2p" and cfg.w_near > 0:
             near = self._near_goal(*(jax.lax.stop_gradient(x) for x in (d_max, rot, s2.aux["tol"])))
             terms["near"] = cfg.w_near * near.astype(F32)
-            if cfg.near_rot > 0:                       # keypoints in the zone: full pay inside the angle limit, a smooth fall beyond
-                kp_in = jax.lax.stop_gradient(d_max) <= 1.5 * s2.aux["tol"]
-                over = jnp.maximum(rot - math.radians(cfg.p2p_rot_tol), 0.0) / math.radians(cfg.near_rot)
-                terms["near"] = cfg.w_near * kp_in.astype(F32) * jnp.exp(-over ** 2)
+            if cfg.near_rot > 0:                       # pays the change of g: holding still earns nothing, closing the angle does
+                def g(dm, ang):                        # 1 inside the angle limit, falling smoothly beyond; 0 off the keypoint zone
+                    over = jnp.maximum(ang - math.radians(cfg.p2p_rot_tol), 0.0) / math.radians(cfg.near_rot)
+                    return (jax.lax.stop_gradient(dm) <= 1.5 * s2.aux["tol"]).astype(F32) * jnp.exp(-over ** 2)
+                _, dm0, _, rot0 = self.errors(env, s, env.frames(s))
+                terms["rotin"] = cfg.w_near * (g(d_max, rot) - g(dm0, rot0))
             if cfg.near == "curve":                    # a counted step pays the curve; every step pays near_steps x its change
                 y, y0 = self._near_curve(d_kp), self._near_curve(self.errors(env, s, env.frames(s))[0])
                 terms["near"] = terms["near"] * y
