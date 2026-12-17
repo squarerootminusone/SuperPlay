@@ -20,6 +20,8 @@
 # Also since 17 Dec: friction 1.0 at the five fingertips and 0.5 on everything else (mu_tip, mu_rest; before 1.0 everywhere),
 # which gives every contact the value Play2Perfect's has. 4 h on Lyra, 2 seeds, goals in the first 20 s: 17.1 and 17.5, and
 # 16.4 and 18.6 at the old friction; policies trained at the old one 16.9 and 16.8 there, 13.3 and 13.5 here.
+# Engine since the evening of 17 Dec: NablaEngine m17 (b964795) with its speed switches, bptt/clariden/env-m17.sh, whose
+# arms also set learner.window.remat=true|task.remat_names=true|%XLA=cbw (before: m15 f158abe, m13 6111678).
 # bptt.toml plus timing/nabla_runs.sh's settings. Before: delta, 0.02, menagerie, 0, 0, positive, 1.0.
 techniques = []
 
