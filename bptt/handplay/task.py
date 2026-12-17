@@ -118,6 +118,11 @@ class HandplayConfig(BenchConfig):
                             choices=("none", "objvel"), bitwise=True)
     mass: float = opt(0.1, "cube mass, kg", bitwise=True)
     mu: float = opt(1.0, "sliding friction of table and cube", bitwise=True)
+    mu_rest: float = opt(0.0, "> 0: sliding friction of everything but the fingertips (table, object, palm, other finger "
+                         "links, arm); 0: task.mu and the hand's own 1.0", min=0.0, bitwise=True)
+    mu_tip: float = opt(1.0, "mu_rest > 0: of the five fingertip links. A contact has the larger of its two values; "
+                        "Play2Perfect's 1.5 on tips and 0.5 elsewhere are averaged, which makes 1.0 at a fingertip", min=0.0,
+                        bitwise=True)
     self_collide: bool = opt(False, "hand parts collide with each other", bitwise=True)
     nativeccd: bool = opt(False, "MuJoCo's native CCD on in the scene (box-box by GJK/EPA); off: box-box by the "
                           "separating-axis routine, and MuJoCo C (the evaluator, the checks) collides cylinder pairs "
@@ -193,7 +198,18 @@ class HandplayConfig(BenchConfig):
                       "w_act). changes: every step pays for what it changed, c_reach x metres the fingertips got closer to the "
                       "tool (summed over the five), c_lift x the share of the goal height gained, c_goal x metres the "
                       "keypoints got closer to the goal (moving back costs the same, holding still pays nothing). w_near and "
-                      "w_vel_arm, w_vel_hand count in both", choices=("levels", "changes"), bitwise=True)
+                      "w_vel_arm, w_vel_hand count in both", choices=("levels", "changes", "p2p"), bitwise=True)
+    p2p_rew_scale: float = opt(0.3, "reward=p2p: Play2Perfect's own reward (progress beyond the best so far, 300 for lifting, "
+                               "100 for each of the 10 steps that reach a goal) times this. 0.3 makes the last one our "
+                               "w_near of 30", min=0.0, bitwise=True)
+    near: str = opt("flat", "reward=levels: flat: each step that counts towards a goal pays w_near. curve: it pays w_near x "
+                    "c(mean keypoint distance), and every step near_steps x w_near x the change of c, so that coming closer "
+                    "pays, backing off costs as much and waiting pays nothing. c rises from 0 at near_from to 1 at near_full, "
+                    "ln(near_from / d) / ln(near_from / near_full) to the power near_pow", choices=("flat", "curve"), bitwise=True)
+    near_from: float = opt(0.05, "near=curve: m", bitwise=True)
+    near_full: float = opt(0.005, "near=curve: m", bitwise=True)
+    near_pow: float = opt(1.5, "near=curve: 1: the plain logarithm; above: flatter far away, steeper close", min=1.0, bitwise=True)
+    near_steps: float = opt(10.0, "near=curve: the weight of the change, in steps", min=0.0, bitwise=True)
     c_reach: float = opt(50.0, "reward=changes: per metre and fingertip (Play2Perfect's 50)", min=0.0, bitwise=True)
     c_lift: float = opt(100.0, "reward=changes: for the whole way from the table up to the goal's height", min=0.0, bitwise=True)
     c_goal: float = opt(200.0, "reward=changes: per metre of mean keypoint distance (Play2Perfect's 200)", min=0.0, bitwise=True)

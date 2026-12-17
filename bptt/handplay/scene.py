@@ -325,6 +325,21 @@ def p2p_arm_servo(xml, kd_set=None, effort=None):
     return ET.tostring(root, encoding="unicode")
 
 
+def set_friction(xml, rest, tip):
+    """The scene's MJCF text with sliding friction tip on the five fingertip bodies' geoms and rest on all others (MuJoCo
+    gives a contact the larger value of its two geoms)."""
+    root = ET.fromstring(xml)
+    tips = set(json.loads(SHARPA_META.read_text())["tips"])
+    n = 0
+    for b in root.find("worldbody").iter():
+        for g in b.findall("geom"):
+            on = b.get("name") in tips
+            n += on and g.get("class") != "sharpa_visual"
+            g.set("friction", f"{tip if on else rest} 0.005 0.0001")
+    assert n == 5, f"{n} fingertip geoms"
+    return ET.tostring(root, encoding="unicode")
+
+
 def p2p_table(xml):
     """The scene's MJCF text with Play2Perfect's table (a box, P2P_TABLE) in place of the endless plane."""
     root = ET.fromstring(xml)

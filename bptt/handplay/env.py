@@ -188,6 +188,9 @@ class HandPlay(Spec):
         return scene.P2P_ARM_POSE if self.cfg.arm_pose == "p2p" else None
 
     def _table(self, xml):
+        if self.cfg.mu_rest > 0:
+            assert self.cfg.hand == "sharpa", "task.mu_rest: needs task.hand=sharpa"
+            xml = scene.set_friction(xml, self.cfg.mu_rest, self.cfg.mu_tip)
         return scene.p2p_table(xml) if self.cfg.table == "p2p" else xml
 
     def _out(self, p):
@@ -394,6 +397,8 @@ class HandPlay(Spec):
             # none yet); clk: steps since the last tightening; gseed: the world's seed for its next goals
             extra = {**extra, "since": zero, "goals": zero, "near": zero, "tol": zero - 1.0, "gema": zero - 1.0,
                      "clk": zero, "gseed": rnd.uniform((B,), 0.0, 2.0 ** 24)}
+            if cfg.reward == "p2p":                    # the records of _p2p_records; -1: the next step's own distances
+                extra = {**extra, "rec_lift": zero, "rec_kp": zero - 1.0, "rec_tip": jnp.full((B, 5), -1.0, F32)}
         ko = self.kp_world(env, extra["oid"]) if "oid" in extra else None
         gkp = (gpos[:, None, :] + mv(Rg[:, None], ko) if ko is not None
                else gpos[:, None, :] + mv(Rg[:, None], jnp.asarray(c["kp"])[None]))
@@ -534,6 +539,9 @@ class HandPlay(Spec):
         tol = jnp.where(tighten, jnp.maximum(0.9 * tol, cfg.p2p_tol1), tol)
         clk = jnp.where(tighten, 0.0, clk)
         one = jnp.ones((B,), F32)
+        if cfg.reward == "p2p":                        # a new goal clears the distances' records, not the lift
+            _, up_, kp_, tip_ = self._p2p_records(env, s2, a)
+            a = {**a, "rec_lift": up_, "rec_kp": jnp.where(hit, -1.0, kp_), "rec_tip": jnp.where(hit[:, None], -1.0, tip_)}
         return {**a, "tgt": tgt, "tipc": tipc, "hold": near, "since": since, "goals": goals.astype(F32), "near": near,
                 "tol": tol * one, "gema": jnp.where(jnp.any(g_known) | (nend > 0), gema, -1.0) * one, "clk": clk * one,
                 "goal_pos": gpos, "goal_R": Rg.reshape(B, 9), "goal_kp": gkp.reshape(B, 12),
@@ -591,6 +599,9 @@ class HandPlay(Spec):
         if c["pool"] is not None and self.cfg.obs_set == "p2p":   # exactly Play2Perfect's actor list (ObsCfg.obs_list)
             vel = ({"object_vel": jnp.concatenate([s.qvel[:, ov:ov + 3], 0.1 * s.qvel[:, ov + 3:ov + 6]], -1)}
                    if self.cfg.obs_objvel else {})
+            if self.cfg.reward == "p2p":               # what this reward depends on (there only the critic sees it)
+                _, up, rk, rt = self._p2p_records(env, s, s.aux)
+                vel = {**vel, "closest_keypoint_max_dist": rk[:, None], "closest_fingertip_dist": rt, "lifted_object": up[:, None]}
             return {"joint_pos": s.qpos[:, hq], "joint_vel": s.qvel[:, hv], "prev_action_targets": size["p2p_targets"],
                     "palm_pos": size["p2p_palm_pos"], "palm_rot": size["p2p_palm_rot"],
                     "object_rot": size["p2p_obj_rot"], "fingertip_pos_rel_palm": size["p2p_tips_palm"],
@@ -625,9 +636,49 @@ class HandPlay(Spec):
             terms["near"] = cfg.w_near * near.astype(F32)
         return sum(terms.values()), terms
 
+    def _p2p_records(self, env, st, prev):
+        """Play2Perfect's reward_utils at state st, with the goal and the records of the aux dict prev: what the step gained
+        (metres by which the five fingertips and the farthest keypoint beat their records), the lifted latch (10 cm up) and
+        the records after the step."""
+        F = env.frames(st)
+        op, _ = self.obj_pose(env, F)
+        d_max = self.errors(env, st._replace(aux={**st.aux, **{k: prev[k] for k in ("goal_pos", "goal_R", "goal_kp")}}), F)[1]
+        tip = norm(F.xpos[:, np.asarray(self.consts(env)["L"]["tip_bodies"])] - op[:, None, :])      # the last links' origins, as theirs
+        up = jnp.maximum(prev["rec_lift"], (jax.lax.stop_gradient(op[:, 2]) - prev["rest_z"] > 0.10).astype(F32))
+        kp0 = jnp.where(prev["rec_kp"] < 0, d_max, prev["rec_kp"])
+        tip0 = jnp.where(prev["rec_tip"] < 0, tip, prev["rec_tip"])
+        gain = jnp.sum(jnp.maximum(tip0 - tip, 0.0), -1), jnp.maximum(kp0 - d_max, 0.0)
+        return gain, up, jnp.minimum(kp0, d_max), jnp.minimum(tip0, tip)
+
+    def _reward_p2p(self, env, s2, s, F):
+        """Play2Perfect's reward (upstream reward_utils.compute_rewards), all of it times p2p_rew_scale: 50 per metre a
+        fingertip beats its record and 20 x (5 cm + height gained) until the tool is lifted, 300 once for lifting it 10 cm,
+        then 200 per metre the farthest keypoint beats its record; 100 for each of the steps that count towards a goal, and
+        the joint-speed penalty. The records' gradient runs through the steps before."""
+        cfg, k = self.cfg, self.cfg.p2p_rew_scale
+        (tip, kp), up, _, _ = self._p2p_records(env, s2, s.aux)
+        op, _ = self.obj_pose(env, F)
+        goal = {g: s.aux[g] for g in ("goal_pos", "goal_R", "goal_kp")}
+        _, d_max, _, rot = self.errors(env, s2._replace(aux={**s2.aux, **goal}), F)
+        near = self._near_goal(*(jax.lax.stop_gradient(x) for x in (d_max, rot, s2.aux["tol"])))
+        terms = {"reach": k * 50.0 * tip * (1.0 - up),
+                 "lift": k * 20.0 * jnp.clip(0.05 + op[:, 2] - s.aux["rest_z"], 0.0, 0.5) * (1.0 - up),
+                 "lifted": k * 300.0 * (up - s.aux["rec_lift"]), "closer": k * 200.0 * kp * up,
+                 "near": k * 100.0 * near.astype(F32), "act": -k * self._speed_cost(self.consts(env), s2)}
+        return sum(terms.values()), terms
+
+    def _near_curve(self, d):
+        """task.near = curve at the mean keypoint distance d (m): ln(near_from / d) / ln(near_from / near_full) to the power
+        near_pow, 0 beyond near_from and 1 within near_full."""
+        cfg = self.cfg
+        x = jnp.log(cfg.near_from / jnp.maximum(d, cfg.near_full)) / math.log(cfg.near_from / cfg.near_full)
+        return jnp.maximum(x, 0.0) ** cfg.near_pow
+
     def reward(self, env, s2, action, s, F):
         if self.cfg.reward == "changes":
             return self._reward_changes(env, s2, s, F)
+        if self.cfg.reward == "p2p":
+            return self._reward_p2p(env, s2, s, F)
         cfg, c = self.cfg, self.consts(env)
         op, _ = self.obj_pose(env, F)
         palm = F.site_xpos(c["L"]["palm_site"])
@@ -648,6 +699,10 @@ class HandPlay(Spec):
         if cfg.goals == "p2p" and cfg.w_near > 0:
             near = self._near_goal(*(jax.lax.stop_gradient(x) for x in (d_max, rot, s2.aux["tol"])))
             terms["near"] = cfg.w_near * near.astype(F32)
+            if cfg.near == "curve":                    # a counted step pays the curve; every step pays near_steps x its change
+                y, y0 = self._near_curve(d_kp), self._near_curve(self.errors(env, s, env.frames(s))[0])
+                terms["near"] = terms["near"] * y
+                terms["closer"] = cfg.w_near * cfg.near_steps * (y - y0)
         return sum(terms.values()), terms
 
     def terminated(self, env, s, F):
