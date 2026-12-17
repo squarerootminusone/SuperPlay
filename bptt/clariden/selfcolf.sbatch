@@ -10,7 +10,7 @@
 # recorded on 20 evaluation starts on its GPU (runs/selfcolf_rec/NAME) for the overlap count (tools/selfgeom.py).
 set -uo pipefail
 R2=/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214
-CODE=$R2/code-sc2; ENVF=$CODE/bptt/clariden/env-m15.sh; RUN=$R2/runs/${RUNDIR:-selfcolf}; REC=$R2/runs/${RUNDIR:-selfcolf}_rec
+CODE=$R2/code-sc3; ENVF=$CODE/bptt/clariden/env-m15.sh; RUN=$R2/runs/${RUNDIR:-selfcolf}; REC=$R2/runs/${RUNDIR:-selfcolf}_rec
 mkdir -p $RUN $REC
 ARMS_FILE=${ARMS:-$R2/selfcolf_arms.txt}
 echo "job $SLURM_JOB_ID $(hostname) $(date +%T) code=$(cat $CODE/COMMIT) arms=$ARMS_FILE"
