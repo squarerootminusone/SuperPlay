@@ -146,4 +146,4 @@ log_every = 10
 
 [eval]
 protocol = "configs/eval_p2pchain_2cm.toml"
-every = 100
+every = 500
