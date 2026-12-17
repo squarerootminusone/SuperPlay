@@ -40,7 +40,7 @@ def main():
     ap.add_argument("--modes", nargs="+", default=["", "p2p"])
     ap.add_argument("--episodes", type=int, nargs="+")
     ap.add_argument("--steps", type=int, default=0)
-    ap.add_argument("--iterations", type=int, default=10)
+    ap.add_argument("--iterations", type=int, default=0, help="0: the scene's (50)")
     a = ap.parse_args()
     rec = Path(a.rec)
     rj = json.loads((rec / "record.json").read_text())
@@ -60,11 +60,8 @@ def main():
         sub = int(round(tcfg.control_dt / tcfg.timestep))
         out["substeps"] = sub
         m0 = mujoco.MjModel.from_xml_string(xml)
-        m0.opt.iterations = a.iterations
-        L = scene.layout(m0)
-        act = np.asarray(L["base_act"]) if L["arm"] else np.zeros(0, int)
-        lag = -m0.actuator_biasprm[act, 2] / m0.actuator_gainprm[act, 0]
-        lo, hi = m0.actuator_ctrlrange.T
+        if a.iterations:
+            m0.opt.iterations = a.iterations
         pairs = int(m0.npair)
         jmap = [(m0.jnt_qposadr[j], ms.jnt_qposadr[mujoco.mj_name2id(ms, mujoco.mjtObj.mjOBJ_JOINT,
                  mujoco.mj_id2name(m0, mujoco.mjtObj.mjOBJ_JOINT, j))]) for j in range(m0.njnt)
@@ -81,11 +78,7 @@ def main():
             mujoco.mj_forward(m, d)
             deep, frames_on, self_n, self_f, qerr = [], 0, [], [], []
             for f in range(T):
-                u = C[f, k].astype(np.float64).copy()      # HandEnv.command: the arm's feed-forward on the target speed
-                if tcfg.arm_ff and len(act):
-                    prev = C[f - 1, k, act] if f else C[0, k, act]
-                    u[act] = np.clip(u[act] + tcfg.arm_ff * lag * (C[f, k, act] - prev) / tcfg.control_dt, lo[act], hi[act])
-                d.ctrl[:] = u
+                d.ctrl[:] = C[f, k]                       # the recorded servo commands (arm feed-forward included)
                 for _ in range(sub):
                     mujoco.mj_step(m, d)
                 # hand-hand contacts and their normal forces (explicit pairs only)
