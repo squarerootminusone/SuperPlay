@@ -40,7 +40,7 @@ for p in sys.argv[1:]:
     ok = ~np.isnan(D[:, 5])
     held = (h[:1000] > 0.1) & (np.cumsum(h[:1000] < -0.05, 0) == 0)
     pc = lambda x: [round(float(y), 2) for y in np.nanpercentile(x, [25, 50, 75])]
-    print(json.dumps(dict(run=p.split("/")[-1], drops=len(D), free_fall_found=int(ok.sum()), drops_per_100_goals=round(100 * len(D) / goals, 2),
+    print(json.dumps(default=float, obj=dict(run=p.split("/")[-1], drops=len(D), free_fall_found=int(ok.sum()), drops_per_100_goals=round(100 * len(D) / goals, 2),
         drops_per_min_alive=round(len(D) / (alive * .02 / 60), 2), s_since_goal=pc(D[:, 0]), share_within_02s_of_goal=round(float((D[ok, 0] <= .2).mean()), 2),
         share_never_a_goal=round(float(np.isnan(D[ok, 0]).mean()), 2), dist_cm=pc(D[:, 1]), rot=pc(D[:, 2]), max_speed=pc(D[:, 3]), max_turn=pc(D[:, 4]), finger_speed=pc(D[:, 5]),
         usual_speed=pc(lin[:1000][held]), usual_turn=pc(rotv[:1000][held]), usual_finger_speed=pc(hv[:1000][held]),
