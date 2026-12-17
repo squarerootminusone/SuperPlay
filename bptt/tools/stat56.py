@@ -39,10 +39,13 @@ def main(n):
         if k=='timeout': w=slice(end-150,end); ST.append((rot[w,e].mean(),pos[w,e].mean()*100,len(ch),ang(Rp[end]@Rp[max(end-500,0)].T)))
     g=np.array(go); kd=np.array(kind); print('\n==',n,'update',meta['update'],'goals %.2f sem %.2f >=1 %.3f >=10 %.3f first %.2f later %.2f | timeout %.3f fall %.3f running %.3f | 120 s count %.2f'%(g.mean(),g.std()/N**.5,(g>0).mean(),(g>=10).mean(),np.median(first),np.median(later),(kd=='timeout').mean(),(kd=='fall').mean(),(kd=='running').mean(),z['goals'][-1].mean()))
     print('   lowest object z',zo.min().round(3),'envs below -5 cm',(zo.min(0)<-.05).sum())
-    S=np.array(S); A=S[S[:,0]>20]; rng=np.random.default_rng(0); eps=np.unique(A[:,7]); ix={x:np.flatnonzero(A[:,7]==x) for x in eps}; bt=[]
-    for _ in range(1000):
-        b=np.concatenate([ix[x] for x in rng.choice(eps,len(eps))]); bt.append(1-A[b,4].sum()/A[b,3].sum())
-    print('   moves',len(A),'hand share %.3f (90%% %.3f-%.3f)'%(1-A[:,4].sum()/A[:,3].sum(),*np.quantile(bt,[.05,.95])),'median tool %.0f palm %.0f inhand %.0f time %.2f palmcm %.1f'%tuple(np.median(A[:,[0,1,2,5,6]],0)))
+    S=np.array(S).reshape(-1,8); A=S[S[:,0]>20]
+    if len(A)>1:
+        rng=np.random.default_rng(0); eps=np.unique(A[:,7]); ix={x:np.flatnonzero(A[:,7]==x) for x in eps}; bt=[]
+        for _ in range(1000):
+            b=np.concatenate([ix[x] for x in rng.choice(eps,len(eps))]); bt.append(1-A[b,4].sum()/A[b,3].sum())
+        print('   moves',len(A),'hand share %.3f (90%% %.3f-%.3f)'%(1-A[:,4].sum()/A[:,3].sum(),*np.quantile(bt,[.05,.95])),'median tool %.0f palm %.0f inhand %.0f time %.2f palmcm %.1f'%tuple(np.median(A[:,[0,1,2,5,6]],0)))
+    else: print('   moves',len(A))
     ST=np.array(ST); print('   stalls',len(ST),'median left rot %.0f pos %.1f cm; rot>60 %.2f; within 2 cm %.2f; no goal at all %.2f'%(np.median(ST[:,0]),np.median(ST[:,1]),(ST[:,0]>60).mean(),(ST[:,1]<2).mean(),(ST[:,2]==0).mean()))
 if __name__=='__main__':
     for n in names: main(n)
