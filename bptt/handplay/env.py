@@ -669,6 +669,23 @@ class HandPlay(Spec):
                  "near": k * 100.0 * near.astype(F32), "act": -k * self._speed_cost(self.consts(env), s2)}
         return sum(terms.values()), terms
 
+    def _sphere_dist(self, env, s, F):
+        """task.reward_kp = sphere6 / sphere12: mean distance of keypoints at +-r on the tool's three axes (and, for
+        sphere12, the same at r / 2) to their goal places; r is half the handle's length (pool objects) or cfg.half."""
+        p, R = self.obj_pose(env, F)
+        pool = self.consts(env)["pool"]
+        if pool is not None:
+            r = 0.5 * 0.04 * jnp.asarray(pool["scale"])[jax.lax.stop_gradient(s.aux["oid"]).astype(jnp.int32), 0]
+        else:
+            r = jnp.full(p.shape[:1], self.cfg.half, F32)
+        K = np.concatenate([np.eye(3), -np.eye(3)]).astype(np.float32)
+        if self.cfg.reward_kp == "sphere12":
+            K = np.concatenate([K, 0.5 * K])
+        k = r[:, None, None] * jnp.asarray(K)[None]                                  # (B, n, 3)
+        Rg = s.aux["goal_R"].reshape(-1, 3, 3)
+        d = (p - s.aux["goal_pos"])[:, None, :] + mv(R[:, None], k) - mv(Rg[:, None], k)
+        return jnp.mean(norm(d), -1)
+
     def _near_curve(self, d):
         """task.near = curve at the mean keypoint distance d (m): ln(near_from / d) / ln(near_from / near_full) to the power
         near_pow, 0 beyond near_from and 1 within near_full."""
@@ -690,17 +707,26 @@ class HandPlay(Spec):
         if cfg.goals == "p2p":                         # the goal in force during the step: s2 may hold the next one
             sg_ = s2._replace(aux={**s2.aux, **{k: s.aux[k] for k in ("goal_pos", "goal_R", "goal_kp")}})
         d_kp, d_max, _, rot = self.errors(env, sg_, F)
+        d_r = d_kp if cfg.reward_kp == "goal" else self._sphere_dist(env, sg_, F)   # the reward's own keypoints
         gz, rest = sg_.aux["goal_pos"][:, 2], s2.aux["rest_z"]
         lift = jnp.clip((op[:, 2] - rest) / (gz - rest), 0.0, 1.0)
         terms = {"reach": cfg.w_reach * (1.0 - jnp.tanh(d_reach / 0.08)), "lift": cfg.w_lift * lift,
-                 "goal": cfg.w_goal * (1.0 - jnp.tanh(d_kp / 0.10)),
-                 "bonus": cfg.w_bonus * jnp.exp(-(d_kp / 0.02) ** 2),
+                 "goal": cfg.w_goal * (1.0 - jnp.tanh(d_r / 0.10)),
+                 "bonus": cfg.w_bonus * jnp.exp(-(d_r / 0.02) ** 2),
                  "act": -cfg.w_act * self._act_cost(c, action) - self._speed_cost(c, s2)}
         if cfg.w_far > 0:
-            terms["far"] = cfg.w_far * jnp.maximum(0.6 - d_kp, 0.0)
+            terms["far"] = cfg.w_far * jnp.maximum(0.6 - d_r, 0.0)
+        if cfg.w_rot > 0:                              # the angle to the goal, smooth at zero: sin(angle / 2) from the matrices
+            R, Rg = self.obj_pose(env, F)[1], sg_.aux["goal_R"].reshape(-1, 3, 3)
+            sh = jnp.sqrt(jnp.maximum((3.0 - jnp.sum(R * Rg, (1, 2))) / 4.0, 0.0) + 1e-6)
+            terms["rot"] = cfg.w_rot * (1.0 - jnp.tanh(sh / math.sin(math.radians(cfg.rot_scale) / 2)))
         if cfg.goals == "p2p" and cfg.w_near > 0:
             near = self._near_goal(*(jax.lax.stop_gradient(x) for x in (d_max, rot, s2.aux["tol"])))
             terms["near"] = cfg.w_near * near.astype(F32)
+            if cfg.near_rot > 0:                       # keypoints in the zone: full pay inside the angle limit, a smooth fall beyond
+                kp_in = jax.lax.stop_gradient(d_max) <= 1.5 * s2.aux["tol"]
+                over = jnp.maximum(rot - math.radians(cfg.p2p_rot_tol), 0.0) / math.radians(cfg.near_rot)
+                terms["near"] = cfg.w_near * kp_in.astype(F32) * jnp.exp(-over ** 2)
             if cfg.near == "curve":                    # a counted step pays the curve; every step pays near_steps x its change
                 y, y0 = self._near_curve(d_kp), self._near_curve(self.errors(env, s, env.frames(s))[0])
                 terms["near"] = terms["near"] * y

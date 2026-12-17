@@ -206,6 +206,16 @@ class HandplayConfig(BenchConfig):
                             "distance so far (Play2Perfect). step: they pay each step's change of distance, so backing off costs "
                             "what coming back pays, and the observed records are last step's distances", choices=("record", "step"),
                             bitwise=True)
+    w_rot: float = opt(0.0, "reward=levels: w_rot x (1 - tanh(sin(angle / 2) / sin(rot_scale / 2))), the angle between the tool's "
+                       "and the goal's orientation (about 0.023 per degree near zero with rot_scale 45)", min=0.0, bitwise=True)
+    rot_scale: float = opt(45.0, "w_rot's angle scale, deg", min=1.0, bitwise=True)
+    near_rot: float = opt(0.0, "goals=p2p: if > 0, w_near is paid while the farthest keypoint is in the zone, in full within "
+                          "p2p_rot_tol and times exp(-((angle - p2p_rot_tol) / near_rot)^2) beyond it, deg (goals still need the "
+                          "angle limit)", min=0.0, bitwise=True)
+    reward_kp: str = opt("goal", "reward=levels: the keypoints of the goal, bonus and far terms. goal: the goal test's own. sphere6: "
+                         "+-r on the tool's three axes, r half the handle's length; sphere12: those and the same at r / 2. "
+                         "The goal test, the near payment and the observations keep the goal test's keypoints",
+                         choices=("goal", "sphere6", "sphere12"), bitwise=True)
     near: str = opt("flat", "reward=levels: flat: each step that counts towards a goal pays w_near. curve: it pays w_near x "
                     "c(mean keypoint distance), and every step near_steps x w_near x the change of c, so that coming closer "
                     "pays, backing off costs as much and waiting pays nothing. c rises from 0 at near_from to 1 at near_full, "

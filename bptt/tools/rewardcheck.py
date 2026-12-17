@@ -3,6 +3,9 @@ its goal (so that tools get lifted, pass their goals, reach some and fall).
   p2p:      every reward and the records the policy sees against upstream's reward_utils, followed step by step in numpy
   p2pstep:  the same with task.p2p_progress=step: each step's change of distance, both signs, and last step's distances seen
   curve:    near and closer against the formula in numpy; closer adds up to 10 steps' worth of the curve's change per goal
+  variants: the angle term (w_rot), the near payment's fall beyond the angle limit (near_rot) and the goal, bonus and far
+            terms on sphere keypoints (reward_kp; sphere12 unless --set task.reward_kp=sphere6), against numpy, from starts
+            turned up to 40 deg off the goal
   friction: a tool sliding on the table slows down as in MuJoCo C, where the table's impulses give mu with the elliptic cone; the friction of every contact pair of the model
   all:      the gradient of 8 steps' reward with respect to the actions is finite and not zero
 
@@ -15,7 +18,8 @@ import math
 import numpy as np
 
 N, T = 256, 60
-SETS = {"p2p": ["task.reward=p2p"], "p2pstep": ["task.reward=p2p", "task.p2p_progress=step"], "curve": ["task.near=curve", "task.w_near=40"], "friction": ["task.mu_rest=0.5"]}
+SETS = {"p2p": ["task.reward=p2p"], "p2pstep": ["task.reward=p2p", "task.p2p_progress=step"], "curve": ["task.near=curve", "task.w_near=40"], "friction": ["task.mu_rest=0.5"],
+        "variants": ["task.w_rot=1", "task.near_rot=30", "task.reward_kp=sphere12"]}
 KP = 0.75 * np.array([0.141, 0.03025, 0.0271]) * np.array([[1, 1, 1], [1, 1, -1], [-1, -1, 1], [-1, -1, -1]])   # upstream's fixed size x 1.5 / 2
 
 
@@ -60,6 +64,11 @@ def main():
     up = np.zeros((N, 3))
     up[:, 2] = rng.uniform(0.2, 1.0, N)
     off = rng.uniform(-0.02, 0.02, (N, 3))
+    if a.which == "variants":                          # start turned 0-40 deg about a random axis
+        ax_ = rng.normal(size=(N, 3)); ax_ /= np.linalg.norm(ax_, axis=-1, keepdims=True); th = np.radians(rng.uniform(0, 40, N))
+        dq = np.concatenate([np.cos(th / 2)[:, None], np.sin(th / 2)[:, None] * ax_], -1)
+        w0, x0, w1, x1 = dq[:, :1], dq[:, 1:], gq[:, :1], gq[:, 1:]
+        gq = np.concatenate([w0 * w1 - (x0 * x1).sum(-1, keepdims=True), w0 * x1 + w1 * x0 + np.cross(x0, x1)], -1)
     start = place(np.asarray(aux["goal_pos"]) + off, gq, up, near=jnp.asarray(rng.integers(0, 9, N), jnp.float32), tol=jnp.full(N, 0.02))
     A = 0.3 * jax.random.normal(jax.random.PRNGKey(1), (T, N, tk.nu))
     keys, o = {}, 0
@@ -88,7 +97,7 @@ def main():
         sure = (np.abs(d1.max(-1) - 1.5 * r["b"]["tol"]) > 1e-5) & (np.abs(ang - cfg.p2p_rot_tol) > 0.05)      # not on an edge
         hit = r["b"]["goals"] > r["a"]["goals"]
         out.update(counted_steps=int(near.sum()), goals=int(hit.sum()))
-        assert near.sum() > 200 and hit.sum() > 20
+        assert near.sum() > (50 if a.which == "variants" else 200) and hit.sum() > (5 if a.which == "variants" else 20)
     if a.which == "curve":
         f = lambda d: np.maximum(np.log(cfg.near_from / np.maximum(d, cfg.near_full)) / math.log(cfg.near_from / cfg.near_full), 0) ** cfg.near_pow
         y0, y1 = f(d0.mean(-1)), f(d1.mean(-1))
@@ -125,6 +134,29 @@ def main():
             rec_k, rec_t = np.where(hit[t], -1.0, rec_k), np.where(hit[t][:, None], -1.0, rec_t)
         ok["reward"], ok["records"] = bool(max(err.values()) < 0.01), bool(seen < 1e-4)
         out.update(err=err, records_err=float(seen), paid={n: round(float(v.sum() / N), 2) for n, v in r["terms"].items()})
+    if a.which == "variants":
+        R, G = mat(r["b"]["q"][..., oq + 3:oq + 7]), r["a"]["gR"].reshape(T, N, 3, 3)
+        sh = np.sqrt(np.maximum((3 - np.einsum("...ij,...ij->...", R, G)) / 4, 0) + 1e-6)
+        want_rot = cfg.w_rot * (1 - np.tanh(sh / math.sin(math.radians(cfg.rot_scale) / 2)))
+        kin = d1.max(-1) <= 1.5 * r["b"]["tol"]
+        want_near = cfg.w_near * kin * np.exp(-(np.maximum(ang - cfg.p2p_rot_tol, 0) / cfg.near_rot) ** 2)
+        kedge = np.abs(d1.max(-1) - 1.5 * r["b"]["tol"]) > 1e-5
+        rr = 0.02 * np.asarray(c["pool"]["scale"])[np.asarray(aux["oid"]).astype(int), 0]
+        K = np.concatenate([np.eye(3), -np.eye(3)])
+        K = np.concatenate([K, 0.5 * K]) if cfg.reward_kp == "sphere12" else K
+        k = rr[:, None, None] * K[None]                                              # (N, n, 3)
+        dvec = (r["b"]["q"][..., oq:oq + 3] - r["a"]["gp"])[..., None, :] + np.einsum("tnij,nkj->tnki", R - G, k)
+        dr = np.linalg.norm(dvec, axis=-1).mean(-1)
+        want = dict(rot=want_rot, goal=cfg.w_goal * (1 - np.tanh(dr / 0.1)), bonus=cfg.w_bonus * np.exp(-(dr / 0.02) ** 2),
+                    far=cfg.w_far * np.maximum(0.6 - dr, 0))
+        err = {n: float(np.abs(r["terms"][n] - v).max()) for n, v in want.items()}
+        err["near"] = float(np.abs(r["terms"]["near"] - want_near)[kedge].max())
+        ok["terms"] = bool(max(err.values()) < 2e-3)
+        dk = np.linalg.norm(r["b"]["q"][..., None, oq:oq + 3] + np.einsum("...ij,kj->...ki", R, KP) - r["a"]["gp"][..., None, :] - np.einsum("...ij,kj->...ki", G, KP), axis=-1).mean(-1)
+        out.update(err=err, keypoints=cfg.reward_kp, radius_cm=[round(float(100 * rr.min()), 1), round(float(100 * np.median(rr)), 1), round(float(100 * rr.max()), 1)],
+                   angle_deg=[round(float(np.percentile(ang, q)), 1) for q in (5, 50, 95)],
+                   near_partly_paid=int(((want_near > 0) & (want_near < cfg.w_near - 1e-3)).sum()),
+                   sphere_vs_box_mean_cm=[round(float(100 * np.median(dr)), 2), round(float(100 * np.median(dk)), 2)])
     if a.which == "friction":
         yaw = rng.uniform(0, 2 * np.pi, N)
         pos = np.stack([np.zeros(N), np.zeros(N), np.asarray(aux["rest_z"]) + 2e-4], -1)
