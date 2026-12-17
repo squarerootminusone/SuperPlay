@@ -124,6 +124,8 @@ class HandplayConfig(BenchConfig):
                         "Play2Perfect's 1.5 on tips and 0.5 elsewhere are averaged, which makes 1.0 at a fingertip", min=0.0,
                         bitwise=True)
     self_collide: bool = opt(False, "hand parts collide with each other", bitwise=True)
+    self_pairs: str = opt("", "Sharpa: explicit hand-hand contact pairs ('p2p': scene.sharpa_self_pairs; '': none)",
+                          bitwise=True)
     nativeccd: bool = opt(False, "MuJoCo's native CCD on in the scene (box-box by GJK/EPA); off: box-box by the "
                           "separating-axis routine, and MuJoCo C (the evaluator, the checks) collides cylinder pairs "
                           "with libccd, unlike the engine (native CCD); on is the setting that matches with cylinders",

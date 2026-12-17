@@ -354,8 +354,8 @@ def p2p_table(xml):
 def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_collide=False, kp_lin=20000.0,
             kv_lin=800.0, kp_rot=400.0, kv_rot=20.0, lin_range=(0.35, 0.35, 0.5), rot_range=(0.8, 0.8, 1.6),
             obj_first=False, shape="box", half_y=0.0, half_z=0.0, arm="", arm_x=-1.1, arm_z=0.0, cone="elliptic",
-            obj_solimp="", hand="shadow", arm_table=False, visual=False, p2p=None, nativeccd=False):
-    """MJCF text of the scene. nativeccd: MuJoCo's native CCD on (box-box and the cylinder pairs by GJK/EPA in both
+            obj_solimp="", hand="shadow", arm_table=False, visual=False, p2p=None, nativeccd=False, self_pairs=""):
+    """MJCF text of the scene. self_pairs (Sharpa only): explicit hand-hand contact pairs (sharpa_self_pairs). nativeccd: MuJoCo's native CCD on (box-box and the cylinder pairs by GJK/EPA in both
     simulators); off (default): box-box by the separating-axis routine, but MuJoCo C then collides cylinder pairs
     with libccd while the engine always uses native CCD for them. shape="p2p" with p2p=p2p_bounds(pool): Play2Perfect's handle-and-head object body
     (p2p_body) at the pool's largest sizes, whose per-world sizes the engine sets. The base joints are named base_<x|y|z|rx|ry|rz>, their servos base_a<...>, the object
@@ -368,7 +368,8 @@ def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_col
     if hand == "sharpa":
         return _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, kv_lin, kp_rot, kv_rot,
                                lin_range, rot_range, obj_first, shape, half_y, half_z, arm, arm_x, arm_z, cone,
-                               obj_solimp, arm_table, visual, p2p, nativeccd)
+                               obj_solimp, arm_table, visual, p2p, nativeccd, self_pairs)
+    assert not self_pairs, "self_pairs: the Sharpa hand only"
     root = ET.parse(HAND_XML).getroot()
     comp = root.find("compiler")
     comp.attrib.pop("meshdir", None)
@@ -418,9 +419,32 @@ def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_col
                    visual, p2p)
 
 
+# Hand-hand contacts of the Sharpa (task.self_pairs), as explicit pairs of its collision shapes, so that only the pairs
+# that can meet are tested (self_collide=True instead turns on all 126 pairs, including ones that overlap in the open
+# hand). Chosen from the visual meshes' overlaps on recorded frames of both policies (tools/selfgeom.py): the ring
+# and pinky crossing, the thumb through the four fingers, thumb and fingertips into the palm and the pinky metacarpal.
+# Left out: the pairs Play2Perfect filters (palm-thumb metacarpal, palm-proximal phalanges, pinky MC-pinky PP, thumb
+# MC-thumb PP: they touch across the two-joint knuckles), jointed pairs, and the side-by-side index-middle and
+# middle-ring pairs (their side-to-side joints move +-2 deg; meshes overlap there by at most 2.4 mm).
+# Frictionless (condim 1): one constraint row per contact, and fingers slide past each other.
+SELF_PAIR_ATTR = dict(condim="1", solref="0.005 1", solimp="0.5 0.99 0.0001", margin="0", gap="0")
+
+
+def sharpa_self_pairs(mode):
+    assert mode in ("p2p",), f"self_pairs={mode!r}: 'p2p'"
+    L = lambda f, p: f"left_{f}_{p}"
+    F, PH = ("index", "middle", "ring", "pinky"), ("PP", "MP", "DP")
+    out = [(L("ring", a), L("pinky", b)) for a in PH for b in PH]
+    out += [(L("thumb", t), L(f, p)) for t in ("MC", "PP", "DP") for f in F for p in PH]
+    out += [(L("thumb", t), x) for t in ("PP", "DP") for x in ("left_hand_C_MC", "left_pinky_MC")]
+    out += [(L(f, p), "left_hand_C_MC") for f in F for p in ("MP", "DP")]
+    out += [(L(f, p), "left_pinky_MC") for f in ("ring", "pinky") for p in ("MP", "DP")]
+    return out
+
+
 def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, kv_lin, kp_rot, kv_rot, lin_range,
                     rot_range, obj_first, shape, half_y, half_z, arm, arm_x, arm_z, cone, obj_solimp, arm_table, visual,
-                    p2p=None, nativeccd=False):
+                    p2p=None, nativeccd=False, self_pairs=""):
     meta = json.loads(SHARPA_META.read_text())
     root = ET.parse(SHARPA_XML).getroot()
     comp = root.find("compiler")
@@ -452,6 +476,12 @@ def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, 
             g.set("conaffinity", "1" if self_collide else "0")
             g.set("rgba", "0.85 0.6 0.35 1")
             g.set("group", "3" if visual else "0")
+    if self_pairs:
+        con = root.find("contact")
+        if con is None:
+            con = ET.SubElement(root, "contact")
+        for b1, b2 in sharpa_self_pairs(self_pairs):
+            ET.SubElement(con, "pair", geom1=f"{b1}_c", geom2=f"{b2}_c", **SELF_PAIR_ATTR)
     # The engine reads its tendon-actuator table without checking that there is one: with no tendon actuator (the
     # Sharpa has none, the Shadow four) k_post reads address 0 (round a16, compute-sanitizer). A fixed tendon on an
     # inert pad joint with one weak servo avoids it; env.py gives that servo no action (dscale 0). Ported from 70d7a3f.
