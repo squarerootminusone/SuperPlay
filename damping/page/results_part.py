@@ -65,9 +65,9 @@ def add(R, out, data, V, G):
             f"Scored on the checked goals with the 15° limit: goals per episode, and in brackets the episodes with at least one goal. Lyra, two seeds each, half GPUs, about 9,200 updates.")
     # trained with Play2Perfect's delays and noise (late*), and everything tested under them (latecheck.jsonl, tag p2p)
     lc = defaultdict(list)
-    f = R / "latecheck.jsonl"
-    for l in open(f) if f.exists() else ():
-        r = json.loads(l); lc[r["run"][:-3], r["tag"], r["delay"]].append((r["goals"], r["share1"]))
+    for f in (R / "latecheck.jsonl", R / "latecheck2.jsonl"):
+        for l in open(f) if f.exists() else ():
+            r = json.loads(l); lc[r["run"][:-3], r["tag"], r["delay"]].append((r["goals"], r["share1"]))
     LN = {"late1": "One limit of 1.0 rad/s", "latefit": "Speed limits from the goals", "latedef": "Old default, 0.15 rad/s", "lateff": "Speed limits from the goals with feed-forward"}
     for (k, t, d), x in lc.items(): V[f"lc_{k}_{t}_{d}"] = f"{m([a for a, _ in x]) + 1e-6:.1f}"
     LW = ("default", "capfit", "capff", "cap2x", "cap1")
