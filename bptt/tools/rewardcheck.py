@@ -1,11 +1,12 @@
 """Check of task.reward=p2p, task.near=curve and task.mu_rest over 60 steps from 256 starts with the tool thrown up next to
 its goal (so that tools get lifted, pass their goals, reach some and fall).
   p2p:      every reward and the records the policy sees against upstream's reward_utils, followed step by step in numpy
+  p2pstep:  the same with task.p2p_progress=step: each step's change of distance, both signs, and last step's distances seen
   curve:    near and closer against the formula in numpy; closer adds up to 10 steps' worth of the curve's change per goal
   friction: a tool sliding on the table slows down as in MuJoCo C, where the table's impulses give mu with the elliptic cone; the friction of every contact pair of the model
   all:      the gradient of 8 steps' reward with respect to the actions is finite and not zero
 
-  python tools/rewardcheck.py configs/p2p_tools.toml --which p2p|curve|friction [--set task.x=y ...]
+  python tools/rewardcheck.py configs/p2p_tools.toml --which p2p|p2pstep|curve|friction [--set task.x=y ...]
 """
 import argparse
 import json
@@ -14,7 +15,7 @@ import math
 import numpy as np
 
 N, T = 256, 60
-SETS = {"p2p": ["task.reward=p2p"], "curve": ["task.near=curve", "task.w_near=40"], "friction": ["task.mu_rest=0.5"]}
+SETS = {"p2p": ["task.reward=p2p"], "p2pstep": ["task.reward=p2p", "task.p2p_progress=step"], "curve": ["task.near=curve", "task.w_near=40"], "friction": ["task.mu_rest=0.5"]}
 KP = 0.75 * np.array([0.141, 0.03025, 0.0271]) * np.array([[1, 1, 1], [1, 1, -1], [-1, -1, 1], [-1, -1, -1]])   # upstream's fixed size x 1.5 / 2
 
 
@@ -99,8 +100,9 @@ def main():
         last = np.where(hit.any(0), hit.argmax(0), T - 1)
         ok["adds_up"] = bool(np.abs(tot - 400 * (y1[last, np.arange(N)] - y0[0])).max() < 1.0)
         out.update(err=[float(e1), float(e2)], curve={str(x): round(float(40 * f(x / 100)), 1) for x in (5, 4, 3, 2, 1, 0.5)})
-    if a.which == "p2p":
-        k = cfg.p2p_rew_scale
+    if a.which in ("p2p", "p2pstep"):
+        k, step = cfg.p2p_rew_scale, a.which == "p2pstep"
+        lo = -np.inf if step else 0.0
         rec_k, rec_t, lifted = -np.ones(N), -np.ones((N, 5)), np.zeros(N, bool)
         err, seen = {}, 0.0
         for t in range(T):
@@ -110,9 +112,9 @@ def main():
             rec_k, rec_t = np.where(rec_k < 0, dm, rec_k), np.where(rec_t < 0, tip, rec_t)
             z = 0.05 + op[:, 2] - b["rest"]
             was, lifted = lifted, lifted | (z > 0.15)
-            want = dict(lift=20 * np.clip(z, 0, 0.5) * ~lifted, lifted=300.0 * (lifted & ~was), reach=50 * np.clip(rec_t - tip, 0, 10).sum(-1) * ~lifted,
-                        closer=200 * np.clip(rec_k - dm, 0, 100) * lifted, near=100.0 * near[t])
-            rec_k, rec_t = np.minimum(rec_k, dm), np.minimum(rec_t, tip)
+            want = dict(lift=20 * np.clip(z, 0, 0.5) * ~lifted, lifted=300.0 * (lifted & ~was), reach=50 * np.clip(rec_t - tip, lo, 10).sum(-1) * ~lifted,
+                        closer=200 * np.clip(rec_k - dm, lo, 100) * lifted, near=100.0 * near[t])
+            rec_k, rec_t = (dm, tip) if step else (np.minimum(rec_k, dm), np.minimum(rec_t, tip))
             edge = (np.abs(z - 0.15) > 1e-5) & sure[t]
             for n, v in want.items():
                 err[n] = max(err.get(n, 0.0), float(np.abs(r["terms"][n][t] - k * v)[edge].max()))

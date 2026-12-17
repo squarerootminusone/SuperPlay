@@ -647,6 +647,8 @@ class HandPlay(Spec):
         up = jnp.maximum(prev["rec_lift"], (jax.lax.stop_gradient(op[:, 2]) - prev["rest_z"] > 0.10).astype(F32))
         kp0 = jnp.where(prev["rec_kp"] < 0, d_max, prev["rec_kp"])
         tip0 = jnp.where(prev["rec_tip"] < 0, tip, prev["rec_tip"])
+        if self.cfg.p2p_progress == "step":            # each step's change, both signs; the "records" are last step's distances
+            return (jnp.sum(tip0 - tip, -1), kp0 - d_max), up, d_max, tip
         gain = jnp.sum(jnp.maximum(tip0 - tip, 0.0), -1), jnp.maximum(kp0 - d_max, 0.0)
         return gain, up, jnp.minimum(kp0, d_max), jnp.minimum(tip0, tip)
 

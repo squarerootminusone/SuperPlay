@@ -202,6 +202,10 @@ class HandplayConfig(BenchConfig):
     p2p_rew_scale: float = opt(0.3, "reward=p2p: Play2Perfect's own reward (progress beyond the best so far, 300 for lifting, "
                                "100 for each of the 10 steps that reach a goal) times this. 0.3 makes the last one our "
                                "w_near of 30", min=0.0, bitwise=True)
+    p2p_progress: str = opt("record", "reward=p2p: record: fingertips and the farthest keypoint pay only for beating their best "
+                            "distance so far (Play2Perfect). step: they pay each step's change of distance, so backing off costs "
+                            "what coming back pays, and the observed records are last step's distances", choices=("record", "step"),
+                            bitwise=True)
     near: str = opt("flat", "reward=levels: flat: each step that counts towards a goal pays w_near. curve: it pays w_near x "
                     "c(mean keypoint distance), and every step near_steps x w_near x the change of c, so that coming closer "
                     "pays, backing off costs as much and waiting pays nothing. c rises from 0 at near_from to 1 at near_full, "
