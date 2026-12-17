@@ -1,6 +1,7 @@
 """Why do erasers, goals far off in angle and first goals stall? From recordings (tools/record.py) of chained goals, first
 20 s, attempts split as in tools/stat56.py (reached within 10 s / stall / fall). Contacts and the palm frame come from
-mj_fwdPosition of each env's own model (model_e{i}.mjb) at the recorded qpos.
+mj_fwdPosition of each env's own model (the recording's model.mjb with that env's pool object, scene.p2p_model) at the
+recorded qpos.
 Per attempt: tool kind, first goal or later, start angle (deg), the long-axis share of the missing turn at the start,
 tool height above its start, outcome, time to reach; angle left after 1, 2, 5 and 10 s; how much of the turn so far
 was made in the hand (tool against palm) and how much by the arm (palm in the world); fingertips on the tool 1 s
@@ -31,8 +32,8 @@ def axis_angle(M):
 
 class Probe:
     """Contacts and the palm frame of one env at given recorded qpos rows."""
-    def __init__(self, path):
-        self.m = mujoco.MjModel.from_binary_path(str(path))
+    def __init__(self, m):
+        self.m = m
         self.d = mujoco.MjData(self.m)
         m = self.m
         bid = lambda n: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, n)
@@ -82,8 +83,10 @@ def one(d):
     ax, ang = axis_angle(np.swapaxes(R, -1, -2) @ gR)
     zo = 100 * (p[..., 2] - p[0, :, 2])
     A, S = [], []
+    from handplay import p2p_objects, scene
+    P = p2p_objects.pool(per_type=100, cylinders=True, types=p2p_objects.P2P_TYPES)
     for e in range(N):
-        pr = Probe(d / f"model_e{e}.mjb")
+        pr = Probe(scene.p2p_model(m0, P, int(eps[e]["oid"])))
         ch = [t for t in range(1, T) if G[t, e] > G[t - 1, e]]
         low = np.flatnonzero(p[:, e, 2] - p[0, e, 2] < -0.05)
         end, last = T - 1, 0
