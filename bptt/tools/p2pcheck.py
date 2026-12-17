@@ -46,7 +46,8 @@ def main():
     ap.add_argument("--arm", action="store_true", help="the hand on the KUKA arm (links touching the table)")
     ap.add_argument("--table", default="plane", choices=("plane", "p2p"), help="task.table")
     ap.add_argument("--hand", default="shadow", choices=("shadow", "sharpa"), help="task.hand (sharpa: arm_x -0.9)")
-    ap.add_argument("--self_pairs", default="", help="task.self_pairs (Sharpa hand-hand contact pairs: p2p)")
+    ap.add_argument("--self_pairs", default="", help="task.self_pairs (Sharpa hand-hand contact pairs: p2p, env)")
+    ap.add_argument("--self_margin", type=float, default=0.0, help="task.self_margin")
     ap.add_argument("--sizes", default="", help="boxes through the per-world object path (task.sizes, mm), not p2p")
     ap.add_argument("--cdump", type=int, default=0, help="contact comparison per pair at the last substep "
                     "(the engine's contact table); N detailed object-pair mismatches kept")
@@ -105,7 +106,7 @@ def main():
         kw.update(arm="iiwa14", arm_table=True, arm_x=-0.9 if a.hand == "sharpa" else -1.1)
     if a.arm and a.table == "p2p" and a.hand == "sharpa":   # Play2Perfect's arm base and configuration
         kw.update(arm_x=-0.8, arm_z=-0.53, arm_pose="p2p")
-    kw.update(table=a.table, hand=a.hand, self_pairs=a.self_pairs)
+    kw.update(table=a.table, hand=a.hand, self_pairs=a.self_pairs, self_margin=a.self_margin)
     if a.cube and a.shape:
         kw.update(shape=a.shape)
     if a.cube and a.boxdims:
