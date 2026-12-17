@@ -1,0 +1,9 @@
+# Bitwise check of the register caps on the P2P tool scene (tools/bitcheck.py: 2,048 worlds, 150 forward steps, then
+# the gradient of a 16-step window), engine feat/sm90-forest-adj-cap. base_again: is the engine itself deterministic.
+0 base
+1 base_again
+2 adj168 DK_SM90_FOREST_ADJ_N=168
+3 adj128 DK_SM90_FOREST_ADJ_N=128
+0 post128 DK_FOREST_POST_CAP=1
+1 adjpost128 DK_SM90_FOREST_ADJ_N=128 DK_FOREST_POST_CAP=1
+2 adj192 DK_SM90_FOREST_ADJ_N=192
