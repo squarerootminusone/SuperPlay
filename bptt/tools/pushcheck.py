@@ -1,0 +1,77 @@
+"""Check of task.push_* (pushes on a lifted tool). From N starts the tool is moved 40 cm up and 50 cm sideways, away
+from hand and table, at rest; one control step later its velocity change must be (gravity + force / mass) x dt
+(linear; the angular change against the principal moments is reported only, it assumes the inertia's axes are
+the body's), the pushes must fire with the
+worlds' chances, none may fire with the tool at rest on the table, and an action gradient through a pushed step must be
+finite.
+  python tools/pushcheck.py configs/p2p_tools.toml --set task.push_force=16.7 task.push_torque=1.67"""
+import argparse
+import dataclasses
+import json
+
+import numpy as np
+
+N = 256
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("config")
+    ap.add_argument("--set", nargs="+", default=[])
+    a = ap.parse_args()
+    import jax
+    import jax.numpy as jnp
+    from nablapo.config import resolve
+    from nablapo.core.trainer import jax_setup
+    from nablapo.tasks import registry
+    jax_setup()
+    cfg = resolve(a.config, ["task.push_p_lo=0.2", "task.push_p_hi=0.8", *a.set]).config.task
+    env = registry.get(cfg.family)(cfg).build({"batch_sizes": (N,)}).env
+    tk = env.task
+    L = tk.spec.consts(tk)["L"]
+    aq, av = L["obj_q"], L["obj_v"]
+    s0 = env.batch_reset(jax.random.PRNGKey(0), N)
+    q = s0.ts.qpos.at[:, aq + 2].add(0.40).at[:, aq].add(0.50)
+    up = s0._replace(ts=tk._attach(s0.ts._replace(qpos=q, qvel=jnp.zeros_like(s0.ts.qvel))))
+    u = jnp.zeros((N, env.action_dim))
+    pool = tk.spec.consts(tk)["pool"]
+    inert = np.asarray(pool["inert"])[np.asarray(s0.ts.aux["oid"]).astype(int)]
+    f, t = (np.asarray(x, np.float64) for x in tk.push(up.ts, jnp.asarray(inert[:, 0])))
+    s1 = jax.jit(env.batch_step)(up, u)
+    dt = cfg.control_dt
+    v1 = np.asarray(s1.ts.qvel[:, av:av + 6], np.float64)
+    m = inert[:, 0:1].astype(np.float64)
+    g = np.array([0.0, 0.0, -9.81])
+    want_v = (g + f / m) * dt
+    err_v = np.abs(v1[:, :3] - want_v).max(-1) / np.maximum(np.linalg.norm(want_v, axis=-1), 1e-3)
+    # angular: free joint qvel's rotational part is in the body frame (MuJoCo); world torque -> body frame
+    qq = np.asarray(up.ts.qpos[:, aq + 3:aq + 7], np.float64)
+    w_, x_, y_, z_ = (qq / np.linalg.norm(qq, axis=-1, keepdims=True)).T
+    R = np.stack([1 - 2 * (y_ * y_ + z_ * z_), 2 * (x_ * y_ - z_ * w_), 2 * (x_ * z_ + y_ * w_), 2 * (x_ * y_ + z_ * w_), 1 - 2 * (x_ * x_ + z_ * z_),
+                  2 * (y_ * z_ - x_ * w_), 2 * (x_ * z_ - y_ * w_), 2 * (y_ * z_ + x_ * w_), 1 - 2 * (x_ * x_ + y_ * y_)], -1).reshape(N, 3, 3)
+    tb = np.einsum("nji,nj->ni", R, t)
+    want_w = tb / inert[:, 1:4] * dt
+    fired_t = np.linalg.norm(t, axis=-1) > 0
+    err_w = np.abs(v1[:, 3:] - want_w).max(-1) / np.maximum(np.linalg.norm(want_w, axis=-1), 1e-3)
+    p = np.asarray(s0.ts.aux["push_p"])
+    f0, t0 = (np.asarray(x) for x in tk.push(s0.ts, jnp.asarray(inert[:, 0])))
+
+    def ret(A):
+        s_ = env.batch_step(up, A)
+        return jnp.sum(s_.ts.qpos) + jnp.sum(s_.ts.qvel)
+    gr = np.asarray(jax.jit(jax.grad(ret))(0.1 * jnp.ones((N, env.action_dim))))
+    fired_f = np.linalg.norm(f, axis=-1) > 0
+    out = dict(fired_force=round(float(fired_f.mean()), 3), fired_torque=round(float(fired_t.mean()), 3),
+               mean_chance=round(float(p.mean()), 3), chance_range=[round(float(p.min()), 4), round(float(p.max()), 4)],
+               force_per_kg_std=round(float((f[fired_f] / m[fired_f]).std()), 2), lin_rel_err_max=round(float(err_v.max()), 4),
+               ang_rel_err_median_fired=round(float(np.median(err_w[fired_t])), 4) if fired_t.any() else None,
+               ang_rel_err_p90_fired=round(float(np.percentile(err_w[fired_t], 90)), 4) if fired_t.any() else None,
+               at_rest_pushes=int((np.abs(f0).sum(-1) > 0).sum() + (np.abs(t0).sum(-1) > 0).sum()),
+               grad_finite=bool(np.isfinite(gr).all()), grad_nonzero=bool((gr != 0).any()))
+    ok = (abs(out["fired_force"] - p.mean()) < 0.1 and out["lin_rel_err_max"] < 0.02 and out["at_rest_pushes"] == 0
+          and out["grad_finite"] and abs(out["force_per_kg_std"] / cfg.push_force - 1) < 0.1)
+    print(json.dumps({"check": "push", "pass": bool(ok), **out}))
+
+
+if __name__ == "__main__":
+    main()

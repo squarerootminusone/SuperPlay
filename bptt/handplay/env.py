@@ -158,10 +158,12 @@ class HandPlay(Spec):
             b = self.p2p_b
             mx = {"obj_handle": b["box"], "obj_hcyl": (b["cyl"] or (0, 0)) + (0.0,), "obj_head": b["head"]}
             pm = {"obj_handle": 0.0, "obj_hcyl": 0.0, "obj_head": b["head_x"]}
-            return PhysicsParams(("object_size", "body_inertial"), size_geom=self.p2p_g,
+            push = self.cfg.push_force > 0 or self.cfg.push_torque > 0
+            return PhysicsParams(("object_size", "body_inertial") + (("xfrc",) if push else ()), size_geom=self.p2p_g,
                                  object_size_max=tuple(tuple(mx[g][:3]) for g in self.p2p_g),
                                  object_pos_max=tuple(pm[g] for g in self.p2p_g), inertial_bodies=("obj",),
-                                 invweight0=self.cfg.invweight)
+                                 xfrc_bodies=("obj",) if push else (), invweight0=self.cfg.invweight)
+        assert not (self.cfg.push_force or self.cfg.push_torque), "task.push_*: needs task.objects=p2p"
         if self.sizes is None:
             return None
         mode = self.cfg.inertia                        # how each world gets its box's inertia (HandplayConfig.inertia)
@@ -397,6 +399,9 @@ class HandPlay(Spec):
             # none yet); clk: steps since the last tightening; gseed: the world's seed for its next goals
             extra = {**extra, "since": zero, "goals": zero, "near": zero, "tol": zero - 1.0, "gema": zero - 1.0,
                      "clk": zero, "gseed": rnd.uniform((B,), 0.0, 2.0 ** 24)}
+            if cfg.push_force > 0 or cfg.push_torque > 0:   # each world's chance of a push per step (task.push_p_*)
+                lo, hi = math.log(cfg.push_p_lo), math.log(cfg.push_p_hi)
+                extra = {**extra, "push_p": jnp.exp(rnd.uniform((B,), lo, hi))}
             if cfg.reward == "p2p":                    # the records of _p2p_records; -1: the next step's own distances
                 extra = {**extra, "rec_lift": zero, "rec_kp": zero - 1.0, "rec_tip": jnp.full((B, 5), -1.0, F32)}
         ko = self.kp_world(env, extra["oid"]) if "oid" in extra else None
@@ -769,6 +774,7 @@ class HandTask(EngineTask):
             assert lay["params.object_size"][1] == w_size and (inert is None or lay[inert[0]][1] == inert[1]), lay
             self._com = (int(self.info["com_words"]), lay["params.object_size"][0],
                          None if inert is None else (lay[inert[0]][0], inert[2]))
+            self._xfrc = lay["params.xfrc"][0] if "params.xfrc" in lay else None
         self.ctrl_lo, self.ctrl_hi = self.action_low, self.action_high
         self.action_low = -np.ones(self.nu, np.float32)
         self.action_high = np.ones(self.nu, np.float32)
@@ -820,7 +826,11 @@ class HandTask(EngineTask):
             oid = jax.lax.stop_gradient(state.aux["oid"]).astype(jnp.int32)
             blk, inert = jnp.asarray(pool["blk"])[oid], jnp.asarray(pool["inert"])[oid]
             com = jnp.zeros((oid.shape[0], W), F32).at[:, o_size:o_size + blk.shape[1]].set(blk)
-            return com.at[:, o_inert[0]:o_inert[0] + 7].set(inert)
+            com = com.at[:, o_inert[0]:o_inert[0] + 7].set(inert)
+            if self._xfrc is not None:                 # this step's push: force, torque (world), at the centre of mass
+                f, t = self.push(state, inert[:, 0])
+                com = com.at[:, self._xfrc:self._xfrc + 9].set(jnp.concatenate([f, t, inert[:, 4:7]], -1))
+            return com
         size = jax.lax.stop_gradient(state.aux["osize"])
         B, mass = size.shape[0], float(self.spec.cfg.mass)
         com = jnp.zeros((B, W), F32).at[:, o_size:o_size + 3].set(size)
@@ -830,6 +840,28 @@ class HandTask(EngineTask):
         inert = jnp.stack([jnp.full((B,), mass, F32), mass / 3.0 * (y + z), mass / 3.0 * (x + z),
                            mass / 3.0 * (x + y)], -1)[:, o_inert[1]:]
         return com.at[:, o_inert[0]:o_inert[0] + inert.shape[1]].set(inert)
+
+    def push(self, state, mass):
+        """(force, torque) (B, 3) on the tool in this control step (task.push_*): each fires with the world's chance
+        aux["push_p"], drawn from the world's seed and the step, so a stored state always gets the same; only once the
+        tool is lifted: its centre 15 cm above its rest height before the step (Play2Perfect: its lift latch at 15 cm,
+        from the previous step)."""
+        cfg = self.spec.cfg
+        a = state.aux
+
+        def draw(seed, t):
+            k = jax.random.split(jax.random.fold_in(jax.random.fold_in(jax.random.PRNGKey(31), seed.astype(jnp.uint32)),
+                                                    t.astype(jnp.uint32)), 4)
+            return (jax.random.uniform(k[0], ()), jax.random.uniform(k[1], ()),
+                    jax.random.normal(k[2], (3,), F32), jax.random.normal(k[3], (3,), F32))
+        uf, ut, nf, nt = jax.vmap(draw)(jax.lax.stop_gradient(a["gseed"]), state.t)
+        z = state.qpos[:, self.spec.consts(self)["L"]["obj_q"] + 2]
+        on = jax.lax.stop_gradient(z - a["rest_z"]) > 0.15
+        m = jax.lax.stop_gradient(mass)[:, None]
+        p = jax.lax.stop_gradient(a["push_p"])
+        f = jnp.where((on & (uf < p))[:, None], cfg.push_force * m * nf, 0.0)
+        t = jnp.where((on & (ut < p))[:, None], cfg.push_torque * m * nt, 0.0)
+        return f, t
 
     def physics(self, qpos, qvel, warm, ctrl, substeps, contacts=False, com=None):
         """As the engine Task's, with the per-world input row com (None: the Task's own, zeros)."""

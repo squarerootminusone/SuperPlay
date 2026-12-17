@@ -286,6 +286,16 @@ class HandplayConfig(BenchConfig):
                             "delay_obs (Play2Perfect: 9)", min=0, bitwise=True)
     noise_obj_pos: float = opt(0.0, "the object position in the policy's observation: normal noise of this standard "
                                     "deviation per axis, m, new at every step (Play2Perfect: 0.01)", min=0.0, bitwise=True)
+    push_force: float = opt(0.0, "pushes on a lifted tool (Play2Perfect's force DR): in a step where a push fires, a force "
+                                 "drawn per axis as normal x this x the tool's mass (N per kg) acts on its centre of mass "
+                                 "for the whole control step. Play2Perfect: 20 for 1/60 s, i.e. 16.7 at our 20 ms for the "
+                                 "same impulse. Needs task.objects=p2p and goals=p2p", min=0.0, bitwise=True)
+    push_torque: float = opt(0.0, "pushes on a lifted tool: torque drawn as push_force's, N m per kg (Play2Perfect: 2, i.e. "
+                                  "1.67 at 20 ms)", min=0.0, bitwise=True)
+    push_p_lo: float = opt(0.0012, "pushes: each world's chance of a push per control step is log-uniform between push_p_lo "
+                                   "and push_p_hi, drawn at reset; force and torque fire independently (Play2Perfect: "
+                                   "0.001 to 0.1 per 1/60 s step, i.e. 0.0012 to 0.12 per 20 ms)", min=1e-6, bitwise=True)
+    push_p_hi: float = opt(0.12, "pushes: see push_p_lo", min=1e-6, bitwise=True)
     noise_obj_rot: float = opt(0.0, "the object rotation in the policy's observation: turned about a random axis by an angle "
                                     "uniform within +- this, degrees, new at every step (Play2Perfect: 5)", min=0.0, bitwise=True)
     calls: bool = opt(False, "one engine call per substep (as adapt and jump do), for their overhead", bitwise=True)

@@ -1,0 +1,7 @@
+# Play2Perfect's realism settings on the default with two-sphere keypoints (17 Dec night), 1 h, seed 0; baseline v1_sph12_s0.
+# delay: action and observation 0-3 steps (0-60 ms); stale: object pose 0-9 steps old, 1 cm, 5 deg; push: 16.7 N/kg and
+# 1.67 N m/kg for one 20 ms step (Play2Perfect's impulse at 60 Hz), chance 0.0012-0.12 per step, tool 15 cm up.
+0 r1_delay_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.delay_act=3|task.delay_obs=3 bench 60
+1 r1_stale_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.delay_obj=9|task.noise_obj_pos=0.01|task.noise_obj_rot=5 bench 60
+2 r1_push_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.push_force=16.7|task.push_torque=1.67 bench 60
+3 r1_all_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.delay_act=3|task.delay_obs=3|task.delay_obj=9|task.noise_obj_pos=0.01|task.noise_obj_rot=5|task.push_force=16.7|task.push_torque=1.67 bench 60
