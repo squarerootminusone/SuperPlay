@@ -43,7 +43,13 @@ def main():
     m = inert[:, 0:1].astype(np.float64)
     g = np.array([0.0, 0.0, -9.81])
     want_v = (g + f / m) * dt
-    err_v = np.abs(v1[:, :3] - want_v).max(-1) / np.maximum(np.linalg.norm(want_v, axis=-1), 1e-3)
+    # the free joint's linear velocity is the body origin's; the centre of mass sits at inert[:, 4:7] in the body frame
+    q1 = np.asarray(s1.ts.qpos[:, aq + 3:aq + 7], np.float64)
+    w1, x1, y1, z1 = (q1 / np.linalg.norm(q1, axis=-1, keepdims=True)).T
+    R1 = np.stack([1 - 2 * (y1 * y1 + z1 * z1), 2 * (x1 * y1 - z1 * w1), 2 * (x1 * z1 + y1 * w1), 2 * (x1 * y1 + z1 * w1), 1 - 2 * (x1 * x1 + z1 * z1),
+                   2 * (y1 * z1 - x1 * w1), 2 * (x1 * z1 - y1 * w1), 2 * (y1 * z1 + x1 * w1), 1 - 2 * (x1 * x1 + y1 * y1)], -1).reshape(N, 3, 3)
+    vcom = v1[:, :3] + np.cross(np.einsum("nij,nj->ni", R1, v1[:, 3:]), np.einsum("nij,nj->ni", R1, inert[:, 4:7].astype(np.float64)))
+    err_v = np.abs(vcom - want_v).max(-1) / np.maximum(np.linalg.norm(want_v, axis=-1), 1e-3)
     # angular: free joint qvel's rotational part is in the body frame (MuJoCo); world torque -> body frame
     qq = np.asarray(up.ts.qpos[:, aq + 3:aq + 7], np.float64)
     w_, x_, y_, z_ = (qq / np.linalg.norm(qq, axis=-1, keepdims=True)).T
@@ -65,7 +71,7 @@ def main():
     diag = dict(lin_rel_err_median=round(float(np.median(err_v)), 4), lin_bad_share=round(float(bad.mean()), 3),
                 lin_bad_share_unfired=round(float(bad[~fired_f].mean()), 3) if (~fired_f).any() else None,
                 lin_bad_share_fired=round(float(bad[fired_f].mean()), 3) if fired_f.any() else None,
-                bad_examples=[dict(v=np.round(v1[i, :3], 3).tolist(), want=np.round(want_v[i], 3).tolist(), m=round(float(m[i, 0]), 4),
+                bad_examples=[dict(v=np.round(vcom[i], 3).tolist(), want=np.round(want_v[i], 3).tolist(), m=round(float(m[i, 0]), 4),
                                    f=np.round(f[i], 2).tolist(), oid=int(np.asarray(s0.ts.aux["oid"])[i]),
                                    pos=np.round(np.asarray(up.ts.qpos[i, aq:aq + 3]), 3).tolist(),
                                    pos1=np.round(np.asarray(s1.ts.qpos[i, aq:aq + 3]), 3).tolist())
