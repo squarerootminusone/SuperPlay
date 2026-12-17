@@ -29,7 +29,7 @@ srun --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "
     CONFIG=configs/p2p_tools.toml ARMS=\"\$(grep -v '^#' $P/\$f.txt)\" TASK_OVERRIDE=' ' PREBUILD_SCENES=none BIND_NUMA=\$b \
       PROF_START=30 PROF_N=4 NSYS=$P/wrap.sh RUN=$RUN/\$ph bash $C/timing/nabla_runs.sh
   done
-  cd $RUN && for r in $(ls */*.nsys-rep 2>/dev/null); do n=\${r%.nsys-rep}; $NSYS export --type sqlite --force-overwrite true -o \$n.sqlite \$r > /dev/null 2>&1 &&
+  cd $RUN && for r in \$(ls */*.nsys-rep 2>/dev/null); do n=\${r%.nsys-rep}; $NSYS export --type sqlite --force-overwrite true -o \$n.sqlite \$r > /dev/null 2>&1 &&
     python $P/analyze.py \$n.sqlite > \${n}_prof.json 2> \${n}_prof.err; python $P/gaps.py \$n.sqlite > \${n}_gaps.json 2> \${n}_gaps.err; echo \"\$n analysed\"; done
   for r in */ncu_*.ncu-rep; do [ -s \$r ] || continue; n=\${r%.ncu-rep}; ncu --import \$r --csv --page details > \$n.csv 2>&1; ncu --import \$r --csv --page raw > \${n}_raw.csv 2>&1; echo \"\$n exported\"; done
   for d in */; do ls \$d/ncu_*.csv > /dev/null 2>&1 && python $P/ncu_sum.py \$d > \$d/ncu_sum.json 2>&1; done
