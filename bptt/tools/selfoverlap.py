@@ -72,19 +72,25 @@ def run(frames_by_ep, m, mesh):
     hgs = set(hg.tolist())
     d = mujoco.MjData(m)
     d.qpos[:] = m.qpos0
-    d.qpos[[m.jnt_qposadr[j] for j in hj]] = 0
+    for j in hj:                                         # open hand: 0, or the nearest end of the joint range
+        d.qpos[m.jnt_qposadr[j]] = np.clip(0.0, *m.jnt_range[j]) if m.jnt_limited[j] else 0.0
     rest = depths(m, d, hgs)
     gname = lambda g: mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, m.geom_bodyid[g])
+    rest_named = {f"{gname(a)} / {gname(b)}": v * 1e3 for (a, b), v in rest.items()}
     per_frame, per_ep, pairs = [], [], {}
     for k, setq in frames_by_ep:
         ep = []
         for f in setq(m, d):
-            dd = {p: v for p, v in depths(m, d, hgs).items() if p not in rest}
+            # a pair that already overlaps in the open hand counts only past its open-hand depth
+            dd = {p: v - rest.get(p, 0.0) for p, v in depths(m, d, hgs).items()}
+            dd = {p: v for p, v in dd.items() if v > 0}
             mx = max(dd.values(), default=0.0)
             ep.append(mx)
+            fk = {}
             for p, v in dd.items():
-                a, b = part(gname(p[0])), part(gname(p[1]))
-                key = " / ".join(sorted((a, b)))
+                key = " / ".join(sorted((part(gname(p[0])), part(gname(p[1])))))
+                fk[key] = max(fk.get(key, 0.0), v)
+            for key, v in fk.items():                    # once per frame and pair of parts
                 s = pairs.setdefault(key, [0, 0.0, 0.0])
                 s[0] += 1
                 s[1] += v
@@ -97,7 +103,7 @@ def run(frames_by_ep, m, mesh):
     x = np.array(per_frame)
     on = x[x > 0]
     nf = len(x)
-    summ = dict(frames=nf, episodes=len(per_ep), hand_geoms=len(hg), rest_pairs=len(rest),
+    summ = dict(frames=nf, episodes=len(per_ep), hand_geoms=len(hg), rest_pairs=rest_named,
                 rest_max_mm=float(max(rest.values(), default=0) * 1e3),
                 share_frames=float((x > 0).mean()), share_over_1mm=float((x > 1e-3).mean()),
                 share_over_5mm=float((x > 5e-3).mean()),
