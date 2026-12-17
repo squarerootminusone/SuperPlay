@@ -65,7 +65,7 @@ def add(R, out, data, V, G):
             f"Scored on the checked goals with the 15° limit: goals per episode, and in brackets the episodes with at least one goal. Lyra, two seeds each, half GPUs, about 9,200 updates.")
     # trained with Play2Perfect's delays and noise (late*), and everything tested under them (latecheck.jsonl, tag p2p)
     lc = defaultdict(list)
-    for f in (R / "latecheck.jsonl", R / "latecheck2.jsonl"):
+    for f in (R / "latecheck.jsonl", R / "latecheck2.jsonl", R / "latecheck3.jsonl"):
         for l in open(f) if f.exists() else ():
             r = json.loads(l); lc[r["run"][:-3], r["tag"], r["delay"]].append((r["goals"], r["share1"]))
     LN = {"late1": "One limit of 1.0 rad/s", "latefit": "Speed limits from the goals", "latedef": "Old default, 0.15 rad/s", "lateff": "Speed limits from the goals with feed-forward"}
@@ -92,7 +92,7 @@ def add(R, out, data, V, G):
             "Scored with Play2Perfect's random delays and pose noise: each action 0 to 2 control steps late, each observation 0 to 2 steps old, the tool's pose up to 9 more, and 1 cm and 5° of noise on that pose. Lyra, half GPUs. Setups trained without delays: one evaluation of the last checkpoint, 512 episodes per seed. Setups trained with them: mean of the evaluations after update 8,000, 256 episodes each. Two or three seeds.")
     lt2 = T(["Setup, trained with delays", "On time", "20 ms late", "40 ms late", "60 ms late", "Tools twice as heavy", "Play2Perfect's delays, then 20 ms more", "Then 40 ms more"],
             [[LN[k]] + [cl(k, "clean", d) for d in (0, 1, 2, 3)] + [cl(k, "clean_heavy2", 0), cl(k, "p2p", 1), cl(k, "p2p", 2)] for k in LD if (k, "clean", 0) in lc],
-            "The policies trained with Play2Perfect's delays and noise, tested as the others were in the late-command table: without the random delays and noise, every command late by a fixed time. The last two columns keep the random delays and add a fixed lateness on top. 512 episodes per seed on Lyra, mean ± spread over two seeds.")
+            "The policies trained with Play2Perfect's delays and noise, tested as the others were in the late-command table: without the random delays and noise, every command late by a fixed time. The last two columns keep the random delays and add a fixed lateness on top. 512 episodes per seed on Lyra, mean ± spread over three seeds.")
     out["TABLES"] = tab + late + lt1 + lt2 + rules + g15 + out["TABLES"]
     from pathlib import Path
     t = Path(__file__).parent / "results.html"
