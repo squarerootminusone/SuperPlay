@@ -1,0 +1,4 @@
+# Self-collision round 4 (18 Dec): self_pairs=env with a 2 mm margin on NablaEngine m15 + feat/margin-planebox, the 2 h
+# default, 1,024 environments, 20 min, two seeds, code-sc2.
+0 se_m2 nm eval.every=100|run.seed=0|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.self_pairs=env|task.self_margin=0.002 bench 20
+1 se_m2_s1 nm eval.every=100|run.seed=1|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.self_pairs=env|task.self_margin=0.002 bench 20
