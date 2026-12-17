@@ -44,6 +44,7 @@ goal_angle_min = 0
 goal_angle_max = 180
 objects = "p2p"
 invweight = "per_world_mass"
+obj_capsule = true  # round handles as capsules, as Play2Perfect imports them (replace_cylinders_with_capsules)
 finger_action = "absolute"
 arm_d = "0.00421,0.00504,0.00587,0.00816,0.01394,0.00891,0.01346"
 arm_ff = 0.8
@@ -145,4 +146,4 @@ log_every = 10
 
 [eval]
 protocol = "configs/eval_p2pchain_2cm.toml"
-every = 100
+every = 500
