@@ -15,7 +15,6 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
-TIPS = ("rh_ffdistal", "rh_mfdistal", "rh_rfdistal", "rh_lfdistal", "rh_thdistal")
 
 
 def quat_R(q):
@@ -36,18 +35,16 @@ class Probe:
         self.m = m
         self.d = mujoco.MjData(self.m)
         m = self.m
+        from handplay import scene
+        meta = json.loads(scene.SHARPA_META.read_text())              # the p2p scene's hand (Play2Perfect's Sharpa)
         bid = lambda n: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, n)
         self.obj = bid("obj")
-        self.tips = [bid(n) for n in TIPS]
+        self.tips = [bid(n) for n in meta["tips"]]
+        assert min(self.tips) > 0 and self.obj > 0, (self.tips, self.obj)
         names = [mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, b) or "" for b in range(m.nbody)]
-        def chain(x):                                  # x and its ancestors, deepest first
-            out = []
-            while x > 0:
-                out.append(x); x = m.body_parentid[x]
-            return out
-        common = set.intersection(*(set(chain(t)) for t in self.tips))
-        self.palm = next(x for x in chain(self.tips[0]) if x in common)          # deepest common ancestor of the tips
-        self.hand = {b for b, n in enumerate(names) if n.startswith("rh_")}
+        self.palm = bid(meta["root"])
+        assert self.palm > 0
+        self.hand = {b for b, n in enumerate(names) if n.startswith("left_")}
         self.table = {0} | {b for b, n in enumerate(names) if "table" in n}
 
     def at(self, q):
