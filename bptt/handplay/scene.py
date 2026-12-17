@@ -430,15 +430,24 @@ def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_col
 SELF_PAIR_ATTR = dict(condim="1", solref="0.005 1", solimp="0.5 0.99 0.0001", margin="0", gap="0")
 
 
+SHARPA_SELF_SHAPES = Path(__file__).parent / "assets" / "sharpa_self_shapes.json"
+
+
 def sharpa_self_pairs(mode):
-    assert mode in ("p2p",), f"self_pairs={mode!r}: 'p2p'"
+    """(geom1, geom2) names of the hand-hand pairs. p2p: the collision shapes (<body>_c) throughout. env: the side-by-side
+    ring-pinky pairs keep those (shapes that enclose the meshes overlap there in the open hand: fingers are taller
+    than wide), every other pair uses shapes that enclose each link's visual meshes (<body>_e, sharpa_self_shapes.json),
+    and the thumb's knuckle link (thumb_MCP_VL) joins the thumb's pairs."""
+    assert mode in ("p2p", "env"), f"self_pairs={mode!r}: 'p2p' or 'env'"
     L = lambda f, p: f"left_{f}_{p}"
     F, PH = ("index", "middle", "ring", "pinky"), ("PP", "MP", "DP")
-    out = [(L("ring", a), L("pinky", b)) for a in PH for b in PH]
-    out += [(L("thumb", t), L(f, p)) for t in ("MC", "PP", "DP") for f in F for p in PH]
-    out += [(L("thumb", t), x) for t in ("PP", "DP") for x in ("left_hand_C_MC", "left_pinky_MC")]
-    out += [(L(f, p), "left_hand_C_MC") for f in F for p in ("MP", "DP")]
-    out += [(L(f, p), "left_pinky_MC") for f in ("ring", "pinky") for p in ("MP", "DP")]
+    c, e = (lambda b: f"{b}_c"), ((lambda b: f"{b}_e") if mode == "env" else (lambda b: f"{b}_c"))
+    thumb = ("MC", "PP", "DP") + (("MCP_VL",) if mode == "env" else ())
+    out = [(c(L("ring", a)), c(L("pinky", b))) for a in PH for b in PH]
+    out += [(e(L("thumb", t)), e(L(f, p))) for t in thumb for f in F for p in PH]
+    out += [(e(L("thumb", t)), e(x)) for t in ("PP", "DP") for x in ("left_hand_C_MC", "left_pinky_MC")]
+    out += [(e(L(f, p)), e("left_hand_C_MC")) for f in F for p in ("MP", "DP")]
+    out += [(e(L(f, p)), e("left_pinky_MC")) for f in ("ring", "pinky") for p in ("MP", "DP")]
     return out
 
 
@@ -480,8 +489,21 @@ def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, 
         con = root.find("contact")
         if con is None:
             con = ET.SubElement(root, "contact")
-        for b1, b2 in sharpa_self_pairs(self_pairs):
-            ET.SubElement(con, "pair", geom1=f"{b1}_c", geom2=f"{b2}_c", **SELF_PAIR_ATTR)
+        if self_pairs == "env":                       # the enclosing shapes: their own geoms, in no contact but the pairs
+            sh = json.loads(SHARPA_SELF_SHAPES.read_text())["shapes"]
+            for body in hand.iter("body"):
+                s = sh.get(body.get("name"))
+                if s is None:
+                    continue
+                at = dict(name=f"{body.get('name')}_e", type=s["type"], size=" ".join(f"{x:.6g}" for x in s["size"]),
+                          contype="0", conaffinity="0", group="4", rgba="0.9 0.3 0.3 0.3")
+                if s["type"] == "box":
+                    at.update(pos=" ".join(f"{x:.6g}" for x in s["pos"]), quat=" ".join(f"{x:.6g}" for x in s["quat"]))
+                else:
+                    at.update(fromto=" ".join(f"{x:.6g}" for x in s["fromto"]))
+                ET.SubElement(body, "geom", **at)
+        for g1, g2 in sharpa_self_pairs(self_pairs):
+            ET.SubElement(con, "pair", geom1=g1, geom2=g2, **SELF_PAIR_ATTR)
     # The engine reads its tendon-actuator table without checking that there is one: with no tendon actuator (the
     # Sharpa has none, the Shadow four) k_post reads address 0 (round a16, compute-sanitizer). A fixed tendon on an
     # inert pad joint with one weak servo avoids it; env.py gives that servo no action (dscale 0). Ported from 70d7a3f.

@@ -40,6 +40,8 @@ def body_verts(m, b):
         if m.geom_bodyid[g] != b or m.geom_type[g] != mujoco.mjtGeom.mjGEOM_MESH:
             continue
         k = m.geom_dataid[g]
+        if mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_MESH, k) == "sharpa_mount":   # the wrist adapter: fingers never get there
+            continue
         V = m.mesh_vert[m.mesh_vertadr[k]:m.mesh_vertadr[k] + m.mesh_vertnum[k]]
         R = np.zeros(9)
         mujoco.mju_quat2Mat(R, m.geom_quat[g])
@@ -54,6 +56,8 @@ def fit(V, kind, q):
     if np.linalg.det(U) < 0:
         U[:, 2] *= -1
     P = (V - c0) @ U
+    if q > 100:                                         # enclosing: all but the outermost 0.5% of the vertices
+        q = 99.5
     if kind == "box":
         lo, hi = np.percentile(P, (100 - q) / 2, 0), np.percentile(P, (100 + q) / 2, 0)
         R = U
@@ -67,8 +71,9 @@ def fit(V, kind, q):
     rho = np.hypot(P[:, 1] - (cy[0] * t + cy[1]), P[:, 2] - (cz[0] * t + cz[1]))
     r = float(np.percentile(rho, q))
     t0, t1 = t.min() + r, t.max() - r
-    if t1 < t0:
-        t0 = t1 = 0.5 * (t.min() + t.max())
+    if t1 - t0 < 2e-4:                                  # a ball-like link: a short capsule
+        c = 0.5 * (t.min() + t.max())
+        t0, t1 = c - 1e-4, c + 1e-4
     ends = [c0 + U @ np.array([s, cy[0] * s + cy[1], cz[0] * s + cz[1]]) for s in (t0, t1)]
     return dict(type="capsule", size=np.array([r]), fromto=np.concatenate(ends))
 
@@ -86,7 +91,7 @@ def build(qs):
     for b in hb:
         n = names[b]
         V = body_verts(m0, b)
-        if V is None or any(s in n for s in NO_COLLIDE):
+        if V is None or (any(s in n for s in NO_COLLIDE) and n != "left_thumb_MCP_VL"):
             continue
         for q in qs:
             shapes[f"q{q}"][n] = fit(V, "box" if n in BOX else "capsule", q)
