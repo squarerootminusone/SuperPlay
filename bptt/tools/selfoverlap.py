@@ -39,6 +39,9 @@ def prepare(m, mesh):
         hg = [g for g in range(m.ngeom) if m.geom_bodyid[g] in sub and m.geom_contype[g]]
     m.geom_contype[hg] = 1
     m.geom_conaffinity[hg] = 1
+    bs = np.unique(m.geom_bodyid[hg])                    # the broad phase also filters by the compiled body masks
+    m.body_contype[bs] |= 1
+    m.body_conaffinity[bs] |= 1
     m.geom_margin[hg] = 0
     m.geom_gap[hg] = 0
     m.opt.disableflags &= ~int(mujoco.mjtDisableBit.mjDSBL_CONTACT)
