@@ -10,7 +10,9 @@
 #         shnm / shref = the same two learners with the Shadow hand in place of the Sharpa (SHADOW below)
 #         changes     = tokens joined by '|': "%VAR=VALUE" sets an environment variable, anything else is a --set
 #         mode nsys   = stage timers + an nsys report over updates PROF_START..+PROF_N-1 (the run ends there)
+#              nsysq  = the nsys report without stage timers (no waits between stages: the true host/GPU overlap)
 #              timers = stage timers only; plain = neither (the true update time, no waits between stages)
+#   BIND_NUMA=1 runs each arm on the CPU cores and memory of its GPU's Grace (numactl, NUMA node = GPU index)
 set -uo pipefail
 mkdir -p $RUN
 TASK="task.arm=iiwa14 task.hand=sharpa task.arm_x=-0.9 task.arm_table=true task.goal_angle_min=180 task.goal_angle_max=180"
@@ -53,7 +55,8 @@ arm() {  # arm GPU NAME LEARNER CHANGES MODE MIN
   fi
   local pre=()
   case $mode in
-    nsys) envs+=(NABLAPO_STAGE_TIMERS=1 NABLAPO_PROF_START=$PROF_START NABLAPO_PROF_N=$PROF_N NSYS_NVTX_PROFILER_REGISTER_ONLY=0)
+    nsys|nsysq) envs+=(NABLAPO_PROF_START=$PROF_START NABLAPO_PROF_N=$PROF_N NSYS_NVTX_PROFILER_REGISTER_ONLY=0)
+          [ $mode = nsys ] && envs+=(NABLAPO_STAGE_TIMERS=1)
           pre=($NSYS profile -o $RUN/$nm --force-overwrite=true --trace=cuda,nvtx --sample=none --cpuctxsw=none
                --cuda-graph-trace=node --capture-range=nvtx --nvtx-capture=PROFILE --capture-range-end=stop-shutdown
                --env-var=NSYS_NVTX_PROFILER_REGISTER_ONLY=0);;
@@ -66,10 +69,11 @@ arm() {  # arm GPU NAME LEARNER CHANGES MODE MIN
     timers) envs+=(NABLAPO_STAGE_TIMERS=1);;
     plain) case $lr in *nm) sets+=(eval.every=50);; *) sets+=(eval.every=200);; esac;;  # success curve (eval time is
   esac                                                                                   # not training time)
-  local out=$RUN/$nm t0=$SECONDS
+  local out=$RUN/$nm t0=$SECONDS bind=()
+  [ "${BIND_NUMA:-0}" = 1 ] && bind=(numactl --cpunodebind=$g --membind=$g)
   rm -rf $out
   echo "arm $nm gpu $g start $(date +%T) learner=$lr changes=[$ch] mode=$mode min=$min"
-  env "${unsets[@]}" CUDA_VISIBLE_DEVICES=$g "${envs[@]}" timeout --kill-after=30 $(python -c "print(int($min * 90 + 900))") \
+  "${bind[@]}" env "${unsets[@]}" CUDA_VISIBLE_DEVICES=$g "${envs[@]}" timeout --kill-after=30 $(python -c "print(int($min * 90 + 900))") \
     "${pre[@]}" nablapo-train ${CONFIG:-configs/bptt.toml} --out $out \
     --set run.hours=$(python -c "print($min / 60)") $TASK $COMMON "${sets[@]}" > $out.log 2>&1 < /dev/null
   echo "arm $nm gpu $g rc=$? $((SECONDS - t0)) s $(date +%T) $(grep -m1 'compiled the update' $out.log)"
