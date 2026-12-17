@@ -1,0 +1,5 @@
+# One limit of 2.0 rad/s. Play2Perfect's delays and noise, 15 deg goal limit, 80% feed-forward; 9,200 updates, as on Lyra
+0 r15two_s0 nm run.seed=0|eval.every=200|run.updates=9200|task.d_arm=0.04|task.delay_act=2|task.delay_obs=2|task.delay_obj=9|task.noise_obj_pos=0.01|task.noise_obj_rot=5|task.p2p_rot_tol=15.0|task.arm_ff=0.8 bench 240
+1 r15two_s1 nm run.seed=1|eval.every=200|run.updates=9200|task.d_arm=0.04|task.delay_act=2|task.delay_obs=2|task.delay_obj=9|task.noise_obj_pos=0.01|task.noise_obj_rot=5|task.p2p_rot_tol=15.0|task.arm_ff=0.8 bench 240
+2 r15two_s2 nm run.seed=2|eval.every=200|run.updates=9200|task.d_arm=0.04|task.delay_act=2|task.delay_obs=2|task.delay_obj=9|task.noise_obj_pos=0.01|task.noise_obj_rot=5|task.p2p_rot_tol=15.0|task.arm_ff=0.8 bench 240
+3 r15two_s3 nm run.seed=3|eval.every=200|run.updates=9200|task.d_arm=0.04|task.delay_act=2|task.delay_obs=2|task.delay_obj=9|task.noise_obj_pos=0.01|task.noise_obj_rot=5|task.p2p_rot_tol=15.0|task.arm_ff=0.8 bench 240
