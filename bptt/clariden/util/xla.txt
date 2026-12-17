@@ -1,0 +1,7 @@
+# XLA side of the update at 2,048 worlds, 5 min each, four at once: the default (remat of the window with the engine's
+# named residuals), no remat at all, remat without the named residuals, and the default once more with the actor step's
+# HLO dumped (which fusion is which kernel of the nsys report).
+0 x_base nm run.seed=0|eval.every=1000000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 5
+1 x_noremat nm run.seed=0|eval.every=1000000|%XLA=cbw bench 5
+2 x_rematonly nm run.seed=0|eval.every=1000000|learner.window.remat=true|%XLA=cbw bench 5
+3 x_dump nm run.seed=0|eval.every=1000000|learner.window.remat=true|task.remat_names=true|%XLA=cbwdump bench 5
