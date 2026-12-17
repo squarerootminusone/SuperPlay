@@ -68,7 +68,18 @@ def main():
     gr = np.asarray(jax.jit(jax.grad(ret))(0.1 * jnp.ones((N, env.action_dim))))
     fired_f = np.linalg.norm(f, axis=-1) > 0
     bad = err_v > 0.02
-    diag = dict(lin_rel_err_median=round(float(np.median(err_v)), 4), lin_bad_share=round(float(bad.mean()), 3),
+    err_raw = np.abs(v1[:, :3] - want_v).max(-1) / np.maximum(np.linalg.norm(want_v, axis=-1), 1e-3)
+    ft = np.linalg.norm(t, axis=-1) > 0
+    ff = np.linalg.norm(f, axis=-1) > 0
+    groups = {f"force{int(a)}_torque{int(b)}": dict(n=int(((ff == a) & (ft == b)).sum()),
+                                                    bad_com=round(float(bad[(ff == a) & (ft == b)].mean()), 3),
+                                                    bad_origin=round(float((err_raw > 0.02)[(ff == a) & (ft == b)].mean()), 3))
+              for a in (False, True) for b in (False, True) if ((ff == a) & (ft == b)).any()}
+    com_norm = np.linalg.norm(inert[:, 4:7], axis=-1)
+    diag = dict(groups=groups, com_offset_cm=[round(float(100 * com_norm.min()), 2), round(float(100 * np.median(com_norm)), 2), round(float(100 * com_norm.max()), 2)],
+                omega_bad_median=round(float(np.median(np.linalg.norm(v1[bad, 3:], axis=-1))), 2) if bad.any() else None,
+                omega_ok_median=round(float(np.median(np.linalg.norm(v1[~bad, 3:], axis=-1))), 2),
+                lin_rel_err_median=round(float(np.median(err_v)), 4), lin_bad_share=round(float(bad.mean()), 3),
                 lin_bad_share_unfired=round(float(bad[~fired_f].mean()), 3) if (~fired_f).any() else None,
                 lin_bad_share_fired=round(float(bad[fired_f].mean()), 3) if fired_f.any() else None,
                 bad_examples=[dict(v=np.round(vcom[i], 3).tolist(), want=np.round(want_v[i], 3).tolist(), m=round(float(m[i, 0]), 4),
