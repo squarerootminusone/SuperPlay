@@ -1,5 +1,5 @@
 # ten_a.txt with seed 1
-0 t10_base_s1 nm eval.every=500|run.seed=1|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 600
-1 t10_p2p_s1 nm eval.every=500|run.seed=1|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.reward=p2p bench 600
-2 t10_near_s1 nm eval.every=500|run.seed=1|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.near=curve|task.w_near=40 bench 600
+0 t10_base_s1 nm eval.every=500|run.seed=1|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.mu_rest=0 bench 600
+1 t10_p2p_s1 nm eval.every=500|run.seed=1|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.mu_rest=0|task.reward=p2p bench 600
+2 t10_near_s1 nm eval.every=500|run.seed=1|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.mu_rest=0|task.near=curve|task.w_near=40 bench 600
 3 t10_fric_s1 nm eval.every=500|run.seed=1|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.mu_rest=0.5 bench 600

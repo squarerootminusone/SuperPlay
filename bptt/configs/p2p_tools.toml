@@ -17,6 +17,9 @@
 # d_arm does nothing with it), 80% velocity feed-forward (arm_ff), and a goal counts only within 15 deg (p2p_rot_tol). Damping
 # study, 2 seeds: 14.2 goals per episode, and 11.1 with commands 40 ms late, where one limit of 1.0 rad/s keeps 0.4. The
 # study's runs had no angle limit, and scores with it do not compare with earlier ones.
+# Also since 17 Dec: friction 1.0 at the five fingertips and 0.5 on everything else (mu_tip, mu_rest; before 1.0 everywhere),
+# which gives every contact the value Play2Perfect's has. 4 h on Lyra, 2 seeds, goals in the first 20 s: 17.1 and 17.5, and
+# 16.4 and 18.6 at the old friction; policies trained at the old one 16.9 and 16.8 there, 13.3 and 13.5 here.
 # bptt.toml plus timing/nabla_runs.sh's settings. Before: delta, 0.02, menagerie, 0, 0, positive, 1.0.
 techniques = []
 
@@ -33,6 +36,8 @@ arm_z = -0.53
 arm_pose = "p2p"
 arm_table = true
 table = "p2p"
+mu_tip = 1.0
+mu_rest = 0.5
 timestep = 0.006666666666666667
 cone = "pyramidal"
 goal_angle_min = 0

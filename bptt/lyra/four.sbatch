@@ -8,19 +8,20 @@
 #SBATCH --no-requeue
 #SBATCH --output=/scratch/misterka/p2p-check-20261217/logs/%x-%j.out
 # One 4 h training on the 1,200 tools (configs/p2p_tools.toml), then its final policy on the 256 evaluation starts.
-#   SETUP base  the default of 17 Dec
+#   SETUP base  the default of 17 Dec, with friction 1.0 everywhere (the default until noon that day)
 #         p2p   Play2Perfect's own reward, all times 0.3
 #         near  the near reward as a curve of the mean keypoint distance, up to 40
 #         near15  the curve up to 15, so that a goal pays about 300 as in the default (near: 800)
-#         fric  friction 1.0 at the fingertips, 0.5 elsewhere (default: 1.0 everywhere)
+#         fric  friction 1.0 at the fingertips, 0.5 elsewhere (the default since)
 #   MIN minutes of training (240); PRE first part of the run's name (h4)
 #   SEED; the code copy is read from the link code_four when the job starts, so a fix before that needs no new submission
 # The option's own check runs first, and a failure ends the job.
 set -uo pipefail
 C=$(readlink -f /scratch/misterka/p2p-check-20261217/code_four); source $C/bptt/lyra/env-m15.sh
 N=${PRE:-h4}_${SETUP}_s$SEED; export RUN=$R/runs/four; mkdir -p $RUN $R/runs/four_rec; cd $HP_CODE
-case $SETUP in base) X=; W=;; p2p) X='|task.reward=p2p'; W=p2p;; near) X='|task.near=curve|task.w_near=40'; W=curve;;
-  near15) X='|task.near=curve|task.w_near=15'; W=curve;;
+F0='|task.mu_rest=0'                                   # the other setups keep friction 1.0, as the first eight runs had it
+case $SETUP in base) X=$F0; W=;; p2p) X="$F0|task.reward=p2p"; W=p2p;; near) X="$F0|task.near=curve|task.w_near=40"; W=curve;;
+  near15) X="$F0|task.near=curve|task.w_near=15"; W=curve;;
   fric) X='|task.mu_rest=0.5'; W=friction;; *) echo "SETUP?"; exit 2;; esac
 [ -e $RUN/$N/DONE ] && { echo "$N is done"; exit 0; }
 echo "start $(date +%T) $(hostname) $N code=$(cat $C/COMMIT) engine=$(head -1 $HP_ENGINE/ENGINE_COMMIT)"
