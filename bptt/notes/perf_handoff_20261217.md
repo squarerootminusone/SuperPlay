@@ -116,7 +116,7 @@ What these numbers say:
   `ccontrol update <id> --eta ...` when it moves. Never submit unasked. No compute on the Mac.
 - Track runs in Cockpit (project "Play2Perfect reproduction").
 - Round sm is queued as of 17 Dec, 23:38 (this thread): four speed limits (fitted, fitted x 1.3, 0.5 and 1.0 rad/s),
-  each with Play2Perfect's tool masses and with real ones (`task.obj_mass=real`, new option, ranges from retail listings, main 5ed87c0), 2 seeds,
-  9,200 updates on m17. Check job 4216442, trainings 4216492 to 4216495, outputs
+  each with Play2Perfect's tool masses and with real ones (`task.obj_mass=real`, new option, ranges from retail listings, main 5ed87c0), seed 0 on 2 nodes,
+  9,200 updates on m17. Check job 4216442 passed, trainings 4216520 (P2P masses) and 4216521 (real, `configs/p2p_tools_realmass.toml`), outputs
   `/iopsstor/scratch/cscs/paulmist/p2p-damp-20261217/runs/sm`. Its `log.jsonl` files give clean seconds per update on
   m17 for both mass settings.
