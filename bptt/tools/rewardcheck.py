@@ -2,7 +2,7 @@
 its goal (so that tools get lifted, pass their goals, reach some and fall).
   p2p:      every reward and the records the policy sees against upstream's reward_utils, followed step by step in numpy
   curve:    near and closer against the formula in numpy; closer adds up to 10 steps' worth of the curve's change per goal
-  friction: a tool sliding on the table slows down by mu g; the friction of every contact pair of the model
+  friction: a tool sliding on the table slows down as in MuJoCo C, there by mu g with the elliptic cone; the friction of every contact pair of the model
   all:      the gradient of 8 steps' reward with respect to the actions is finite and not zero
 
   python tools/rewardcheck.py configs/p2p_tools.toml --which p2p|curve|friction [--set task.x=y ...]
@@ -134,7 +134,25 @@ def main():
         sp_ = np.linalg.norm(np.asarray(V), axis=-1)
         acc = np.median((sp_[0] - sp_[3]) / (3 * cfg.control_dt))
         out["sliding mu, measured"] = round(float(acc / 9.81), 3)
-        ok["slide"] = bool(abs(acc / 9.81 - cfg.mu_rest) < 0.05)
+        # MuJoCo C from the same starts, with the scene's pyramidal cone (weaker along its diagonals) and the elliptic one
+        from handplay import scene
+        W, v_c = 96, {}
+        for cone, k in (("pyramidal", mujoco.mjtCone.mjCONE_PYRAMIDAL), ("elliptic", mujoco.mjtCone.mjCONE_ELLIPTIC)):
+            v = np.zeros((4, W, 2))
+            for i in range(W):
+                mk = scene.p2p_model(m, c["pool"]["P"], int(aux["oid"][i]))
+                mk.opt.cone = k
+                d = mujoco.MjData(mk)
+                d.qpos[:], d.qvel[:], d.ctrl[:] = np.asarray(q.ts.qpos[i]), np.asarray(q.ts.qvel[i]), np.asarray(aux["tgt"][i])
+                for t in range(4):
+                    mujoco.mj_step(mk, d, nstep=tk.n_sub)
+                    v[t, i] = d.qvel[ov:ov + 2]
+            v_c[cone] = v
+            n = np.linalg.norm(v, axis=-1)
+            out[f"sliding mu, MuJoCo C {cone}"] = round(float(np.median((n[0] - n[3]) / (3 * cfg.control_dt)) / 9.81), 3)
+        gap = np.linalg.norm(np.asarray(V)[:, :W] - v_c["pyramidal"], axis=-1)
+        out["speed gap to C, m/s"] = {"median": float(np.median(gap)), "p95": float(np.percentile(gap, 95))}
+        ok["slide"] = bool(np.median(gap) < 0.01 and abs(out["sliding mu, MuJoCo C elliptic"] - cfg.mu_rest) < 0.05)
         mm_ = tk.model
         tips = set(int(x) for x in L["tip_bodies"])
         b1, b2 = (m.geom_bodyid[np.asarray(g)] for g in (mm_.pair_geom1, mm_.pair_geom2)) if mm_.ngeom == m.ngeom else (None, None)

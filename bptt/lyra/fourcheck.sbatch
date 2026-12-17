@@ -13,8 +13,8 @@ set -uo pipefail
 C=$(readlink -f /scratch/misterka/p2p-check-20261217/code_four); source $C/bptt/lyra/env-m15.sh
 O=$R/runs/fourcheck-$SLURM_JOB_ID; mkdir -p $O $R/cache; cd $HP_CODE
 echo "start $(date +%T) $(hostname) code=$(cat $C/COMMIT) engine=$(head -1 $HP_ENGINE/ENGINE_COMMIT)"
-for w in p2p curve friction; do python tools/rewardcheck.py configs/p2p_tools.toml --which $w > $O/check_$w.log 2>&1; done   # in turn: three engine compiles at once ran out of 44 GB
-for w in p2p curve friction; do grep -a '^{"check"' $O/check_$w.log || { echo "check $w:"; tail -8 $O/check_$w.log; }; done
+for w in ${WHICH:-p2p curve friction}; do python tools/rewardcheck.py configs/p2p_tools.toml --which $w > $O/check_$w.log 2>&1; done   # in turn: three engine compiles at once ran out of 44 GB
+for w in ${WHICH:-p2p curve friction}; do grep -a '^{"check"' $O/check_$w.log || { echo "check $w:"; tail -8 $O/check_$w.log; }; done
 echo "checks done $(date +%T)"
 [ -n "${ONLY_CHECKS:-}" ] && exit 0
 export RUN=$O CONFIG=configs/p2p_tools.toml TASK_OVERRIDE=' ' PREBUILD_SCENES=none
