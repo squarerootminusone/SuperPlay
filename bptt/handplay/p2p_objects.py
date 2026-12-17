@@ -43,13 +43,16 @@ DISTRIBUTIONS = (
 )
 
 
-# Real tools' masses, kg, (lightest, heaviest) per type (task.obj_mass=real). Upstream's densities (3D-printed handles,
-# heads at most 2,000 kg/m^3) make its hammers 69-539 g (median 225) and its markers up to 59 g. Real ones, 17 Dec 2026:
-# a hammer's steel head alone is 227 g at 8 oz and 454 g at 16 oz (Klein 80816, Stanley FMHT1-51275), so 0.30-0.75 kg
-# with the handle; 6 in. screwdrivers 113-159 g (Klein 682-6, 603-6), stubby ones less; a felt whiteboard eraser 9 g,
-# magnetic ones 20-90 g; nylon spatulas 10-90 g; scrub brushes 60-180 g (OXO heavy duty 181 g); a marker 10-25 g.
-REAL_MASS = dict(hammer=(0.30, 0.75), screwdriver=(0.05, 0.18), marker=(0.010, 0.025), spatula=(0.03, 0.12),
-                 eraser=(0.02, 0.12), brush=(0.04, 0.20))
+# Real tools' masses, kg, (lightest, heaviest) per type (task.obj_mass=real), from retail and maker listings, 17 Dec 2026.
+# Upstream's densities (3D-printed handles, heads at most 2,000 kg/m^3) make its hammers 69-539 g (median 225).
+# Hammers: an 8 oz head is 227 g, a 16 oz all-steel Estwing E3-16C 0.70-0.77 kg in all; ours have 15-30 cm handles.
+# Screwdrivers: PH2 x 150 mm 90 g (Stanley 65-524, Wera 350) to 103 g (Wiha 27758), 6 in. Klein 113-159 g; stubby less.
+# Markers: Sharpie fine and ultra fine 9 g, Expo 12 g, Sharpie Magnum 50 g (ours are up to 3 cm thick, Magnum-like).
+# Spatulas: nylon 10-90 g, OXO steel turners 91-200 g. Erasers: rubber blocks 19-23 g (Pink Pearl large), wooden
+# whiteboard erasers 67-103 g (Legamaster, Sigel 13 x 6 x 2 cm); ours reach 15 x 7 x 7 cm, larger than any listed.
+# Brushes: 2 in. paint brushes 68-113 g (Purdy), scrub brushes 60-181 g (OXO heavy duty).
+REAL_MASS = dict(hammer=(0.35, 0.85), screwdriver=(0.04, 0.20), marker=(0.008, 0.050), spatula=(0.02, 0.20),
+                 eraser=(0.02, 0.15), brush=(0.03, 0.20))
 
 
 def real_mass(p):
