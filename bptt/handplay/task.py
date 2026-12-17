@@ -62,6 +62,9 @@ class HandplayConfig(BenchConfig):
                             "30-80 mm, no head, 0.1 kg each, obj_per_type of them", bitwise=True)
     obj_mass_scale: float = opt(1.0, "objects: every object's mass and moments of inertia times this", min=1e-3,
                                 bitwise=True)
+    obj_mass: str = opt("", "objects: 'real' gives each tool a real tool's mass (p2p_objects.REAL_MASS, by type, the heaviest "
+                        "of a type the heaviest real one), mass and moments of inertia scaled together, so the centre of "
+                        "mass stays; '': Play2Perfect's densities", choices=("", "real"), bitwise=True)
     kp_len: float = opt(0.0, "keypoint distance from the object centre along each axis, m (0: half * kp_scale)",
                         bitwise=True)
     arm: str = opt("", "arm under the hand in place of the six-joint servo base", choices=("", "iiwa14"),

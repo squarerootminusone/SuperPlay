@@ -43,6 +43,34 @@ DISTRIBUTIONS = (
 )
 
 
+# Real tools' masses, kg, (lightest, heaviest) per type (task.obj_mass=real), from retail and maker listings, 17 Dec 2026.
+# Upstream's densities (3D-printed handles, heads at most 2,000 kg/m^3) make its hammers 69-539 g (median 225).
+# Hammers: an 8 oz head is 227 g, a 16 oz all-steel Estwing E3-16C 0.70-0.77 kg in all; ours have 15-30 cm handles.
+# Screwdrivers: PH2 x 150 mm 90 g (Stanley 65-524, Wera 350) to 103 g (Wiha 27758), 6 in. Klein 113-159 g; stubby less.
+# Markers: Sharpie fine and ultra fine 9 g, Expo 12 g, Sharpie Magnum 50 g (ours are up to 3 cm thick, Magnum-like).
+# Spatulas: nylon 10-90 g, OXO steel turners 91-200 g. Erasers: rubber blocks 19-23 g (Pink Pearl large), wooden
+# whiteboard erasers 67-103 g (Legamaster, Sigel 13 x 6 x 2 cm); ours reach 15 x 7 x 7 cm, larger than any listed.
+# Brushes: 2 in. paint brushes 68-113 g (Purdy), scrub brushes 60-181 g (OXO heavy duty).
+REAL_MASS = dict(hammer=(0.35, 0.85), screwdriver=(0.04, 0.20), marker=(0.008, 0.050), spatula=(0.02, 0.20),
+                 eraser=(0.02, 0.15), brush=(0.03, 0.20))
+
+
+def real_mass(p):
+    """In place: each object's mass from REAL_MASS by its rank within its type (the lightest of upstream's gets the
+    lightest real mass, geometric in between), its moments of inertia times the same factor (centre of mass and shape
+    unchanged). Cuboids keep theirs."""
+    for name, (lo, hi) in REAL_MASS.items():
+        idx = np.flatnonzero(p["type"] == TYPES.index(name))
+        if len(idx) == 0:
+            continue
+        q = np.empty(len(idx))
+        q[np.argsort(p["mass"][idx], kind="stable")] = np.arange(len(idx)) / max(len(idx) - 1, 1)
+        f = lo * (hi / lo) ** q / p["mass"][idx]
+        p["mass"][idx] = p["mass"][idx] * f
+        p["inertia"][idx] = p["inertia"][idx] * f[:, None]
+    return p
+
+
 def mass_inertia(scale, density):
     """Upstream's _compute_mass_and_inertia: (m, ixx, iyy, izz) of a cuboid (lx, ly, lz), or of a cylinder (length h,
     diameter d) as a capsule (cylinder plus two hemispheres) with its axis along z."""
