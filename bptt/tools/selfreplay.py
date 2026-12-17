@@ -22,13 +22,13 @@ import selfgeom  # noqa: E402
 from selfgeom_stats import P2P_FILTER  # noqa: E402
 
 
-def scene_xml(run, self_pairs):
+def scene_xml(run, self_pairs, margin=0.0):
     """The training scene (handplay.env.HandPlay: composed, then its table and arm servo edits) with self_pairs."""
     import dataclasses
     from nablapo.config import resolve
     from handplay.env import HandPlay
     cfg = resolve(Path(run) / "config.resolved.toml").config
-    tcfg = dataclasses.replace(cfg.task, self_pairs=self_pairs)
+    tcfg = dataclasses.replace(cfg.task, self_pairs=self_pairs, self_margin=margin)
     sp = HandPlay(tcfg)
     return sp.source()[0], sp.pool, tcfg
 
@@ -56,7 +56,8 @@ def main():
     filt = {tuple(sorted(p)) for p in P2P_FILTER}
     out = {"rec": str(rec), "steps": T, "substeps": sub, "iterations": a.iterations, "modes": {}}
     for mode in a.modes:
-        xml, pool, tcfg = scene_xml(rj["run"], mode)
+        mode, _, mg = mode.partition("@")              # "env@0.0015": pairs env with that margin
+        xml, pool, tcfg = scene_xml(rj["run"], mode, float(mg or 0))
         sub = int(round(tcfg.control_dt / tcfg.timestep))
         out["substeps"] = sub
         m0 = mujoco.MjModel.from_xml_string(xml)
@@ -131,7 +132,7 @@ def main():
                 t_[1] += n_ * mm
         agg["pairs"] = {p_: [round(t_[0] / (T * len(res)), 4), round(t_[1] / t_[0], 2)]
                         for p_, t_ in sorted(tot.items(), key=lambda kv: -kv[1][0])[:15]}
-        out["modes"][mode or "none"] = dict(pairs=pairs, mean=agg, episodes=res)
+        out["modes"][(mode or "none") + (f"@{mg}" if mg else "")] = dict(pairs=pairs, mean=agg, episodes=res)
         print("MODE", mode or "none", "pairs", pairs, agg, flush=True)
     Path(a.out).write_text(json.dumps(out, indent=1))
 

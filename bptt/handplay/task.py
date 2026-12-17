@@ -126,6 +126,8 @@ class HandplayConfig(BenchConfig):
     self_collide: bool = opt(False, "hand parts collide with each other", bitwise=True)
     self_pairs: str = opt("", "Sharpa: explicit hand-hand contact pairs (scene.sharpa_self_pairs: 'p2p' on the collision shapes, 'env' on shapes enclosing the meshes; '': none)",
                           bitwise=True)
+    self_margin: float = opt(0.0, "Sharpa: contact margin of the self_pairs, m (the shapes are held about this far apart)",
+                             min=0.0, bitwise=True)
     nativeccd: bool = opt(False, "MuJoCo's native CCD on in the scene (box-box by GJK/EPA); off: box-box by the "
                           "separating-axis routine, and MuJoCo C (the evaluator, the checks) collides cylinder pairs "
                           "with libccd, unlike the engine (native CCD); on is the setting that matches with cylinders",
