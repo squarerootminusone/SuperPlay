@@ -43,6 +43,31 @@ DISTRIBUTIONS = (
 )
 
 
+# Real tools' masses, kg, (lightest, heaviest) per type (task.obj_mass=real). Upstream's densities (3D-printed handles,
+# heads at most 2,000 kg/m^3) make its hammers 69-539 g (median 225) and its markers up to 59 g. Real ones, 17 Dec 2026:
+# a hammer's steel head alone is 227 g at 8 oz and 454 g at 16 oz (Klein 80816, Stanley FMHT1-51275), so 0.30-0.75 kg
+# with the handle; 6 in. screwdrivers 113-159 g (Klein 682-6, 603-6), stubby ones less; a felt whiteboard eraser 9 g,
+# magnetic ones 20-90 g; nylon spatulas 10-90 g; scrub brushes 60-180 g (OXO heavy duty 181 g); a marker 10-25 g.
+REAL_MASS = dict(hammer=(0.30, 0.75), screwdriver=(0.05, 0.18), marker=(0.010, 0.025), spatula=(0.03, 0.12),
+                 eraser=(0.02, 0.12), brush=(0.04, 0.20))
+
+
+def real_mass(p):
+    """In place: each object's mass from REAL_MASS by its rank within its type (the lightest of upstream's gets the
+    lightest real mass, geometric in between), its moments of inertia times the same factor (centre of mass and shape
+    unchanged). Cuboids keep theirs."""
+    for name, (lo, hi) in REAL_MASS.items():
+        idx = np.flatnonzero(p["type"] == TYPES.index(name))
+        if len(idx) == 0:
+            continue
+        q = np.empty(len(idx))
+        q[np.argsort(p["mass"][idx], kind="stable")] = np.arange(len(idx)) / max(len(idx) - 1, 1)
+        f = lo * (hi / lo) ** q / p["mass"][idx]
+        p["mass"][idx] = p["mass"][idx] * f
+        p["inertia"][idx] = p["inertia"][idx] * f[:, None]
+    return p
+
+
 def mass_inertia(scale, density):
     """Upstream's _compute_mass_and_inertia: (m, ixx, iyy, izz) of a cuboid (lx, ly, lz), or of a cylinder (length h,
     diameter d) as a capsule (cylinder plus two hemispheres) with its axis along z."""

@@ -125,6 +125,8 @@ class HandPlay(Spec):
                 "weights come from the build body's placeholder inertial")
             self.pool = p2p_objects.pool(per_type=cfg.obj_per_type, cylinders=cfg.obj_cyl,
                                          types=p2p_objects.TYPES if cfg.obj_cuboids else p2p_objects.P2P_TYPES)
+            if cfg.obj_mass == "real":
+                p2p_objects.real_mass(self.pool)
             if cfg.obj_mass_scale != 1.0:
                 for k in ("mass", "inertia"):
                     self.pool[k] = self.pool[k] * cfg.obj_mass_scale
