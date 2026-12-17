@@ -333,6 +333,8 @@ def set_friction(xml, rest, tip):
     n = 0
     for b in root.find("worldbody").iter():
         for g in b.findall("geom"):
+            if g.get("name", "").endswith("_e"):        # self-contact shapes (self_pairs=env): frictionless pairs only
+                continue
             on = b.get("name") in tips
             n += on and g.get("class") != "sharpa_visual"
             g.set("friction", f"{tip if on else rest} 0.005 0.0001")
