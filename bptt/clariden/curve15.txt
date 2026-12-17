@@ -1,0 +1,6 @@
+# The near curve up to 15 (a goal pays about 300, as in the default) against the default of 17 Dec, 2 h, two seeds each, on
+# NablaEngine m15 (env-m15.sh), CONFIG=configs/p2p_tools.toml, TASKO=' '. For the case that Lyra (lyra/curve15.sh) stays down.
+0 h2_near15_s0 nm eval.every=500|run.seed=0|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.near=curve|task.w_near=15 bench 120
+1 h2_near15_s1 nm eval.every=500|run.seed=1|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.near=curve|task.w_near=15 bench 120
+2 h2_base_s0 nm eval.every=500|run.seed=0|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 120
+3 h2_base_s1 nm eval.every=500|run.seed=1|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 120

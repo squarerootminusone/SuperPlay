@@ -11,13 +11,16 @@
 #   SETUP base  the default of 17 Dec
 #         p2p   Play2Perfect's own reward, all times 0.3
 #         near  the near reward as a curve of the mean keypoint distance, up to 40
+#         near15  the curve up to 15, so that a goal pays about 300 as in the default (near: 800)
 #         fric  friction 1.0 at the fingertips, 0.5 elsewhere (default: 1.0 everywhere)
+#   MIN minutes of training (240); PRE first part of the run's name (h4)
 #   SEED; the code copy is read from the link code_four when the job starts, so a fix before that needs no new submission
 # The option's own check runs first, and a failure ends the job.
 set -uo pipefail
 C=$(readlink -f /scratch/misterka/p2p-check-20261217/code_four); source $C/bptt/lyra/env-m15.sh
-N=h4_${SETUP}_s$SEED; export RUN=$R/runs/four; mkdir -p $RUN $R/runs/four_rec; cd $HP_CODE
+N=${PRE:-h4}_${SETUP}_s$SEED; export RUN=$R/runs/four; mkdir -p $RUN $R/runs/four_rec; cd $HP_CODE
 case $SETUP in base) X=; W=;; p2p) X='|task.reward=p2p'; W=p2p;; near) X='|task.near=curve|task.w_near=40'; W=curve;;
+  near15) X='|task.near=curve|task.w_near=15'; W=curve;;
   fric) X='|task.mu_rest=0.5'; W=friction;; *) echo "SETUP?"; exit 2;; esac
 [ -e $RUN/$N/DONE ] && { echo "$N is done"; exit 0; }
 echo "start $(date +%T) $(hostname) $N code=$(cat $C/COMMIT) engine=$(head -1 $HP_ENGINE/ENGINE_COMMIT)"
@@ -27,7 +30,7 @@ if [ -n "$W" ]; then
 fi
 FAST=$(cat $R/fast_four 2>/dev/null)                   # speed switches that fourcheck.sbatch found faster, or none
 CONFIG=configs/p2p_tools.toml TASK_OVERRIDE=' ' PREBUILD_SCENES=none \
-  ARMS="0 $N nm eval.every=500|run.seed=$SEED${FAST:+|$FAST}$X bench 240" bash $C/timing/nabla_runs.sh
+  ARMS="0 $N nm eval.every=500|run.seed=$SEED${FAST:+|$FAST}$X bench ${MIN:-240}" bash $C/timing/nabla_runs.sh
 echo "TRAIN_DONE $(date +%T) DONE=$(cat $RUN/$N/DONE 2>/dev/null)"
 [ -e $RUN/$N/DONE ] || exit 1
 python tools/record.py rollout $RUN/$N $R/runs/four_rec/$N --envs 256 --seed 1 --pick $(seq -s ' ' 0 255) > $R/runs/four_rec/$N.log 2>&1
