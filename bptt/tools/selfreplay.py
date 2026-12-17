@@ -10,7 +10,6 @@ Without pairs the replay follows the recording for a while (the engine and MuJoC
 import argparse
 import json
 import sys
-import tomllib
 from pathlib import Path
 
 import mujoco
@@ -23,15 +22,15 @@ import selfgeom  # noqa: E402
 from selfgeom_stats import P2P_FILTER  # noqa: E402
 
 
-def scene_xml(t, self_pairs):
-    pool = p2p_objects.pool(per_type=t["obj_per_type"], cylinders=t["obj_cyl"],
-                            types=p2p_objects.TYPES if t["obj_cuboids"] else p2p_objects.P2P_TYPES)
-    b = dict(scene.p2p_bounds(pool), capsule=t["obj_capsule"])
-    kw = dict(timestep=t["timestep"], mass=t["mass"], mu=t["mu"], self_collide=t["self_collide"], self_pairs=self_pairs,
-              obj_first=t["obj_first"], arm=t["arm"], arm_x=t["arm_x"], arm_z=t["arm_z"], cone=t["cone"],
-              obj_solimp=t["obj_solimp"] + (";" + t["obj_solref"] if t.get("obj_solref") else ""), hand=t["hand"],
-              arm_table=t["arm_table"], nativeccd=t["nativeccd"], half=t["half"], shape="p2p", p2p=b)
-    return scene.compose(**kw), pool
+def scene_xml(run, self_pairs):
+    """The training scene (handplay.env.HandPlay: composed, then its table and arm servo edits) with self_pairs."""
+    import dataclasses
+    from nablapo.config import resolve
+    from handplay.env import HandPlay
+    cfg = resolve(Path(run) / "config.resolved.toml").config
+    tcfg = dataclasses.replace(cfg.task, self_pairs=self_pairs)
+    sp = HandPlay(tcfg)
+    return sp.source()[0], sp.pool, tcfg
 
 
 def main():
@@ -45,13 +44,11 @@ def main():
     a = ap.parse_args()
     rec = Path(a.rec)
     rj = json.loads((rec / "record.json").read_text())
-    cfg = tomllib.loads((Path(rj["run"]) / "config.resolved.toml").read_text())
-    t = cfg["task"]
     z = np.load(rec / "record.npz")
     Q, V, C = z["qpos"], z["qvel"], z["ctrl"]
     T = min(a.steps or C.shape[0], C.shape[0])
     eps = a.episodes if a.episodes is not None else list(range(Q.shape[1]))
-    sub = int(round(rj["dt"] / t["timestep"]))
+    sub = None
     # the scoring model: visual meshes on their own contact bit
     ms, _ = selfgeom.build([])
     ds = mujoco.MjData(ms)
@@ -59,9 +56,15 @@ def main():
     filt = {tuple(sorted(p)) for p in P2P_FILTER}
     out = {"rec": str(rec), "steps": T, "substeps": sub, "iterations": a.iterations, "modes": {}}
     for mode in a.modes:
-        xml, pool = scene_xml(t, mode)
+        xml, pool, tcfg = scene_xml(rj["run"], mode)
+        sub = int(round(tcfg.control_dt / tcfg.timestep))
+        out["substeps"] = sub
         m0 = mujoco.MjModel.from_xml_string(xml)
         m0.opt.iterations = a.iterations
+        L = scene.layout(m0)
+        act = np.asarray(L["base_act"]) if L["arm"] else np.zeros(0, int)
+        lag = -m0.actuator_biasprm[act, 2] / m0.actuator_gainprm[act, 0]
+        lo, hi = m0.actuator_ctrlrange.T
         pairs = int(m0.npair)
         jmap = [(m0.jnt_qposadr[j], ms.jnt_qposadr[mujoco.mj_name2id(ms, mujoco.mjtObj.mjOBJ_JOINT,
                  mujoco.mj_id2name(m0, mujoco.mjtObj.mjOBJ_JOINT, j))]) for j in range(m0.njnt)
@@ -78,7 +81,11 @@ def main():
             mujoco.mj_forward(m, d)
             deep, frames_on, self_n, self_f, qerr = [], 0, [], [], []
             for f in range(T):
-                d.ctrl[:] = C[f, k]
+                u = C[f, k].astype(np.float64).copy()      # HandEnv.command: the arm's feed-forward on the target speed
+                if tcfg.arm_ff and len(act):
+                    prev = C[f - 1, k, act] if f else C[0, k, act]
+                    u[act] = np.clip(u[act] + tcfg.arm_ff * lag * (C[f, k, act] - prev) / tcfg.control_dt, lo[act], hi[act])
+                d.ctrl[:] = u
                 for _ in range(sub):
                     mujoco.mj_step(m, d)
                 # hand-hand contacts and their normal forces (explicit pairs only)
