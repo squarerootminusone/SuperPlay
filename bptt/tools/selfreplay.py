@@ -76,28 +76,39 @@ def main():
             d.qpos[:] = Q[0, k]
             d.qvel[:] = V[0, k]
             mujoco.mj_forward(m, d)
-            deep, frames_on, self_n, self_f, qerr = [], 0, [], [], []
+            deep, frames_on, self_n, self_f, qerr, outp = [], 0, [], [], [], []
+            pairc = {}
             for f in range(T):
                 d.ctrl[:] = C[f, k]                       # the recorded servo commands (arm feed-forward included)
                 for _ in range(sub):
                     mujoco.mj_step(m, d)
                 # hand-hand contacts and their normal forces (explicit pairs only)
-                n_s, f_s = 0, 0.0
+                n_s, f_s, pen = 0, 0.0, 0.0
                 for i in range(d.ncon):
                     c = d.contact[i]
+                    h1, h2 = _hand(m, c.geom1), _hand(m, c.geom2)
+                    if h1 != h2:                               # hand shape into the object or the table
+                        pen = max(pen, -c.dist)
                     if c.exclude == 0 and c.efc_address >= 0 and _hand(m, c.geom1) and _hand(m, c.geom2):
                         n_s += 1
                         fr = np.zeros(6)
                         mujoco.mj_contactForce(m, d, i, fr)
                         f_s += fr[0]
+                outp.append(pen)
                 self_n.append(n_s)
                 self_f.append(f_s)
                 qerr.append(float(np.abs(d.qpos[hand_q] - Q[f + 1, k, hand_q]).max()))
                 ds.qpos[:] = ms.qpos0
                 ds.qpos[dst] = d.qpos[src]
                 ov = selfgeom.overlaps(ms, ds)
-                dm = max((v for (b1, b2, s), v in ov.items()
-                          if s == "mesh" and tuple(sorted((sb[b1], sb[b2]))) not in filt), default=0.0)
+                mo = {tuple(sorted((sb[b1], sb[b2]))): v for (b1, b2, s), v in ov.items()
+                      if s == "mesh" and tuple(sorted((sb[b1], sb[b2]))) not in filt}
+                dm = max(mo.values(), default=0.0)
+                for pr, v in mo.items():
+                    if v > 5e-4:
+                        c_ = pairc.setdefault(" / ".join(x.replace("left_", "") for x in pr), [0, 0.0])
+                        c_[0] += 1
+                        c_[1] += v
                 deep.append(dm)
             deep = np.array(deep)
             res.append(dict(k=k, kind=rj["episodes"][k]["kind"], share=float((deep > 5e-4).mean()),
@@ -105,10 +116,21 @@ def main():
                             max_mm=float(deep.max() * 1e3), self_contacts=float(np.mean(self_n)),
                             self_force_n=float(np.mean(self_f)), hand_q_dev_med=float(np.median(qerr)),
                             obj_z_end=float(d.qpos[_objz(m)]), rec_obj_z_end=float(Q[T, k, _objz(m)]),
-                            finite=bool(np.isfinite(d.qpos).all())))
+                            finite=bool(np.isfinite(d.qpos).all()),
+                            out_pen_mean_mm=float(np.mean(outp) * 1e3), out_pen_p99_mm=float(np.percentile(outp, 99) * 1e3),
+                            pairs={p_: [c_[0], c_[1] / c_[0] * 1e3] for p_, c_ in pairc.items()}))
             print(mode or "none", res[-1], flush=True)
         agg = {key: float(np.mean([r[key] for r in res])) for key in ("share", "mean_mm", "max_mm", "self_contacts",
-                                                                      "self_force_n", "hand_q_dev_med")}
+                                                                      "self_force_n", "hand_q_dev_med", "out_pen_mean_mm",
+                                                                      "out_pen_p99_mm")}
+        tot = {}
+        for r in res:
+            for p_, (n_, mm) in r["pairs"].items():
+                t_ = tot.setdefault(p_, [0, 0.0])
+                t_[0] += n_
+                t_[1] += n_ * mm
+        agg["pairs"] = {p_: [round(t_[0] / (T * len(res)), 4), round(t_[1] / t_[0], 2)]
+                        for p_, t_ in sorted(tot.items(), key=lambda kv: -kv[1][0])[:15]}
         out["modes"][mode or "none"] = dict(pairs=pairs, mean=agg, episodes=res)
         print("MODE", mode or "none", "pairs", pairs, agg, flush=True)
     Path(a.out).write_text(json.dumps(out, indent=1))
