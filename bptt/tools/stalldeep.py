@@ -37,14 +37,14 @@ class Probe:
         m = self.m
         from handplay import scene
         meta = json.loads(scene.SHARPA_META.read_text())              # the p2p scene's hand (Play2Perfect's Sharpa)
-        bid = lambda n: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, n)
+        names = [mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, b) or "" for b in range(m.nbody)]
+        bid = lambda n: next((b for b, x in enumerate(names) if x == n or x.endswith("/" + n) or x.endswith(n)), -1)
         self.obj = bid("obj")
         self.tips = [bid(n) for n in meta["tips"]]
-        assert min(self.tips) > 0 and self.obj > 0, (self.tips, self.obj)
-        names = [mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, b) or "" for b in range(m.nbody)]
+        assert min(self.tips) > 0 and self.obj > 0, (self.tips, self.obj, names)
         self.palm = bid(meta["root"])
         assert self.palm > 0
-        self.hand = {b for b, n in enumerate(names) if n.startswith("left_")}
+        self.hand = {b for b, n in enumerate(names) if "left_" in n}
         self.table = {0} | {b for b, n in enumerate(names) if "table" in n}
 
     def at(self, q):
