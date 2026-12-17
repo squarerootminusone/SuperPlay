@@ -333,8 +333,8 @@ def set_friction(xml, rest, tip):
     n = 0
     for b in root.find("worldbody").iter():
         for g in b.findall("geom"):
-            if g.get("name", "").endswith("_e"):        # self-contact shapes (self_pairs=env): frictionless pairs only
-                continue
+            if g.get("contype") == "0" and g.get("name", "").endswith(("_c", "_e")):   # shapes only in explicit
+                continue                                                                  # (frictionless) self pairs
             on = b.get("name") in tips
             n += on and g.get("class") != "sharpa_visual"
             g.set("friction", f"{tip if on else rest} 0.005 0.0001")
@@ -357,7 +357,7 @@ def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_col
             kv_lin=800.0, kp_rot=400.0, kv_rot=20.0, lin_range=(0.35, 0.35, 0.5), rot_range=(0.8, 0.8, 1.6),
             obj_first=False, shape="box", half_y=0.0, half_z=0.0, arm="", arm_x=-1.1, arm_z=0.0, cone="elliptic",
             obj_solimp="", hand="shadow", arm_table=False, visual=False, p2p=None, nativeccd=False, self_pairs="",
-            self_margin=0.0):
+            self_margin=0.0, hand_shapes="fit"):
     """MJCF text of the scene. self_pairs (Sharpa only): explicit hand-hand contact pairs (sharpa_self_pairs). nativeccd: MuJoCo's native CCD on (box-box and the cylinder pairs by GJK/EPA in both
     simulators); off (default): box-box by the separating-axis routine, but MuJoCo C then collides cylinder pairs
     with libccd while the engine always uses native CCD for them. shape="p2p" with p2p=p2p_bounds(pool): Play2Perfect's handle-and-head object body
@@ -371,8 +371,8 @@ def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_col
     if hand == "sharpa":
         return _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, kv_lin, kp_rot, kv_rot,
                                lin_range, rot_range, obj_first, shape, half_y, half_z, arm, arm_x, arm_z, cone,
-                               obj_solimp, arm_table, visual, p2p, nativeccd, self_pairs, self_margin)
-    assert not self_pairs, "self_pairs: the Sharpa hand only"
+                               obj_solimp, arm_table, visual, p2p, nativeccd, self_pairs, self_margin, hand_shapes)
+    assert not self_pairs and hand_shapes == "fit", "self_pairs, hand_shapes: the Sharpa hand only"
     root = ET.parse(HAND_XML).getroot()
     comp = root.find("compiler")
     comp.attrib.pop("meshdir", None)
@@ -457,7 +457,7 @@ def sharpa_self_pairs(mode):
 
 def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, kv_lin, kp_rot, kv_rot, lin_range,
                     rot_range, obj_first, shape, half_y, half_z, arm, arm_x, arm_z, cone, obj_solimp, arm_table, visual,
-                    p2p=None, nativeccd=False, self_pairs="", self_margin=0.0):
+                    p2p=None, nativeccd=False, self_pairs="", self_margin=0.0, hand_shapes="fit"):
     meta = json.loads(SHARPA_META.read_text())
     root = ET.parse(SHARPA_XML).getroot()
     comp = root.find("compiler")
@@ -489,23 +489,37 @@ def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, 
             g.set("conaffinity", "1" if self_collide else "0")
             g.set("rgba", "0.85 0.6 0.35 1")
             g.set("group", "3" if visual else "0")
+    assert hand_shapes in ("fit", "enclose"), f"hand_shapes={hand_shapes!r}: 'fit' or 'enclose'"
+    if self_pairs == "env" or hand_shapes == "enclose":
+        # shapes that enclose each link's visual meshes (<body>_e, sharpa_self_shapes.json). hand_shapes=enclose: they
+        # are the hand's contact shapes with the object and the table (the fitted <body>_c then touch nothing but the
+        # explicit ring-pinky pairs); fit: they serve only the self pairs
+        sh = json.loads(SHARPA_SELF_SHAPES.read_text())["shapes"]
+        enc = hand_shapes == "enclose"
+        for body in hand.iter("body"):
+            s = sh.get(body.get("name"))
+            if s is None:
+                continue
+            at = dict(name=f"{body.get('name')}_e", type=s["type"], size=" ".join(f"{x:.6g}" for x in s["size"]),
+                      contype="0", conaffinity="0", group="4", rgba="0.9 0.3 0.3 0.3")
+            if enc:
+                at.update({"class": "sharpa_collision", "contype": "1", "conaffinity": "1" if self_collide else "0",
+                           "group": "3" if visual else "0", "rgba": "0.85 0.6 0.35 1"})
+            if s["type"] == "box":
+                at.update(pos=" ".join(f"{x:.6g}" for x in s["pos"]), quat=" ".join(f"{x:.6g}" for x in s["quat"]))
+            else:
+                at.update(fromto=" ".join(f"{x:.6g}" for x in s["fromto"]))
+            ET.SubElement(body, "geom", **at)
+            if enc:
+                for g in body.findall("geom"):
+                    if g.get("name") == f"{body.get('name')}_c":
+                        g.set("contype", "0")
+                        g.set("conaffinity", "0")
+                        g.set("group", "4")
     if self_pairs:
         con = root.find("contact")
         if con is None:
             con = ET.SubElement(root, "contact")
-        if self_pairs == "env":                       # the enclosing shapes: their own geoms, in no contact but the pairs
-            sh = json.loads(SHARPA_SELF_SHAPES.read_text())["shapes"]
-            for body in hand.iter("body"):
-                s = sh.get(body.get("name"))
-                if s is None:
-                    continue
-                at = dict(name=f"{body.get('name')}_e", type=s["type"], size=" ".join(f"{x:.6g}" for x in s["size"]),
-                          contype="0", conaffinity="0", group="4", rgba="0.9 0.3 0.3 0.3")
-                if s["type"] == "box":
-                    at.update(pos=" ".join(f"{x:.6g}" for x in s["pos"]), quat=" ".join(f"{x:.6g}" for x in s["quat"]))
-                else:
-                    at.update(fromto=" ".join(f"{x:.6g}" for x in s["fromto"]))
-                ET.SubElement(body, "geom", **at)
         for g1, g2 in sharpa_self_pairs(self_pairs):
             ET.SubElement(con, "pair", geom1=g1, geom2=g2, **(SELF_PAIR_ATTR | dict(margin=f"{self_margin:g}")))
     # The engine reads its tendon-actuator table without checking that there is one: with no tendon actuator (the

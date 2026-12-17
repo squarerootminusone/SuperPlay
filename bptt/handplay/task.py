@@ -128,6 +128,10 @@ class HandplayConfig(BenchConfig):
                           bitwise=True)
     self_margin: float = opt(0.0, "Sharpa: contact margin of the self_pairs, m (the shapes are held about this far apart)",
                              min=0.0, bitwise=True)
+    hand_shapes: str = opt("fit", "Sharpa: the hand's contact shapes with object and table. fit: a box or capsule fitted to each "
+                           "link's collision mesh (tools/sharpa_mjcf.py; the visual mesh sticks out by up to 4 mm). enclose: "
+                           "shapes that enclose each link's visual mesh (sharpa_self_shapes.json)", choices=("fit", "enclose"),
+                           bitwise=True)
     nativeccd: bool = opt(False, "MuJoCo's native CCD on in the scene (box-box by GJK/EPA); off: box-box by the "
                           "separating-axis routine, and MuJoCo C (the evaluator, the checks) collides cylinder pairs "
                           "with libccd, unlike the engine (native CCD); on is the setting that matches with cylinders",
