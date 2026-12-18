@@ -277,7 +277,8 @@ class HandplayConfig(BenchConfig):
                           "model's, 0.02 and 1)", bitwise=True)
     hand_margin: float = opt(0.0, "Sharpa: contact margin (m) of the hand's contacts with the object and the table: the push "
                              "starts this far before touch, so a contact's give under load stays in the gap (0: none; needs "
-                             "the engine's margin support)", min=0, bitwise=True)
+                             "NablaEngine m15 with feat/margin-planebox; 18 Dec: there it disagrees with MuJoCo C by up to 49 mm after one "
+                             "step on this scene, and 1-2 mm trained worse: not used)", min=0, bitwise=True)
     hand_solimp: str = opt("", "Sharpa: solimp of every contact of the hand with the object and the table (its geoms get "
                           "priority 2, over the object's 1), e.g. '0.95,0.999,0.001'; steady penetration under a load goes "
                           "as (1 - dmax) / dmax (empty: the model's, 0.9 0.95 0.001)", bitwise=True)
