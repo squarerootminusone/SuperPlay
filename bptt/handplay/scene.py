@@ -497,10 +497,14 @@ def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, 
     if not nativeccd:
         ET.SubElement(opt, "flag", nativeccd="disable")
     asset = root.find("asset")
-    if visual:
-        for el in asset.findall("mesh"):
+    for el in asset.findall("mesh"):
+        if el.get("file") is None:                     # a convex hull given by its points (<body>_hull): kept
+            continue
+        if visual:
             el.set("file", str(MESH_DIR / el.get("file")))
-    else:
+        else:                                          # the visual meshes: drawing only
+            asset.remove(el)
+    if len(asset) == 0:
         root.remove(asset)
     wb = root.find("worldbody")
     hand = wb.find("body")
@@ -550,9 +554,12 @@ def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, 
                 if k.tag == "default" and k.get("class") == "sharpa_hull":
                     d.remove(k)
         asset = root.find("asset")
-        for a_ in list(asset):
-            if a_.tag == "mesh" and a_.get("name", "").endswith("_hull"):
-                asset.remove(a_)
+        if asset is not None:
+            for a_ in list(asset):
+                if a_.tag == "mesh" and a_.get("name", "").endswith("_hull"):
+                    asset.remove(a_)
+            if len(asset) == 0:
+                root.remove(asset)
     if hand_contact:            # every contact of the hand (with the object and the table) takes the hand's solimp/solref
         si, _, sr = hand_contact.partition(";")
         for g in hand.iter("geom"):
