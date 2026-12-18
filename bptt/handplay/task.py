@@ -100,6 +100,21 @@ class HandplayConfig(BenchConfig):
                                    min=0.0, bitwise=True)
     arm_damping_joints: int = opt(7, "arm_damping_ratio > 0: the ratio holds for the first this many arm joints, "
                                   "counted from the base; the others keep Play2Perfect's dampings", min=1, bitwise=True)
+    arm_kp: str = opt("", "arm_servo = p2p: the seven arm servo gains, N m/rad, comma separated, in place of "
+                      "Play2Perfect's (empty: Play2Perfect's)", bitwise=True)
+    arm_kd: str = opt("", "the same for the seven dampings, N m s/rad (not with arm_damping_ratio)", bitwise=True)
+    arm_effort: str = opt("", "the same for the seven torque limits, N m (empty: 300)", bitwise=True)
+    arm_d: str = opt("", "the arm's target change per step at action 1 for each joint, rad, in place of d_arm", bitwise=True)
+    arm_ff: float = opt(0.0, "velocity feed-forward: the servo's damping acts on (joint speed - this x the target's "
+                        "speed) in place of the joint speed, by shifting the command the servo gets by this x "
+                        "damping / gain x target speed. 1 removes the lag of a steadily moving target (0: off)",
+                        min=0.0, bitwise=True)
+    arm_modal: float = opt(0.0, "> 0: the damping of arm joints 1-4 follows the pose and the held tool so that each "
+                           "mode has this damping ratio (double diagonalisation of the mass matrix and the gains; "
+                           "through the command, once per control step)", min=0.0, bitwise=True)
+    arm_gain_span: float = opt(1.0, "> 1: the policy sets the arm's stiffness each step, between 1/this and this times "
+                               "its gains, with damping x sqrt of the same (constant damping ratio), through the "
+                               "action entry of the hand scene's unused pad servo (1: off)", min=1.0, bitwise=True)
     arm_torque: str = opt("p2p", "arm_servo = p2p: the arm's torque limits. p2p: Play2Perfect's 300 N m on every joint. "
                           "real: the iiwa 14's rated 320, 320, 176, 176, 110, 40, 40 N m", choices=("p2p", "real"),
                           bitwise=True)
@@ -187,6 +202,14 @@ class HandplayConfig(BenchConfig):
     p2p_cur_goals: float = opt(3.0, "goals=p2p: goals per finished episode that tighten the tolerance", bitwise=True)
     p2p_cur_s: float = opt(50.0, "goals=p2p: simulated seconds between tightenings at most (P2P: 3000 frames of "
                            "16.7 ms)", bitwise=True)
+    p2p_rot_tol: float = opt(0.0, "goals=p2p: a goal also needs the object's orientation within this angle of it, deg, at "
+                             "every step that counts towards reaching it and for w_near (0: no limit of its own; the "
+                             "keypoints alone allow 16 deg of tilt and 59 deg of roll at 2 cm)", bitwise=True)
+    p2p_goal_bank: str = opt("", "goals=p2p: goal chains from this file of handplay/data (tools/goalbank.py), each goal "
+                             "within the arm's reach with several grasps, in place of random draws; its last 512 chains "
+                             "are only used by the evaluator (empty: random draws, as Play2Perfect)", bitwise=True)
+    p2p_goal_clear: float = opt(-1.0, "goals=p2p: goals are raised until the object at the goal clears the table by this "
+                                "much, m (-1: off; a long tool standing at a low goal would be inside the table)", bitwise=True)
     w_reach: float = opt(0.5, "reward weight: fingertips and palm near the cube", bitwise=True)
     w_lift: float = opt(1.0, "reward weight: cube height up to the goal height", bitwise=True)
     w_goal: float = opt(2.0, "reward weight: keypoint distance to the goal", bitwise=True)
@@ -388,7 +411,7 @@ class HandEnv(BenchEnv):
         c, f32 = self.cfg, jnp.float32
 
         def draw(seed, k):
-            key = jax.random.fold_in(jax.random.fold_in(jax.random.PRNGKey(29), seed.astype(jnp.uint32)), k.astype(jnp.uint32))
+            key = jax.random.fold_in(jax.random.fold_in(jax.random.PRNGKey(29), seed.astype(jnp.int32).astype(jnp.uint32)), k.astype(jnp.uint32))
             k = jax.random.split(key, 6)
             lag = [jax.random.randint(k[i], (), 0, m + 1) for i, m in enumerate((c.delay_act, c.delay_obs, c.delay_obj))]
             ax = jax.random.normal(k[4], (3,), f32)
@@ -719,7 +742,7 @@ class MujocoEvaluator:
             o, g = env.policy_obs(s)
             a = act(actor, o, g)
             tgt = tk.targets(s.ts, env.applied(a))
-            return a, tgt, tk.command(s.ts, tgt)
+            return a, tgt, tk.command(s.ts, tgt, env.applied(a))
 
         @jax.jit
         def after(s, q, v, tgt, tipc, a):
@@ -852,6 +875,10 @@ class ChainEvaluator:
             s = env.batch_reset(k0, n)
             if chained:
                 s = set_aux(s, {**s.ts.aux, "tol": jnp.full((n,), tol / 1.5), "clk": jnp.full((n,), -1e9)})
+                if sp.goal_bank is not None:           # the chains kept for scoring
+                    a = {**s.ts.aux, "gseed": -1.0 - jnp.arange(n, dtype=jnp.float32) % 512}
+                    g0, R0 = sp.bank_goal(a["gseed"], jnp.zeros(n))
+                    s = set_aux(s, with_goal(a, sp.clear_table(tk, a, g0, R0), R0))
             else:
                 s = set_aux(s, with_goal(s.ts.aux, lo + (hi - lo) * jax.random.uniform(k1, (n, 3)),
                                          quat_mat(jax.random.normal(k2, (n, 4)))))

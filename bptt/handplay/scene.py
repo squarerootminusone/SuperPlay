@@ -311,12 +311,12 @@ def arm_modes(M, kp, kd):
     return sorted((float(-x.real / abs(x)), float(abs(x))) for x in osc), sorted(float(-1 / x.real) for x in w if abs(x.imag) <= 1e-9)
 
 
-def p2p_arm_servo(xml, kd_set=None, effort=None):
+def p2p_arm_servo(xml, kd_set=None, effort=None, kp_set=None):
     """The scene's MJCF text with Play2Perfect's arm servos in place of the published model's (kd_set: other
-    dampings; effort: torque limits per joint in place of its 300 N m)."""
+    dampings; effort: torque limits per joint in place of its 300 N m; kp_set: other gains)."""
     root = ET.fromstring(xml)
     acts = {a.get("name"): a for a in root.find("actuator")}
-    for n, kp, kd, f in zip(ARM_ACTS, P2P_ARM_KP, kd_set or P2P_ARM_KD, effort or (P2P_ARM_EFFORT,) * 7):
+    for n, kp, kd, f in zip(ARM_ACTS, kp_set or P2P_ARM_KP, kd_set or P2P_ARM_KD, effort or (P2P_ARM_EFFORT,) * 7):
         a = acts[n]
         a.set("gainprm", f"{kp}")
         a.set("biasprm", f"0 {-kp} {-kd}")
