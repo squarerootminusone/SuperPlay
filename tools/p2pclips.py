@@ -156,7 +156,7 @@ if args.contacts:
     print(f"CONTACT_VIEWS object {obj_p} sensors {v_obj.sensor_count} filters {v_obj.filter_count} (links {len(lnames)} "
           f"+ table {tab_p}); first sensors {list(v_obj.sensor_paths[:2])}", flush=True)
     pdt = float(env.physics_dt)
-    CON = []
+    CON, PV = [], None
 
     def grab(view, senv, slink, partner0):
         """Rows of the contacts of sensors in envs < args.contacts: env, link, partner, point, normal, force, sep, friction."""
@@ -201,10 +201,24 @@ for k in range(args.steps):
     rec["far"].append((g[:, :3] - env.robot.data.body_pos_w[:, J2]).norm(dim=-1))
     rec["succ"].append(env._successes.clone())
     rec["bp"].append(torch.cat([env.robot.data.body_pos_w[:, BL], env.robot.data.body_quat_w[:, BL]], -1).clone())
+    if CON is not None and args.probe and k % 40 == 37:
+        PV = env.object.data.root_lin_vel_w.cpu().numpy().copy()
     if CON is not None:
         CON.append(grab(v_obj, o_env, None, None))
         if args.probe and k < 400 and k % 40 == 39:
             R_ = CON[-1]
+            FM = v_obj.get_contact_force_matrix(pdt).cpu().numpy()          # (sensors, filters, 3): per pair, world
+            NF = v_obj.get_net_contact_forces(pdt).cpu().numpy()            # (sensors, 3): all contacts of the object
+            ms = env.object.root_physx_view.get_masses().cpu().numpy().reshape(len(o_env), -1).sum(-1)
+            vel = env.object.data.root_lin_vel_w.cpu().numpy()
+            acc = (vel - PV) / (2 * dt) if PV is not None else np.zeros_like(vel)
+            for si in range(min(4, len(o_env))):
+                e_ = o_env[si]
+                need = ms[si] * (acc[e_] - np.array([0, 0, -9.81]))         # the contact force the motion asks for
+                sel = R_[R_[:, 0] == e_]
+                print(f"PROBE_F step {k} env {e_} mass {ms[si]:.3f} kg z {float(rec['op'][-1][e_, 2]):.3f}: m(a-g) {np.round(need, 2)}; "
+                      f"net {np.round(NF[si], 2)}; matrix sum links {np.round(FM[si, :-1].sum(0), 2)} table {np.round(FM[si, -1], 2)}; "
+                      f"rows {len(sel)} sum fn*n {np.round((sel[:, 9:10] * sel[:, 6:9]).sum(0), 2)} sum friction {np.round(sel[:, 11:14].sum(0), 2)}", flush=True)
             ob = rec["op"][-1][:, :3].cpu().numpy()
             for part in (0, 1):
                 sel = R_[R_[:, 2] == part]                  # partner 0: a link on the object, 1: the object on the table
