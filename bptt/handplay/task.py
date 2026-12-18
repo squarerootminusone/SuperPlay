@@ -148,6 +148,10 @@ class HandplayConfig(BenchConfig):
                           "separating-axis routine, and MuJoCo C (the evaluator, the checks) collides cylinder pairs "
                           "with libccd, unlike the engine (native CCD); on is the setting that matches with cylinders",
                           bitwise=True)
+    adj_clamp_kv: int = opt(-1, "the engine adjoint's clamp_kv: 1 drops -kv lambda on a dof whose actuator force is at "
+                            "its forcerange (exact: that force no longer depends on the speed); 0 keeps it (MuJoCo "
+                            "Warp's adjoint, the engine's default up to m18: the Sharpa servos' gradient is off by up to "
+                            "170% where one saturates); -1: the engine's default", choices=(-1, 0, 1))
     ccd_tol: float = opt(0.0, "the convex collision's (GJK/EPA) tolerance, MuJoCo's opt.ccd_tolerance; 0: MuJoCo's "
                          "default (1e-6)", bitwise=True)
     ccd_iters: int = opt(0, "the convex collision's iterations, MuJoCo's opt.ccd_iterations; 0: MuJoCo's default (35)",

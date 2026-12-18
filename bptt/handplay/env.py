@@ -1138,9 +1138,13 @@ class HandTask(EngineTask):
 
     def physics(self, qpos, qvel, warm, ctrl, substeps, contacts=False, com=None):
         """As the engine Task's, with the per-world input row com (None: the Task's own, zeros)."""
+        ck = int(self.spec.cfg.adj_clamp_kv)
+        ckw = {} if ck < 0 else {"clamp_kv": ck}       # task.adj_clamp_kv: the adjoint's variant (-1: the engine's)
         if com is None:
             assert self.P is None, "a build with per-world sizes needs the com row"
-            return super().physics(qpos, qvel, warm, ctrl, substeps, contacts=contacts)
+            if not ckw:
+                return super().physics(qpos, qvel, warm, ctrl, substeps, contacts=contacts)
+            com = jnp.zeros((qpos.shape[0], self._com_words), F32)   # (the engine Task's own row)
         from nablaengine.envs.env import MAX_SUBSTEPS
         fr = jnp.ones((qpos.shape[0],), F32)
         left, con = int(substeps), None
@@ -1148,11 +1152,11 @@ class HandTask(EngineTask):
             k = min(left, MAX_SUBSTEPS)
             if contacts and k == left:
                 qpos, qvel, warm, ctab = self._ffi.step(qpos, qvel, warm, ctrl, fr, com, iterations=self.iterations,
-                                                        substeps=k, contacts=True)
+                                                        substeps=k, contacts=True, **ckw)
                 con = {key: jax.lax.stop_gradient(v) for key, v in self._ffi.contact_table(ctab).items()}
             else:
                 qpos, qvel, warm = self._ffi.step(qpos, qvel, warm, ctrl, fr, com, iterations=self.iterations,
-                                                  substeps=k)
+                                                  substeps=k, **ckw)
             left -= k
         return (qpos, qvel, warm, con) if contacts else (qpos, qvel, warm)
 
