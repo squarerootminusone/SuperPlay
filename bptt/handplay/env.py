@@ -6,6 +6,7 @@ HandPlay is the task definition (a nablaengine.envs Spec: reset, observation, re
 engine wrapper (a nablaengine.envs Task whose action is a change of the servo targets). Both are JAX only.
 """
 import math
+import os
 
 import jax
 import jax.numpy as jnp
@@ -957,6 +958,11 @@ class HandTask(EngineTask):
     (Play2Perfect's hand action, upstream isaacsimenvs/tasks/play/utils/action_utils.py)."""
 
     def __init__(self, spec, **kw):
+        if spec.cfg.anchor > 0:                        # task.anchor: the engine reads these when it builds
+            assert spec.cfg.cone == "elliptic", "task.anchor: the engine's anchors need task.cone=elliptic"
+            assert os.environ.get("DK_FP64", "0") in ("", "0"), "task.anchor: float32 builds only"
+            os.environ["DK_ANCHOR"] = repr(float(spec.cfg.anchor))
+            os.environ["DK_FFI_CMDBUF"] = "0"
         self.P = spec.params()
         if self.P is None:
             assert not spec.cfg.noslip_pairs, "task.noslip_pairs: needs a build with per-world parameters"

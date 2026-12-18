@@ -161,6 +161,11 @@ class HandplayConfig(BenchConfig):
                     "'' (default): none", choices=("", "tproll", "stressball", "spatula"), bitwise=True)
     soft_params: str = opt("", "task.soft's parameters, 'name=value,...' over handplay.soft_objects.DEFAULTS (to be "
                            "fitted to bench measurements)", bitwise=True)
+    anchor: float = opt(0.0, "friction anchors (NablaEngine forest_engine.anchor, SuperDex-style presliding): a tangential "
+                        "spring of this many times the contact's normal stiffness on each condim-3 contact, so a held "
+                        "grip stops creeping and slips at the friction limit; needs task.cone=elliptic and float32; 0 "
+                        "(default): off. Sets $DK_ANCHOR and turns $DK_FFI_CMDBUF off (its CUDA graphs fail with it)",
+                        min=0.0, bitwise=True)
     noslip: int = opt(0, "MuJoCo's noslip post-pass, opt.noslip_iterations (both simulators; the engine's forest noslip, "
                       "forward and adjoint): friction that holds a grasp still below the friction limit instead of the "
                       "soft contact's steady creep; 0: off (the default)", bitwise=True)
