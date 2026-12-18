@@ -685,7 +685,18 @@ def summary(m, pool=None):
             **({f"success_obj{k}": f(m["succ"][m["oid"] == k]) for k in np.unique(m["oid"]).astype(int)}
                if "oid" in m and pool is None else {}),
             **(_pool_rows(m, pool) if pool is not None else {}),
-            **({"above_socket": f(m["stage"])} if "stage" in m else {})}     # goals=socket: the first stage done
+            "kp_err_cm_median": 100 * float(np.median(m["kp_end"])),
+            **(_socket_rows(m) if "stage" in m else {})}
+
+
+def _socket_rows(m):
+    """goals=socket: the first stage done (above_socket), the peg off the table at the end (below its rest height by
+    over 2 cm: the mean errors then grow with the fall), and jammed (first stage done, not inserted, the peg's centre
+    over 5 mm above the seat at the end)."""
+    up = m["z_end"] - (m["z_lift"] - 0.03)
+    jam = (m["stage"] > 0.5) & (m["succ"] < 0.5) & (up > 0.005)
+    return {"above_socket": float(np.mean(m["stage"])), "off_table": float(np.mean(up < -0.02)),
+            "jammed": float(np.mean(jam))}
 
 
 def _pool_rows(m, pool):
