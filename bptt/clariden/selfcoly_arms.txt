@@ -1,0 +1,5 @@
+# 1/250 s physics step (18 Dec, 1 h of training): the default config with task.timestep=0.004 (5 physics steps per
+# control step, stiffer contact), three seeds.
+0 y_s0 nm run.seed=0|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.timestep=0.004 bench 60
+1 y_s1 nm run.seed=1|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.timestep=0.004 bench 60
+2 y_s2 nm run.seed=2|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.timestep=0.004 bench 60
