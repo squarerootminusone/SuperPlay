@@ -40,9 +40,13 @@ def schedule(t, hold, jerk):
     return jerk * u ** 3 / 6.0, jerk * u
 
 
-def analyse(ts, zb, zx, acc, press, mu, m_box, hold):
+def analyse(ts, zb, zx, acc, press, mu, m_box, hold, trace=None):
     rel = np.asarray(zx) - np.asarray(zb)
     v = np.gradient(rel, H)
+    if trace is not None:                              # the relative speed and offset, every 10th step after the hold
+        k = np.nonzero(np.asarray(ts) > hold)[0][::10][:80]
+        trace.update(acc=[round(float(acc[i]), 2) for i in k], v_mm_s=[round(1e3 * float(v[i]), 4) for i in k],
+                     rel_mm=[round(1e3 * float(rel[i] - rel[k[0]]), 5) for i in k])
     ts = np.asarray(ts)
     hm = (ts > hold / 2) & (ts <= hold)
     creep = float(-np.mean(v[hm])) if hm.any() else 0.0
@@ -52,24 +56,36 @@ def analyse(ts, zb, zx, acc, press, mu, m_box, hold):
         return dict(creep_mm_s=round(1e3 * creep, 5), slip_over_limit=None)
     a = acc[after[0]]
     return dict(creep_mm_s=round(1e3 * creep, 5), slip_over_limit=round(m_box * (9.81 + a) / limit, 4),
-                slip_accel=round(float(a), 3))
+                slip_accel=round(float(a), 3), **({"trace": trace} if trace is not None else {}))
 
 
-def run_mujoco(cone, presses, mu, hold, jerk, seconds):
+def run_mujoco(cone, presses, mu, hold, jerk, seconds, anchor=0.0):
+    """MuJoCo C; anchor > 0: tools/anchorpyr.py's prototype anchors (mj_step1 / mj_step2) at that stiffness."""
     import mujoco
     out = []
     for press in presses:
         m = mujoco.MjModel.from_xml_string(toy_xml(cone, mu))
         d = mujoco.MjData(m)
+        anc = None
+        if anchor > 0:
+            from anchorpyr import PyrAnchors   # (tools/ is the script's directory)
+            anc = PyrAnchors(anchor)
         jb, jx = m.jnt_qposadr[m.joint("base").id], m.jnt_qposadr[m.joint("box").id] + 2
         ts, zb, zx, acc = [], [], [], []
         for i in range(int(seconds / H)):
             t = i * H
             z, a = schedule(t, hold, jerk)
             d.ctrl[:] = [z, press, press]
-            mujoco.mj_step(m, d)
+            if anc is None:
+                mujoco.mj_step(m, d)
+            else:
+                mujoco.mj_step1(m, d)
+                anc.before(m, d)
+                mujoco.mj_step2(m, d)
+                anc.after(m, d)
             ts.append(t + H); zb.append(float(d.qpos[jb])); zx.append(float(d.qpos[jx])); acc.append(a)
-        out.append(dict(sim="mujoco", cone=cone, press=press, **analyse(ts, zb, zx, acc, press, mu, 0.1, hold)))
+        out.append(dict(sim="mujoco", anchor=anchor, cone=cone, press=press,
+                        **analyse(ts, zb, zx, acc, press, mu, 0.1, hold, trace={})))
     return out
 
 
@@ -106,7 +122,8 @@ def run_engine(cone, presses, mu, hold, jerk, seconds):
     zb, zx = np.array(zb), np.array(zx)
     anc = os.environ.get("DK_ANCHOR", "")
     return [dict(sim="engine", anchor=anc, cone=cone, press=float(p),
-                 **analyse(ts, zb[:, k], zx[:, k], acc, float(p), mu, 0.1, hold)) for k, p in enumerate(presses)]
+                 **analyse(ts, zb[:, k], zx[:, k], acc, float(p), mu, 0.1, hold, trace={}))
+            for k, p in enumerate(presses)]
 
 
 def main():
@@ -121,15 +138,18 @@ def main():
                     "box's height relative to it)")
     ap.add_argument("--seconds", type=float, default=0.0, help="0: long enough to pass 1.5x the largest limit")
     ap.add_argument("--no_mujoco", action="store_true")
+    ap.add_argument("--no_engine", action="store_true")
+    ap.add_argument("--mj_anchor", type=float, default=0.0, help="MuJoCo C with the prototype anchors at this k")
     a = ap.parse_args()
     if not a.seconds:
         amax = 1.5 * 2 * a.mu * max(a.press) / 0.1
         a.seconds = a.hold + amax / a.jerk
-    res = run_engine(a.cone, a.press, a.mu, a.hold, a.jerk, a.seconds)
+    res = [] if a.no_engine else run_engine(a.cone, a.press, a.mu, a.hold, a.jerk, a.seconds)
     if not a.no_mujoco:
-        res += run_mujoco(a.cone, a.press, a.mu, a.hold, a.jerk, a.seconds)
+        res += run_mujoco(a.cone, a.press, a.mu, a.hold, a.jerk, a.seconds, a.mj_anchor)
     for r in res:
-        print("SLIP", json.dumps(r))
+        print("SLIP", json.dumps({k: v for k, v in r.items() if k != "trace"}))
+        print("TRACE", json.dumps(r.get("trace")))
     json.dump(res, open(a.out, "w"), indent=1)
 
 
