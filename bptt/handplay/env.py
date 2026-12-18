@@ -164,6 +164,11 @@ class HandPlay(Spec):
                      + (f' ccd_iterations="{cfg.ccd_iters}"' if cfg.ccd_iters > 0 else ""))
             self.xml, k = _re.subn(r"<option\b", "<option" + extra, self.xml, count=1)
             assert k == 1, "no <option> element in the scene"
+        if cfg.noslip > 0:                             # MuJoCo's noslip post-pass (both simulators)
+            import re as _re
+            self.xml, k = _re.subn(r"<option\b", f'<option noslip_iterations="{int(cfg.noslip)}"', self.xml, count=1)
+            assert k == 1, "no <option> element in the scene"
+        assert cfg.noslip > 0 or not cfg.noslip_pairs, "task.noslip_pairs: needs task.noslip > 0"
         self._c = None
 
     def params(self):
@@ -928,11 +933,14 @@ class HandTask(EngineTask):
     def __init__(self, spec, **kw):
         self.P = spec.params()
         if self.P is None:
+            assert not spec.cfg.noslip_pairs, "task.noslip_pairs: needs a build with per-world parameters"
             super().__init__(spec, backend="jax", **kw)
         else:                                          # the engine Task has no argument for per-world parameters
             from nablaengine import jax_ffi
             init, mode = jax_ffi.init, spec.cfg.inertia
             body = {"com_body": "obj"} if mode == "torso" else {}      # the torso fields' body
+            if spec.cfg.noslip_pairs:                  # task.noslip_pairs: the pairs of the noslip pass
+                body = {**body, "noslip_pairs": spec.cfg.noslip_pairs}
             jax_ffi.init = lambda *a, **k: init(*a, params=self.P, **body, **k)
             try:
                 super().__init__(spec, backend="jax", **kw)
