@@ -1,0 +1,2 @@
+# Smoke of the curriculum mechanics: 3 min at 8 mm, then resumed at 0.5 mm for 3 min.
+0 smk 8,0.5 3,3 run.seed=0
