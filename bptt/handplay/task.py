@@ -301,6 +301,13 @@ class HandplayConfig(BenchConfig):
     push_p_hi: float = opt(0.12, "pushes: see push_p_lo", min=1e-6, bitwise=True)
     noise_obj_rot: float = opt(0.0, "the object rotation in the policy's observation: turned about a random axis by an angle "
                                     "uniform within +- this, degrees, new at every step (Play2Perfect: 5)", min=0.0, bitwise=True)
+    act_hist: int = opt(0, "> 0: the actor's input also holds its last this many actions as sent, newest first, before "
+                           "any delay (task.delay_act); the critic gets the same. Zero at an episode's start", min=0,
+                        bitwise=True)
+    obs_lag: str = opt("none", "the delays the policy is under, as inputs (actor and critic alike), each over its maximum: "
+                               "all: the action's delay, the observation's and the object pose's age (observation plus "
+                               "object delay); pose: the pose's age only (what a real robot knows from timestamps); "
+                               "none. Needs the task.delay_* settings", choices=("none", "all", "pose"), bitwise=True)
     calls: bool = opt(False, "one engine call per substep (as adapt and jump do), for their overhead", bitwise=True)
 
 
@@ -333,6 +340,17 @@ class HandEnv(BenchEnv):
             self.obs = lstm_obs(self.obs, cfg.memory)
         self.late = any((cfg.delay_act, cfg.delay_obs, cfg.delay_obj, cfg.noise_obj_pos, cfg.noise_obj_rot))
         assert not self.late or cfg.goals == "p2p", "task.delay_*, noise_obj_*: need task.goals=p2p (the world's seed)"
+        # task.act_hist, obs_lag: inputs appended to the one observation segment that actor and critic share (the mlp
+        # actor reads the critic normaliser's statistics, so both keep one layout)
+        self.n_lag = {"none": 0, "all": 3, "pose": 1}[cfg.obs_lag]
+        self.extra_dim = cfg.act_hist * self.action_dim + self.n_lag
+        assert not self.n_lag or self.late, "task.obs_lag: needs task.delay_*"
+        if self.extra_dim:
+            assert not cfg.memory and cfg.critic_extra == "none", "task.act_hist, obs_lag: not with task.memory or critic_extra"
+            seg = (Segment("obs", self.obs_dim + self.extra_dim, 1.0, 0.0,
+                           "the task's observation, then the last actions (act_hist) and the delays (obs_lag)"),)
+            self.obs = ObsLayout(seg, 1, (), 0, seg, actor_norm=self.obs.actor_norm)
+            self.obs_dim = self.obs_dim + self.extra_dim
 
     # ---- task.memory: the actor's LSTM state travels with the environment's state (aux["mem"], zero at an episode's
     # start), so windows, replay and evaluators carry it like any other state; the policy's action is [command, new
@@ -341,6 +359,8 @@ class HandEnv(BenchEnv):
         s = super().batch_reset(key, n)
         if self.late:
             s = self._late_reset(s)
+        if self.cfg.act_hist:
+            s = self._with_aux(s, {"ah": jnp.zeros((n, self.cfg.act_hist, self.action_dim))})
         return self._with_mem(s, jnp.zeros((n, self.mem_dim))) if self.mem_dim else s
 
     def _with_mem(self, s, mem):
@@ -405,6 +425,21 @@ class HandEnv(BenchEnv):
         return self._with_aux(s, {"lq_pose": pq, "lq_obs": jnp.concatenate([o[:, None], aux["lq_obs"][:, :-1]], 1),
                                   "lq_act": aq, "lq_n": n})
 
+    def _extra(self, state):
+        """(B, extra_dim): the last actions (task.act_hist) and the delays now (task.obs_lag), each over its maximum."""
+        aux, c, parts = state.ts.aux, self.cfg, []
+        if c.act_hist:
+            parts.append(aux["ah"].reshape(aux["ah"].shape[0], -1))
+        if self.n_lag:
+            import jax
+            dr = self._late_draws(aux)
+            lag_a, lag_o = dr[0], dr[1]
+            lag_p = lag_o + self._late_draws({**aux, "lq_n": jnp.maximum(aux["lq_n"] - lag_o, 0.0)})[2]   # when that observation was made
+            f = lambda x, m: jax.lax.stop_gradient(x.astype(jnp.float32) / max(m, 1))[:, None]
+            age = f(lag_p, c.delay_obs + c.delay_obj)
+            parts += [age] if self.n_lag == 1 else [f(lag_a, c.delay_act), f(lag_o, c.delay_obs), age]
+        return jnp.concatenate(parts, -1)
+
     def policy_obs(self, state, key=None):
         if self.late:
             aux = state.ts.aux
@@ -412,12 +447,22 @@ class HandEnv(BenchEnv):
             g = jnp.zeros((o.shape[0], 0), o.dtype)
         else:
             o, g = super().policy_obs(state, key)
+        if self.extra_dim:
+            o = jnp.concatenate([o, self._extra(state)], -1)
         return (o, state.ts.aux["mem"]) if self.mem_dim else (o, g)
 
     def applied(self, action):
         return super().applied(action[..., :self.action_dim])
 
     def batch_step(self, state, action):
+        if self.cfg.act_hist:                          # the action as sent joins the history, newest first
+            a = jnp.clip(action[..., :self.action_dim], -1.0, 1.0)
+            ah = jnp.concatenate([a[:, None], state.ts.aux["ah"][:, :-1]], 1)
+            bare = state._replace(ts=state.ts._replace(aux={k: v for k, v in state.ts.aux.items() if k != "ah"}))
+            return self._with_aux(self._batch_step(bare, action), {"ah": ah})
+        return self._batch_step(state, action)
+
+    def _batch_step(self, state, action):
         if not self.mem_dim and not self.late:
             return super().batch_step(state, action)
         aux, own = state.ts.aux, ("mem",) + self.LATE
@@ -446,6 +491,8 @@ class HandEnv(BenchEnv):
     def critic_obs(self, state):
         import jax.numpy as jnp
         o = self.task.obs(state.ts)
+        if self.extra_dim:
+            o = jnp.concatenate([o, self._extra(state)], -1)
         if self.cfg.critic_extra == "none":
             return o
         ov, v = self.task.spec.consts(self.task)["L"]["obj_v"], state.ts.qvel
