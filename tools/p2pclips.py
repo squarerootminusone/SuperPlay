@@ -141,6 +141,7 @@ if args.contacts:
     sv = physx_t.create_simulation_view("torch")
     sv.set_subspace_roots("/")
     glob = lambda path: re.sub(r"env_[0-9]+", "env_*", path)
+    env_of = lambda paths: [int(re.search(r"env_([0-9]+)", x).group(1)) for x in paths]
     obj_p = glob(env.object.root_physx_view.prim_paths[0])
     tab_p = glob(env.table.root_physx_view.prim_paths[0])
     LP = env.robot.root_physx_view.link_paths
