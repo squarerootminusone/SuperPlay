@@ -68,6 +68,9 @@ def main():
                     "their range (the random walk leaves some at the range's ends, where the clamp is a kink)")
     ap.add_argument("--ccd_tol", type=float, default=0.0, help="task.ccd_tol (GJK/EPA tolerance, both simulators)")
     ap.add_argument("--ccd_iters", type=int, default=0, help="task.ccd_iters (GJK/EPA iterations, both simulators)")
+    ap.add_argument("--soft", default="", choices=("", "tproll", "stressball", "spatula"), help="with --cube: "
+                    "task.soft, the deformable object (handplay.soft_objects) in place of the box")
+    ap.add_argument("--soft_params", default="", help="with --soft: task.soft_params")
     ap.add_argument("--noslip", type=int, default=0, help="task.noslip (MuJoCo's noslip_iterations, both simulators)")
     ap.add_argument("--noslip_tol", type=float, default=-1.0, help="task.noslip_tol (0: every sweep, converged)")
     ap.add_argument("--noslip_pairs", default="", choices=("", "objects"), help="task.noslip_pairs")
@@ -119,6 +122,9 @@ def main():
     kw.update(table=a.table, hand=a.hand)
     if a.cube and a.shape:
         kw.update(shape=a.shape)
+    if a.soft:
+        assert a.cube and not a.shape and not a.boxdims, "--soft: with --cube, not with --shape or --boxdims"
+        kw.update(soft=a.soft, soft_params=a.soft_params)
     if a.lpeg >= 0:
         assert a.cube, "--lpeg: with --cube"
         kw.update(shape="lpeg", goals="socket", socket_clear=a.lpeg)

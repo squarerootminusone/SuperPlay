@@ -168,11 +168,7 @@ def _stressball(p, z0, sa):
                       f'rgba="0.95 0.45 0.2 1"/></body>')
     core = (f'<geom name="obj" type="sphere" size="{p["core"]}" mass="{core_mass:.6f}" {att} '
             f'rgba="0.95 0.45 0.2 1"/>')
-    # the forest engine takes at most 8 child bodies per body: the spokes hang from two jointless hubs (rigid with the
-    # core) of 6 each; a hub's tiny inertia only keeps MuJoCo's compiler happy
-    hub = '<inertial pos="0 0 0" mass="1e-5" diaginertia="1e-10 1e-10 1e-10"/>'
-    hubs = "".join(f'<body name="soft_hub{h}" pos="0 0 0">{hub}{"".join(spokes[h::2])}</body>' for h in range(2))
-    body = f'<body name="obj" pos="0 0 {z0}"><freejoint name="obj"/>{core}{hubs}</body>'
+    body = f'<body name="obj" pos="0 0 {z0}"><freejoint name="obj"/>{core}{"".join(spokes)}</body>'   # 12 children
     ten = (f'<fixed name="soft_vol" stiffness="{p["k_vol"]}" springlength="0">'
            + "".join(f'<joint joint="{nm}" coef="1"/>' for nm in names) + "</fixed>") if p["k_vol"] > 0 else ""
     return body, ten
