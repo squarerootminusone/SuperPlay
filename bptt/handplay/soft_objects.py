@@ -219,7 +219,7 @@ def stability(m, h):
     d = mujoco.MjData(m)
     mujoco.mj_forward(m, d)
     M = np.zeros((m.nv, m.nv))
-    mujoco.mj_fullM(m, M, d.qM)
+    mujoco.mj_fullM(m, M, d.qM if hasattr(d, "qM") else d.M)   # (renamed in newer MuJoCo)
     Ms = M[np.ix_(dof, dof)]
     w2 = np.linalg.eigvals(np.linalg.solve(Ms, K)).real.max()
     return float(np.sqrt(max(w2, 0.0)) * h), [m.joint(i).name for i in j]
