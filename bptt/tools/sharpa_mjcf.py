@@ -191,6 +191,7 @@ def main():
         return M, c, I
 
     meshes = set()
+    enclose = []
 
     def body(name, T_parent, parent_el):
         group = fused(name, np.eye(4))
@@ -208,13 +209,12 @@ def main():
         ET.SubElement(el, "inertial", pos=fmt(c), mass=f"{M:.6g}",
                       fullinertia=fmt([I[0, 0], I[1, 1], I[2, 2], I[0, 1], I[0, 2], I[1, 2]]))
         # visual meshes (group 2, no contacts); collision: one primitive per moving body
-        V, Vv = [], []
+        V = []
         for ln, T in group:
             for v in links[ln].findall("visual"):
                 f = v.find("geometry/mesh").get("filename").split("/")[-1]
                 meshes.add(f)
                 Tv = T @ origin(v)
-                Vv.append(read_stl(src / "left_sharpa_meshes" / f) @ Tv[:3, :3].T + Tv[:3, 3])
                 ET.SubElement(el, "geom", **{"class": "sharpa_visual"}, mesh=Path(f).stem,
                               pos=fmt(Tv[:3, 3]), quat=fmt(mat_quat(Tv[:3, :3])))
             for cl in links[ln].findall("collision"):
@@ -231,12 +231,8 @@ def main():
                 attrs.update(fromto=fmt(g["fromto"]))
             ET.SubElement(el, "geom", **attrs)
             report[name] = {k: np.round(v, 4).tolist() for k, v in g.items() if k != "type"} | {"type": g["type"]}
-        if Vv and (name not in NO_COLLIDE or name in ENCLOSE_ALSO):
-            # the shape that encloses the visual meshes (self-contact pairs, task.hand_shapes=enclose): in no contact here
-            g = fit_enclose(np.concatenate(Vv), "box" if name in BOX else "capsule")
-            attrs = {"name": f"{name}_e", "class": "sharpa_enclose", "type": g["type"], "size": fmt(g["size"])}
-            attrs.update(dict(pos=fmt(g["pos"]), quat=fmt(g["quat"])) if g["type"] == "box" else dict(fromto=fmt(g["fromto"])))
-            ET.SubElement(el, "geom", **attrs)
+        if name not in NO_COLLIDE or name in ENCLOSE_ALSO:
+            enclose.append((name, el))                 # its enclosing shape: fitted once the meshes are compiled
         for c in kids.get(name, []):
             jc = joints[c]
             if jc.get("type") == "revolute":
@@ -281,6 +277,26 @@ def main():
         write_stl(mdir / f"iiwa_link_{i}.stl", read_stl(src / "new_iiwa14_meshes" / "visual" / f"link_{i}.stl"))
 
     xml_path = out / "sharpa_left_hand.xml"
+    xml_path.write_text(ET.tostring(root, encoding="unicode"))
+    m = mujoco.MjModel.from_xml_path(str(xml_path))
+    # the shapes that enclose each link's visual meshes (<body>_e: self-contact pairs, task.hand_shapes=enclose; in no
+    # contact here), fitted to the vertices of the compiled meshes (those that are drawn and collided), the mount left out
+    for name, el in enclose:
+        b = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, name)
+        Vb = []
+        for g in range(m.ngeom):
+            k = m.geom_dataid[g]
+            if m.geom_bodyid[g] != b or m.geom_type[g] != mujoco.mjtGeom.mjGEOM_MESH or \
+                    mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_MESH, k) == "sharpa_mount":
+                continue
+            R = np.zeros(9)
+            mujoco.mju_quat2Mat(R, m.geom_quat[g])
+            Vb.append(m.mesh_vert[m.mesh_vertadr[k]:m.mesh_vertadr[k] + m.mesh_vertnum[k]] @ R.reshape(3, 3).T + m.geom_pos[g])
+        g = fit_enclose(np.concatenate(Vb).astype(np.float64), "box" if name in BOX else "capsule")
+        attrs = {"name": f"{name}_e", "class": "sharpa_enclose", "type": g["type"], "size": fmt(g["size"])}
+        attrs.update(dict(pos=fmt(g["pos"]), quat=fmt(g["quat"])) if g["type"] == "box" else dict(fromto=fmt(g["fromto"])))
+        last = max(i for i, c in enumerate(el) if c.tag == "geom")
+        el.insert(last + 1, ET.Element("geom", **attrs))
     xml_path.write_text(ET.tostring(root, encoding="unicode"))
     m = mujoco.MjModel.from_xml_path(str(xml_path))
     d = mujoco.MjData(m)
