@@ -1,0 +1,194 @@
+"""Deformable objects built from rigid bodies, joints and springs (task.soft): a squishy toilet roll, a stress ball and a
+wooden spatula with a rubber blade. Each is a free root body `obj` (the core: its pose is the object's pose for goals,
+rewards and observations) with child bodies on one slide or hinge joint each, named soft_*, which no actuator drives.
+
+Everything here is MuJoCo's own passive physics, so MuJoCo C and the engine simulate the same model:
+- joint stiffness and damping: the material's spring and its viscous loss;
+- joint frictionloss: a dry loss, which gives a hysteresis loop and a dent that stays after a squeeze (set);
+- joint limits with their own solref: the stiffening once the paper or foam is compressed far enough;
+- fixed tendons with stiffness: coupling between neighbouring segments (ovalisation of the roll) and, on the sum of
+  every spoke's displacement, a resistance to volume change (a squeezed ball bulges elsewhere).
+Siblings do not collide with each other (contype 2, conaffinity 1, like the rigid object); a child never collides with
+its parent (MuJoCo's parent filter). Armature on the soft joints keeps the light segments' spring frequency well below
+the 150 Hz step (explicit springs under implicitfast).
+
+The parameters are starting values to be fitted to bench measurements (the memo "Deformable fingertips and objects in
+NablaEngine", calibration tests 5-7): override any of them with task.soft_params "name=value,...". Units: m, kg, N/m,
+N s/m, N, N m/rad.
+"""
+import math
+
+import numpy as np
+
+SOFT = ("tproll", "stressball", "spatula")
+
+DEFAULTS = {
+    # toilet roll standing on its end: outer radius, core (cardboard tube) radius, height, total mass
+    "tproll": dict(r_out=0.055, r_core=0.021, height=0.10, mass=0.13, n_circ=8, n_axial=1, shell=0.012,
+                   k=400.0, c=2.0, floss=0.3, travel=0.02, out=0.003, limit_tc=0.01, k_nb=200.0, k_sum=50.0,
+                   armature=0.02, mu=0.6),
+    # foam stress ball: radius, mass, 12 spokes along an icosahedron's vertices
+    "stressball": dict(radius=0.035, mass=0.04, core=0.012, spoke=0.016, k=150.0, c=0.5, floss=0.02,
+                       travel=0.012, out=0.004, limit_tc=0.01, k_vol=300.0, armature=0.01, mu=0.8),
+    # wooden spatula: handle half extents (x along the handle), mass; a rubber blade of n_blade hinged plates
+    "spatula": dict(handle_x=0.11, handle_y=0.012, handle_z=0.004, mass=0.045, blade_x=0.035, blade_y=0.024,
+                    blade_z=0.0025, blade_mass=0.012, n_blade=2, k_bend=0.05, c_bend=0.002, travel=0.6,
+                    armature=0.0005, mu=0.5, mu_blade=1.0),
+}
+
+
+def params(kind, text=""):
+    """The kind's parameters with task.soft_params ("name=value,...") applied."""
+    assert kind in SOFT, kind
+    p = dict(DEFAULTS[kind])
+    for item in filter(None, (s.strip() for s in text.replace(";", ",").split(","))):
+        k, v = item.split("=")
+        k = k.strip()
+        assert k in p, f"task.soft_params: {kind} has no parameter {k!r} (it has {sorted(p)})"
+        p[k] = type(p[k])(float(v)) if not isinstance(p[k], int) else int(float(v))
+    return p
+
+
+def rest_z(kind, p):
+    """Height of the core's origin when the object rests on the table."""
+    if kind == "tproll":
+        return p["height"] / 2
+    if kind == "stressball":
+        return p["radius"]
+    return p["handle_z"]
+
+
+def half_sizes(kind, p):
+    """(half x, half y, half z) of the object's bounding box at rest, for keypoints and workspace tests."""
+    if kind == "tproll":
+        return p["r_out"], p["r_out"], p["height"] / 2
+    if kind == "stressball":
+        return (p["radius"],) * 3
+    return p["handle_x"] + p["n_blade"] * p["blade_x"], max(p["handle_y"], p["blade_y"]), p["handle_z"]
+
+
+def _contact(mu, extra=""):
+    return f'condim="3" friction="{mu} 0.005 0.0001" contype="2" conaffinity="1"{extra}'
+
+
+def _limit(p):
+    return f'limited="true" solreflimit="{p["limit_tc"]} 1"'
+
+
+def body_xml(kind, p, obj_solimp_attr=""):
+    """MJCF of the object body (root `obj` at its rest height) and the tendon block (or "")."""
+    z0 = rest_z(kind, p)
+    if kind == "tproll":
+        return _tproll(p, z0, obj_solimp_attr)
+    if kind == "stressball":
+        return _stressball(p, z0, obj_solimp_attr)
+    return _spatula(p, z0, obj_solimp_attr)
+
+
+def _tproll(p, z0, sa):
+    nc, na = int(p["n_circ"]), int(p["n_axial"])
+    n = nc * na
+    seg_mass = 0.85 * p["mass"] / n
+    core_mass = p["mass"] - seg_mass * n
+    hz = p["height"] / 2 / na
+    rc = p["r_out"] - p["shell"] / 2
+    hw = p["r_out"] * math.tan(math.pi / nc)       # half width of each flat outer face (a regular polygon)
+    joint = (f'type="slide" stiffness="{p["k"]}" damping="{p["c"]}" frictionloss="{p["floss"]}" '
+             f'armature="{p["armature"]}" range="{-p["travel"]} {p["out"]}" {_limit(p)}')
+    att = _contact(p["mu"], sa)
+    segs, names = [], []
+    for a in range(na):
+        zc = -p["height"] / 2 + (2 * a + 1) * hz
+        for i in range(nc):
+            t = 2 * math.pi * i / nc
+            cx, cy = rc * math.cos(t), rc * math.sin(t)
+            q = (math.cos(t / 2), 0.0, 0.0, math.sin(t / 2))
+            nm = f"soft_r{a}_{i}"
+            names.append(nm)
+            segs.append(f'<body name="{nm}" pos="{cx:.6f} {cy:.6f} {zc:.6f}" quat="{q[0]:.8f} 0 0 {q[3]:.8f}">'
+                        f'<joint name="{nm}" axis="1 0 0" {joint}/>'
+                        f'<geom name="{nm}" type="box" size="{p["shell"] / 2} {hw:.6f} {hz:.6f}" mass="{seg_mass:.6f}" '
+                        f'{att} rgba="0.96 0.96 0.93 1"/></body>')
+    core = (f'<geom name="obj" type="cylinder" size="{p["r_core"]} {p["height"] / 2}" mass="{core_mass:.6f}" {att} '
+            f'rgba="0.75 0.6 0.4 1"/>')
+    body = f'<body name="obj" pos="0 0 {z0}"><freejoint name="obj"/>{core}{"".join(segs)}</body>'
+    ten = []
+    for a in range(na):
+        ring = [f"soft_r{a}_{i}" for i in range(nc)]
+        for i in range(nc):
+            j1, j2 = ring[i], ring[(i + 1) % nc]
+            ten.append(f'<fixed name="soft_nb{a}_{i}" stiffness="{p["k_nb"]}" springlength="0">'
+                       f'<joint joint="{j1}" coef="1"/><joint joint="{j2}" coef="-1"/></fixed>')
+    if p["k_sum"] > 0:
+        ten.append(f'<fixed name="soft_sum" stiffness="{p["k_sum"]}" springlength="0">'
+                   + "".join(f'<joint joint="{nm}" coef="1"/>' for nm in names) + "</fixed>")
+    return body, "".join(ten)
+
+
+def _icosahedron():
+    g = (1 + 5 ** 0.5) / 2
+    v = []
+    for s1 in (-1, 1):
+        for s2 in (-1, 1):
+            v += [(0, s1, s2 * g), (s1, s2 * g, 0), (s2 * g, 0, s1)]
+    v = np.array(v, float)
+    return v / np.linalg.norm(v, axis=1, keepdims=True)
+
+
+def _quat_x_to(d):
+    """Quaternion (w, x, y, z) turning the x axis onto unit vector d."""
+    x = np.array([1.0, 0.0, 0.0])
+    c = float(np.dot(x, d))
+    if c < -1 + 1e-9:
+        return (0.0, 0.0, 0.0, 1.0)
+    ax = np.cross(x, d)
+    w = 1 + c
+    q = np.array([w, *ax])
+    return tuple(q / np.linalg.norm(q))
+
+
+def _stressball(p, z0, sa):
+    dirs = _icosahedron()
+    n = len(dirs)
+    spoke_mass = 0.8 * p["mass"] / n
+    core_mass = p["mass"] - spoke_mass * n
+    rc = p["radius"] - p["spoke"]
+    joint = (f'type="slide" stiffness="{p["k"]}" damping="{p["c"]}" frictionloss="{p["floss"]}" '
+             f'armature="{p["armature"]}" range="{-p["travel"]} {p["out"]}" {_limit(p)}')
+    att = _contact(p["mu"], sa)
+    spokes, names = [], []
+    for i, d in enumerate(dirs):
+        q = _quat_x_to(d)
+        nm = f"soft_s{i}"
+        names.append(nm)
+        spokes.append(f'<body name="{nm}" pos="{rc * d[0]:.6f} {rc * d[1]:.6f} {rc * d[2]:.6f}" '
+                      f'quat="{q[0]:.8f} {q[1]:.8f} {q[2]:.8f} {q[3]:.8f}">'
+                      f'<joint name="{nm}" axis="1 0 0" {joint}/>'
+                      f'<geom name="{nm}" type="sphere" size="{p["spoke"]}" mass="{spoke_mass:.6f}" {att} '
+                      f'rgba="0.95 0.45 0.2 1"/></body>')
+    core = (f'<geom name="obj" type="sphere" size="{p["core"]}" mass="{core_mass:.6f}" {att} '
+            f'rgba="0.95 0.45 0.2 1"/>')
+    body = f'<body name="obj" pos="0 0 {z0}"><freejoint name="obj"/>{core}{"".join(spokes)}</body>'
+    ten = (f'<fixed name="soft_vol" stiffness="{p["k_vol"]}" springlength="0">'
+           + "".join(f'<joint joint="{nm}" coef="1"/>' for nm in names) + "</fixed>") if p["k_vol"] > 0 else ""
+    return body, ten
+
+
+def _spatula(p, z0, sa):
+    att = _contact(p["mu"], sa)
+    attb = _contact(p["mu_blade"], sa)
+    nb = int(p["n_blade"])
+    bm = p["blade_mass"] / nb
+    joint = (f'type="hinge" axis="0 1 0" stiffness="{p["k_bend"]}" damping="{p["c_bend"]}" '
+             f'armature="{p["armature"]}" range="{-p["travel"]} {p["travel"]}" {_limit(dict(limit_tc=0.01))}')
+    inner = ""
+    for i in reversed(range(nb)):
+        nm = f"soft_b{i}"
+        x = p["handle_x"] if i == 0 else 2 * p["blade_x"]
+        inner = (f'<body name="{nm}" pos="{x} 0 0"><joint name="{nm}" pos="0 0 0" {joint}/>'
+                 f'<geom name="{nm}" type="box" size="{p["blade_x"]} {p["blade_y"]} {p["blade_z"]}" '
+                 f'pos="{p["blade_x"]} 0 0" mass="{bm:.6f}" {attb} rgba="0.85 0.2 0.25 1"/>{inner}</body>')
+    handle = (f'<geom name="obj" type="box" size="{p["handle_x"]} {p["handle_y"]} {p["handle_z"]}" mass="{p["mass"]}" '
+              f'{att} rgba="0.8 0.65 0.45 1"/>')
+    body = f'<body name="obj" pos="0 0 {z0}"><freejoint name="obj"/>{handle}{inner}</body>'
+    return body, ""

@@ -423,6 +423,27 @@ def set_friction(xml, rest, tip):
     return ET.tostring(root, encoding="unicode")
 
 
+def set_soft_object(xml, kind, p, obj_solimp=""):
+    """The scene with its object body replaced by the deformable object kind (handplay.soft_objects) with parameters
+    p, and that object's fixed tendons added; obj_solimp as compose's (obj_contact)."""
+    from handplay import soft_objects
+    root = ET.fromstring(xml)
+    wb = root.find("worldbody")
+    old = [b for b in wb.findall("body") if b.get("name") == "obj"]
+    assert len(old) == 1, "set_soft_object: no single top-level body 'obj'"
+    i = list(wb).index(old[0])
+    body, tendons = soft_objects.body_xml(kind, p, obj_contact(obj_solimp))
+    wb.remove(old[0])
+    wb.insert(i, ET.fromstring(body))
+    if tendons:
+        ten = root.find("tendon")
+        if ten is None:
+            ten = ET.SubElement(root, "tendon")
+        for t in ET.fromstring(f"<t>{tendons}</t>"):
+            ten.append(t)
+    return ET.tostring(root, encoding="unicode")
+
+
 def set_obj_condim(xml, condim, torsion):
     """The scene's MJCF text with the object geoms (obj_*) at this contact dimension and torsional friction (a contact
     takes the larger of its two geoms' condim and friction values)."""
@@ -663,7 +684,8 @@ def layout(m):
         else:
             read[i, m.jnt_qposadr[m.actuator_trnid[i, 0]]] = 1.0
     oj = jid("obj")
-    pad = {j for j in range(m.njnt) if (mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_JOINT, j) or "").startswith("pad")}
+    pad = {j for j in range(m.njnt)                    # the Sharpa's inert pad joints and a soft object's joints
+           if (mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_JOINT, j) or "").startswith(("pad", "soft_"))}
     hand_q = np.array([m.jnt_qposadr[j] for j in range(m.njnt) if j != oj and j not in pad], np.int32)
     hand_v = np.array([m.jnt_dofadr[j] for j in range(m.njnt) if j != oj and j not in pad], np.int32)
     sharpa = bid("left_index_DP") >= 0                 # which hand: the tips and their pad offsets
