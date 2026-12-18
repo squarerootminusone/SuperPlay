@@ -29,7 +29,7 @@ DEFAULTS = {
                    armature=0.02, mu=0.6),
     # foam stress ball: radius, mass, 12 spokes along an icosahedron's vertices
     "stressball": dict(radius=0.035, mass=0.04, core=0.012, spoke=0.016, k=150.0, c=0.5, floss=0.02,
-                       travel=0.012, out=0.004, limit_tc=0.01, k_vol=300.0, armature=0.01, mu=0.8),
+                       travel=0.012, out=0.004, limit_tc=0.01, k_vol=20.0, armature=0.02, mu=0.8),
     # wooden spatula: handle half extents (x along the handle), mass; a rubber blade of n_blade hinged plates
     "spatula": dict(handle_x=0.11, handle_y=0.012, handle_z=0.004, mass=0.045, blade_x=0.035, blade_y=0.024,
                     blade_z=0.0025, blade_mass=0.012, n_blade=2, k_bend=0.4, c_bend=0.004, travel=0.6,
@@ -192,3 +192,34 @@ def _spatula(p, z0, sa):
               f'{att} rgba="0.8 0.65 0.45 1"/>')
     body = f'<body name="obj" pos="0 0 {z0}"><freejoint name="obj"/>{handle}{inner}</body>'
     return body, ""
+
+
+def stability(m, h):
+    """The soft joints' fastest spring mode times the step h (MuJoCo applies joint and tendon stiffness explicitly; above
+    about 2 the step blows up, and keep it under 1.5 for margin): sqrt of the largest generalized eigenvalue of
+    K = diag(joint stiffness) + sum over fixed tendons of k_t c c^T against the joint-space inertia M at qpos0, both
+    restricted to the soft_* dofs. Returns (omega h, the dofs' names)."""
+    import mujoco
+    j = [i for i in range(m.njnt) if (m.joint(i).name or "").startswith("soft_")]
+    if not j:
+        return 0.0, []
+    dof = [int(m.jnt_dofadr[i]) for i in j]
+    pos = {d: k for k, d in enumerate(dof)}
+    K = np.diag([float(m.jnt_stiffness[i]) for i in j])
+    for t in range(m.ntendon):
+        if m.tendon_stiffness[t] <= 0:
+            continue
+        c = np.zeros(len(dof))
+        for w in range(m.tendon_adr[t], m.tendon_adr[t] + m.tendon_num[t]):
+            if int(m.wrap_type[w]) == int(mujoco.mjtWrap.mjWRAP_JOINT):
+                d = int(m.jnt_dofadr[m.wrap_objid[w]])
+                if d in pos:
+                    c[pos[d]] += float(m.wrap_prm[w])
+        K += float(m.tendon_stiffness[t]) * np.outer(c, c)
+    d = mujoco.MjData(m)
+    mujoco.mj_forward(m, d)
+    M = np.zeros((m.nv, m.nv))
+    mujoco.mj_fullM(m, M, d.qM)
+    Ms = M[np.ix_(dof, dof)]
+    w2 = np.linalg.eigvals(np.linalg.solve(Ms, K)).real.max()
+    return float(np.sqrt(max(w2, 0.0)) * h), [m.joint(i).name for i in j]

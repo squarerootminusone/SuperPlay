@@ -36,7 +36,7 @@ def squeeze_xml(kind, p, timestep):
         plate = dict(size=f"0.004 {p['blade_y'] + 0.01} 0.003", x=tip - 0.008, top=0.1 + p["blade_z"])
     hz = float(plate["size"].split()[2])
     zp = plate["top"] + 0.01 + hz
-    xml = f"""<mujoco><option timestep="{timestep}" integrator="implicitfast" cone="pyramidal"/>
+    xml = f"""<mujoco><compiler angle="radian"/><option timestep="{timestep}" integrator="implicitfast" cone="pyramidal"/>
 <worldbody><geom name="table" type="plane" size="1 1 0.05" friction="0.5 0.005 0.0001" contype="0" conaffinity="3"/>
 {body}
 <body name="plate" pos="{plate['x']} 0 {zp}" gravcomp="1"><joint name="plate" type="slide" axis="0 0 1" damping="20"/>
@@ -146,10 +146,14 @@ def engine_check(kind, params_text):
     xml, assets = hp.source()
     conv = convert.to_engine(xml, assets, **hp.convert_options())
     m = conv.model
+    from handplay import soft_objects
+    h = float(m.opt.timestep)
+    wh, _ = soft_objects.stability(conv.original, h)
+    print(f"stability: omega h = {wh:.3f} at the engine step {h:.5f} s")
     rep = capability.check_forest(m)
     print(rep.summary())
     print(rep.table())
-    return dict(nbody=int(m.nbody), nv=int(m.nv), npair=int(m.npair), ntendon=int(m.ntendon), ok=rep.ok(),
+    return dict(nbody=int(m.nbody), nv=int(m.nv), npair=int(m.npair), ntendon=int(m.ntendon), ok=rep.ok(), omega_h=round(wh, 3),
                 errors=[(f.code, f.what[:160]) for f in rep.errors()])
 
 

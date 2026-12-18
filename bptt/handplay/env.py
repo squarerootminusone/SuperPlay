@@ -291,6 +291,12 @@ class HandPlay(Spec):
         m, cfg = env.original, self.cfg
         assert m.nq == env.nq and m.nv == env.nv and m.nu == env.nu, "the converted model changed the state layout"
         L = scene.layout(m)
+        if self.soft is not None:                      # task.soft: its springs must be stable at the engine's step
+            from handplay import soft_objects
+            wh, _ = soft_objects.stability(m, float(env.model.opt.timestep))
+            assert wh < 1.5, (f"task.soft={cfg.soft}: the fastest spring mode is omega h = {wh:.2f} at the step "
+                              f"{float(env.model.opt.timestep):.4g} s (explicit springs need < 1.5): lower the stiffness "
+                              "or raise the armature in task.soft_params")
         site0, site_mat = scene.rest(m, L)
         lo, hi = np.array(m.actuator_ctrlrange, np.float32).T
         dscale = np.full(m.nu, cfg.d_fing, np.float32)
