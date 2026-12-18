@@ -19,6 +19,12 @@ timeout (at most SECONDS), the CLIPS // 2 envs with the most goals in that time 
 episode ends, and per step the goals reached, the goal pose, how far the goal's centre is from the arm's joint 2 and how
 high the tool's lowest point is above the table top in the goal pose. --tol pins the goal tolerance (success_tolerance = target_success_tolerance), so the
 curriculum cannot move it. The goals reached so far are exported per frame (c<k>_succ).
+--contacts N also records PhysX's contacts of envs 0..N-1 at every exported frame (contact reporting switched on for the
+robot's links and the object at spawn; PhysX tensors RigidContactView): every link of the arm and hand against the object
+and the table, and the object against the table, per contact its point, normal, normal force (impulse / physics dt),
+separation, friction force where PhysX gives one per contact, the link and the partner. Exported per clip as c<k>_con
+(rows: link index (-1: the object), partner (0 object, 1 table), point 3, normal 3, normal force, separation, friction 3)
+and c<k>_cstart (first row of each frame). The normal is PhysX's as reported for the pair (see clips.json contact_note).
 """
 import argparse
 import json
@@ -37,6 +43,9 @@ p.add_argument("--assets-per-type", type=int, default=8)
 p.add_argument("--checkpoint", default="pretrained_policy/model.pth")
 p.add_argument("--mode", choices=("failures", "episodes", "first"), default="failures")
 p.add_argument("--tol", type=float, default=0.0, help="pin the goal tolerance (m); 0 keeps the config's")
+p.add_argument("--contacts", type=int, default=0, help="record PhysX contacts of the first this many envs")
+p.add_argument("--probe", action="store_true", help="with --contacts: print the contact views and the first frames' "
+               "contacts, then stop")
 args = p.parse_args()
 sys.path.insert(0, str(Path.cwd()))
 os.environ.setdefault("OMNI_KIT_ACCEPT_EULA", "YES")
@@ -62,6 +71,21 @@ from isaacsimenvs.utils.rlgames_utils import register_rlgames_env  # noqa: E402
 from rl_games.torch_runner import Runner, _load_checkpoint_weights  # noqa: E402
 
 TASK, AGENT = "Isaacsimenvs-Play-Direct-v0", "rl_games_sapg_cfg_entry_point"
+if args.contacts:                                      # contact reporting on the robot's links and the object, at spawn
+    import isaacsimenvs.tasks.play.utils.scene_utils as su
+    _rob, _rig = su.build_robot_articulation_usd_cfg, su.build_rigid_object_cfg
+
+    def _rob_c(*a, **k):
+        c = _rob(*a, **k)
+        c.spawn.activate_contact_sensors = True
+        return c
+
+    def _rig_c(prim_path, usd_paths):
+        c = _rig(prim_path, usd_paths)
+        if prim_path.endswith("/Object"):
+            c.spawn.activate_contact_sensors = True
+        return c
+    su.build_robot_articulation_usd_cfg, su.build_rigid_object_cfg = _rob_c, _rig_c
 out = Path(args.out)
 out.mkdir(parents=True, exist_ok=True)
 n = args.num_envs
@@ -108,6 +132,64 @@ BL = [i for i, n in enumerate(bnames) if n.endswith("link_0") or n.endswith("lin
      [i for i, n in enumerate(bnames) if n.endswith("link_7")][:1]   # (the palm is merged into link 7)
 print("BODIES", bnames, "aligned on", [bnames[i] for i in BL], flush=True)
 rec["bp"] = []
+CON = None
+if args.contacts:
+    import re
+    import omni.physics.tensors.impl.api as physx_t
+    sv = physx_t.create_simulation_view("torch")
+    sv.set_subspace_roots("/")
+    glob = lambda path: re.sub(r"env_[0-9]+", "env_*", path)
+    obj_p = glob(env.object.root_physx_view.prim_paths[0])
+    tab_p = glob(env.table.root_physx_view.prim_paths[0])
+    LP = env.robot.root_physx_view.link_paths
+    link_p = [x for x in LP if "/env_0/" in x] if isinstance(LP[0], str) else list(LP[0])
+    lnames = [lp.rsplit("/", 1)[1] for lp in link_p]
+    MAXC = 64 * n * len(lnames)
+    rob_glob = glob(link_p[0].rsplit("/", 1)[0]) + "/(" + "|".join(lnames) + ")"
+    try:
+        v_rob = sv.create_rigid_contact_view(rob_glob, filter_patterns=[obj_p, tab_p], max_contact_data_count=MAXC)
+        assert v_rob is not None and v_rob.sensor_count == n * len(lnames), "alternation glob"
+    except Exception as ex_:                           # one view per link instead
+        print(f"CONTACT_VIEW alternation failed ({ex_}); a pattern per link", flush=True)
+        rob_glob = glob(link_p[0].rsplit("/", 1)[0]) + "/*"
+        v_rob = sv.create_rigid_contact_view(rob_glob, filter_patterns=[obj_p, tab_p], max_contact_data_count=MAXC)
+    v_obj = sv.create_rigid_contact_view(obj_p, filter_patterns=[tab_p], max_contact_data_count=64 * n)
+    env_of = lambda paths: [int(re.search(r"env_([0-9]+)", x).group(1)) for x in paths]
+    r_env, r_link = env_of(v_rob.sensor_paths), [lnames.index(x.rsplit("/", 1)[1]) for x in v_rob.sensor_paths]
+    o_env = env_of(v_obj.sensor_paths)
+    print(f"CONTACT_VIEWS robot {rob_glob} sensors {v_rob.sensor_count} filters {v_rob.filter_count}; object {obj_p} "
+          f"sensors {v_obj.sensor_count}; table {tab_p}; first sensors {list(v_rob.sensor_paths[:3])}", flush=True)
+    pdt = float(env.physics_dt)
+    CON = []
+
+    def grab(view, senv, slink, partner0):
+        """Rows of the contacts of sensors in envs < args.contacts: env, link, partner, point, normal, force, sep, friction."""
+        f, pt, nrm, sep, cnt, st = view.get_contact_data(pdt)
+        try:
+            ff, fpt, fcnt, fst = view.get_friction_data(pdt)
+        except Exception:
+            ff = fcnt = fst = None
+        f, pt, nrm, sep, cnt, st = (x.cpu().numpy() for x in (f, pt, nrm, sep, cnt, st))
+        if ff is not None:
+            ff, fcnt, fst = ff.cpu().numpy(), fcnt.cpu().numpy(), fst.cpu().numpy()
+        rows = []
+        for si, e_ in enumerate(senv):
+            if e_ >= args.contacts:
+                continue
+            for fi in range(cnt.shape[1]):
+                c_, s_ = int(cnt[si, fi]), int(st[si, fi])
+                if not c_:
+                    continue
+                fr_ = np.zeros((c_, 3), np.float32)
+                if ff is not None and int(fcnt[si, fi]) == c_:
+                    fr_ = ff[int(fst[si, fi]):int(fst[si, fi]) + c_].reshape(c_, 3)
+                R = np.zeros((c_, 16), np.float32)
+                R[:, 0], R[:, 1], R[:, 2] = e_, slink[si], partner0 + fi
+                R[:, 3:6], R[:, 6:9] = pt[s_:s_ + c_].reshape(c_, 3), nrm[s_:s_ + c_].reshape(c_, 3)
+                R[:, 9], R[:, 10] = f[s_:s_ + c_].reshape(c_), sep[s_:s_ + c_].reshape(c_)
+                R[:, 11:14] = fr_
+                rows.append(R)
+        return np.concatenate(rows) if rows else np.zeros((0, 16), np.float32)
 for k in range(args.steps):
     action = player.get_action(obs, is_deterministic=True)
     obs, _r, _d, _i = player.env_step(wrapped, action)
@@ -123,6 +205,22 @@ for k in range(args.steps):
     rec["far"].append((g[:, :3] - env.robot.data.body_pos_w[:, J2]).norm(dim=-1))
     rec["succ"].append(env._successes.clone())
     rec["bp"].append(torch.cat([env.robot.data.body_pos_w[:, BL], env.robot.data.body_quat_w[:, BL]], -1).clone())
+    if CON is not None:
+        CON.append(np.concatenate([grab(v_rob, r_env, r_link, 0), grab(v_obj, o_env, [-1] * len(o_env), 1)]))
+        if args.probe and k < 400 and k % 40 == 39:
+            R_ = CON[-1]
+            ob = rec["op"][-1][:, :3].cpu().numpy()
+            for part in (0, 1):
+                sel = R_[R_[:, 2] == part]
+                if len(sel):
+                    e0 = sel[:, 0].astype(int)
+                    away = ((ob[e0] - sel[:, 3:6]) * sel[:, 6:9]).sum(-1)       # normal along (object centre - point)
+                    print(f"PROBE step {k} partner {'object' if part == 0 else 'table'} contacts {len(sel)} "
+                          f"links {sorted(set(sel[:, 1].astype(int).tolist()))[:12]} fn med {np.median(sel[:, 9]):.3f} max {sel[:, 9].max():.3f} "
+                          f"normal.z mean {sel[:, 8].mean():.2f} normal along obj-centre minus point: share>0 {(away > 0).mean():.2f} "
+                          f"sep med {np.median(sel[:, 10]):.4f} friction |f| med {np.median(np.linalg.norm(sel[:, 11:14], axis=-1)):.3f}", flush=True)
+        if args.probe and k == 400:
+            print("PROBE_DONE", flush=True); sys.stdout.flush(); os._exit(0)
 rec = {key: torch.stack(v).cpu() for key, v in rec.items()}
 fall, tout = rec["fall"].numpy(), rec["timeout"].numpy()
 L = int(round(args.seconds / dt))
@@ -247,6 +345,10 @@ for c, ev in enumerate(picked):
     fr = np.arange(ev["start"], ev["end"] + 1, 2)
     for key in ("q", "op", "gp", "tp", "bp", "succ"):
         arrays[f"c{c}_{key}"] = rec[key][fr, e].numpy()
+    if CON is not None and e < args.contacts:
+        rows = [CON[t][CON[t][:, 0] == e][:, 1:] for t in fr]
+        arrays[f"c{c}_cstart"] = np.cumsum([0] + [len(x) for x in rows]).astype(np.int32)
+        arrays[f"c{c}_con"] = np.concatenate(rows).astype(np.float32) if rows else np.zeros((0, 15), np.float32)
     arrays[f"c{c}_root"] = rp[e].numpy()
     msh = {}
     for part, path in (("object", f"/World/envs/env_{e}/Object"), ("goal", f"/World/envs/env_{e}/GoalViz"),
@@ -263,7 +365,10 @@ np.savez_compressed(out / "clips.npz", **arrays)
 (out / "clips.json").write_text(json.dumps(dict(control_dt=dt, episode_per_goal_s=float(cfg.episode_length_s), envs=n,
                                                 steps=args.steps, falls=int(fall.sum()), timeouts=int(tout.sum()), mode=args.mode,
                                                 tol=args.tol, checkpoint=args.checkpoint,
-                                                joint_names=names, body_names=bnames, aligned_bodies=[bnames[i] for i in BL], clips=meta), indent=1))
+                                                joint_names=names, body_names=bnames,
+                                                contact_links=lnames if args.contacts else None,
+                                                contact_note="c<k>_con rows: link (index in contact_links, -1 the object), partner (0 object, 1 table), "
+                                                "point 3, normal 3, normal force N, separation m, friction 3 (zeros if PhysX gave none per contact)" if args.contacts else None, aligned_bodies=[bnames[i] for i in BL], clips=meta), indent=1))
 print(f"ALL_DONE {time.time() - t0:.0f} s", flush=True)
 sys.stdout.flush()
 os._exit(0)
