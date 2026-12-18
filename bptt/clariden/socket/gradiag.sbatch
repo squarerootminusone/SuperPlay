@@ -26,12 +26,17 @@ if [ "${SET:-1}" = 1 ]; then
   run 0 lp05 $COM --lpeg 0.0005 &
   run 1 lp10 $COM --lpeg 0.01 &
   run 2 box $COM --boxdims 0.03,0.01,0.025 &
-else   # SET=2: the plain box's failures (no socket, some states without contacts): solver convergence, hand, invweight
+elif [ "${SET:-1}" = 2 ]; then   # SET=2: the plain box's failures (no socket, some states without contacts): solver convergence, hand, invweight
   BOX="--cube --arm --table p2p --per 8 --steps 60 --grad 32 --grad_free --boxdims 0.03,0.01,0.025"
   run 0 box_it1000 $BOX --hand sharpa --iters 1000 &
   run 1 box_shadow $BOX --hand shadow &
   run 2 box_pwm $BOX --hand sharpa --invweight per_world_mass &
   run 3 box_it1000_shadow $BOX --hand shadow --iters 1000 &
+elif [ "${SET:-1}" = 3 ]; then   # SET=3: the Sharpa's failures split by direction: the controls the policy moves, the rest
+  BOX="--cube --arm --table p2p --hand sharpa --per 8 --steps 60 --grad 32 --grad_free"
+  run 0 box_acted $BOX --boxdims 0.03,0.01,0.025 --grad_dirs acted &
+  run 1 box_unacted $BOX --boxdims 0.03,0.01,0.025 --grad_dirs unacted &
+  run 2 lp05_acted $BOX --lpeg 0.0005 --grad_dirs acted &
 fi
 wait
 echo "GRADIAG_DONE $(date +%T)"

@@ -85,6 +85,8 @@ def main():
     ap.add_argument("--reseat", type=int, default=10, help="with --lpeg: every this many steps the peg is put in the hole "
                     "(offset up to 1.2 x the clearance, tilted up to 4 deg, up to 5 mm high; every other time 5 mm "
                     "above the socket's top instead), at rest; MuJoCo drives it in between")
+    ap.add_argument("--grad_dirs", default="all", choices=("all", "acted", "unacted"), help="gradient directions only "
+                    "along the controls the policy moves (dscale > 0: acted) or only the others (the Sharpa's pad servo)")
     ap.add_argument("--iters", type=int, default=50, help="solver iterations of both simulators (engine and MuJoCo)")
     ap.add_argument("--mjinvw", default="own", choices=("own", "build"),
                     help="MuJoCo copies' constraint inverse weights: their own (mj_setConst) or the build model's (as "
@@ -392,6 +394,10 @@ def main():
                 dvec = rng.normal(size=tk.nu)
                 if a.grad_free:      # only the controls inside their range (a clamped one is a kink at u itself)
                     dvec = dvec * free_u
+                if a.grad_dirs != "all":
+                    dvec = dvec * ((dscale > 0) == (a.grad_dirs == "acted"))
+                    if not np.any(dvec):
+                        dvec = ((dscale > 0) == (a.grad_dirs == "acted")).astype(np.float64)
                 dvecs[si, di] = dvec / np.linalg.norm(dvec)
         fd_tight = None
         if a.grad_ref_tight:   # central differences of the tight build (GJK/EPA 1e-12, 200 iterations), own process
