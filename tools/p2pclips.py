@@ -45,6 +45,8 @@ p.add_argument("--checkpoint", default="pretrained_policy/model.pth")
 p.add_argument("--mode", choices=("failures", "episodes", "first"), default="failures")
 p.add_argument("--tol", type=float, default=0.0, help="pin the goal tolerance (m); 0 keeps the config's")
 p.add_argument("--contacts", type=int, default=0, help="record PhysX contacts of the first this many envs")
+p.add_argument("--probe-map", action="store_true", help="with --contacts: check PhysX's sensor and filter order "
+               "against the objects' positions after a few steps, then stop")
 p.add_argument("--probe", action="store_true", help="with --contacts: print the contact views and the first frames' "
                "contacts, then stop")
 args = p.parse_args()
@@ -231,6 +233,32 @@ for k in range(args.steps):
     rec["far"].append((g[:, :3] - env.robot.data.body_pos_w[:, J2]).norm(dim=-1))
     rec["succ"].append(env._successes.clone())
     rec["bp"].append(torch.cat([env.robot.data.body_pos_w[:, BL], env.robot.data.body_quat_w[:, BL]], -1).clone())
+    if CON is not None and args.probe_map and k == 5:
+        f_, pt_, n_, sep_, cnt_, st_ = (x.cpu().numpy() for x in v_obj.get_contact_data(pdt))
+        wpos = env.object.data.root_pos_w.cpu().numpy(); og = orig.cpu().numpy()
+        near_w, near_l, dmin = [], [], []
+        for si in range(NS):
+            idx = np.concatenate([np.arange(st_[si, fi], st_[si, fi] + cnt_[si, fi]) for fi in range(NL + 1)]).astype(int)
+            if not len(idx):
+                near_w.append(-1); near_l.append(-1); dmin.append(np.nan); continue
+            c_ = pt_[idx].reshape(-1, 3).mean(0)
+            dw = np.linalg.norm(wpos - c_, axis=-1); dl = np.linalg.norm(wpos - og - c_, axis=-1)
+            near_w.append(int(dw.argmin())); near_l.append(int(dl.argmin())); dmin.append(float(min(dw.min(), dl.min())))
+        near_w, near_l = np.array(near_w), np.array(near_l)
+        has = near_w >= 0
+        print(f"PROBE_MAP sensors with contacts {int(has.sum())}/{NS}; nearest object (world) == parsed env {np.mean(near_w[has] == np.array(o_env)[has]):.3f}; "
+              f"(env-local) {np.mean(near_l[has] == np.array(o_env)[has]):.3f}; == sensor index {np.mean(near_w[has] == np.nonzero(has)[0]):.3f}; "
+              f"median distance {np.nanmedian(dmin):.3f} m", flush=True)
+        print("PROBE_MAP sensor paths", list(v_obj.sensor_paths[:12]), "nearest", near_w[:12].tolist(), flush=True)
+        fp = getattr(v_obj, "filter_paths", None)
+        print("PROBE_MAP filter paths", (fp[:2] if fp is not None else None), flush=True)
+        tf = np.array([f_[st_[si, NL]:st_[si, NL] + cnt_[si, NL]].sum() for si in range(NS)])
+        tn = [n_[st_[si, NL]:st_[si, NL] + cnt_[si, NL]].reshape(-1, 3)[:, 2].mean() if cnt_[si, NL] else np.nan for si in range(NS)]
+        lk = [int(cnt_[si, :NL].sum()) for si in range(NS)]
+        print(f"PROBE_MAP filter {NL} (table): sensors with contacts {int((cnt_[:, NL] > 0).sum())}, normal z mean {np.nanmean(tn):.2f}, "
+              f"fn sum median {np.median(tf[cnt_[:, NL] > 0]) if (cnt_[:, NL] > 0).any() else 0:.3f}; link-filter contacts per sensor max {max(lk)}; "
+              f"positions world: obj env0 {np.round(wpos[0], 2).tolist()} env1 {np.round(wpos[1], 2).tolist()} origins env1 {np.round(og[1], 2).tolist()}", flush=True)
+        print("PROBE_DONE", flush=True); sys.stdout.flush(); os._exit(0)
     if CON is not None:
         if args.probe:
             nets = np.mean(NET, 0); NET.clear()
