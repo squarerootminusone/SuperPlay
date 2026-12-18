@@ -39,19 +39,20 @@ def mquat(R):
 
 def physx_contacts(rows, Rt, pt):
     """record.py's contact rows (N, 10: point, normal, world force, separation) and geom pairs (N, 2) of PhysX contact
-    rows (p2pclips.py --contacts: link (-1 the table), partner (0 a link on the object, 1 the object on the table), point
-    3, normal 3, normal force, separation, friction 3) in our frame. PhysX's normal points from the link or the table into
-    the object (the sensor), so the force on the object is fn x normal (checked: a resting tool's normals point up).
-    replay.js shows the force on the object: for g1 = object it flips the stored force, so that one is stored negated."""
+    rows (p2pclips.py --contacts, one per touching pair averaged over a control step: link (-1 the table), partner (0 a
+    link on the object, 1 the object on the table), point 3, normal 3 (along the normal force on the object), normal
+    force, separation, friction 3 on the object, count) in our frame. The force stored is the normal plus the friction
+    force on the object; replay.js shows forces on the object and flips the stored one when g1 is the object, so for the
+    table pair (g1 = object) it is stored negated."""
     C = np.zeros((len(rows), 10), np.float32)
     G = np.zeros((len(rows), 2), np.int32)
     for i, r in enumerate(rows):
-        partner, p_, n_, fn, sep = int(r[1]), r[2:5], r[5:8], float(r[8]), float(r[9])
-        n_w = Rt @ n_
+        partner, p_, n_, fn, sep, fr = int(r[1]), r[2:5], r[5:8], float(r[8]), float(r[9]), r[10:13]
+        n_w, f = Rt @ n_, Rt @ (fn * n_ + fr)
         if partner == 0:                                 # a link on the object
-            g, f = (G_ROBOT, G_OBJ), fn * n_w
+            g = (G_ROBOT, G_OBJ)
         else:                                            # the object on the table
-            g, f = (G_OBJ, G_TABLE), -fn * n_w
+            g, f = (G_OBJ, G_TABLE), -f
         C[i, :3], C[i, 3:6], C[i, 6:9], C[i, 9] = Rt @ p_ + pt, n_w, f, sep
         G[i] = g
     return C, G
