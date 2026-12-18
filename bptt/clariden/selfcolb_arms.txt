@@ -1,0 +1,5 @@
+# Baseline (18 Dec, 1 h of training): p2p_tools_noself.toml (no hand-hand pairs, fitted shapes, no clear start, no
+# padding), three seeds.
+0 b_s0 nm run.seed=0|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
+1 b_s1 nm run.seed=1|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
+2 b_s2 nm run.seed=2|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
