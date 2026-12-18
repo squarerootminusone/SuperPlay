@@ -11,18 +11,19 @@
 #          then the replay export (bptt/tools/p2prender.py --replay)                    -> runs/isaac_type
 #   ours   the first 4 starts of each type of the 10 h policies' 256-start recordings (runs/h10_clips/{def,noisy}/rec),
 #          exported for the replay viewer                                                -> runs/h10_clips/{def,noisy}/type
-# CODE: the code copy (R3/codes/<commit> of main).
+# CODE: the code copy (R3/codes/<commit> of main). PARTS: any of drops, clips, ours (default all three).
 set -uo pipefail
 R3=/iopsstor/scratch/cscs/paulmist/p2p-damp-20261217; C=${CODE:?}; R=/iopsstor/scratch/cscs/paulmist/p2p-pr-20261216
 R2=/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214; EDF=$R3/isaac_pr_edf.toml   # $R/env.toml with R3 mounted
 OD=$R3/runs/isaac_drops; OT=$R3/runs/isaac_type; mkdir -p $OD $OT
+PARTS=${PARTS:-drops clips ours}; has() { case " $PARTS " in *" $1 "*) return 0;; esac; return 1; }
 UE="uenv --repo /iopsstor/scratch/cscs/wkim/.uenv-images run pytorch/v2.9.1:v2 --view=default --"
 echo "job $SLURM_JOB_ID $(hostname) $(date +%T) code=$(cat $C/COMMIT)"
-srun --overlap --ntasks=1 --cpus-per-task=72 --cpu-bind=none --environment=$EDF taskset -c 0-71 \
+has drops && srun --overlap --ntasks=1 --cpus-per-task=72 --cpu-bind=none --environment=$EDF \
   env CUDA_VISIBLE_DEVICES=0 timeout -s KILL 2700 /isaac-sim/python.sh -u $C/tools/isaacdrops.py \
   --out $OD --num-envs 1200 --seconds 20 --assets-per-type 200 --checkpoint $R/upstream/pretrained_policy/model.pth \
   > $OD/run.log 2>&1 < /dev/null &
-( srun --overlap --ntasks=1 --cpus-per-task=72 --cpu-bind=none --environment=$EDF taskset -c 72-143 \
+has clips && ( srun --overlap --ntasks=1 --cpus-per-task=72 --cpu-bind=none --environment=$EDF \
     env CUDA_VISIBLE_DEVICES=1 timeout -s KILL 2400 /isaac-sim/python.sh -u $C/tools/p2pclips.py \
     --out $OT --mode first --tol 0.02 --seconds 20 --assets-per-type 100 --checkpoint $R/upstream/pretrained_policy/model.pth \
     --num-envs 256 --steps 1300 --clips 24 --contacts 1 --per-type 4 > $OT/clips.log 2>&1 < /dev/null
@@ -31,7 +32,7 @@ srun --overlap --ntasks=1 --cpus-per-task=72 --cpu-bind=none --environment=$EDF 
     source $C/bptt/clariden/env-m17.sh && export DK_FP64=0 CUDA_VISIBLE_DEVICES=1 && cd \$HP_CODE &&
     python tools/p2prender.py $OT $R2/runs/both10h/tools_10h_s0 $OT --replay $OT/replay --no-video" > $OT/render.log 2>&1 < /dev/null
   echo "RENDER rc=$? $(grep -a 'P2P_RENDER_OK' $OT/render.log | tail -1)" ) &
-srun --overlap --ntasks=1 --cpus-per-task=72 --cpu-bind=none $UE bash -c "
+has ours && srun --overlap --ntasks=1 --cpus-per-task=72 --cpu-bind=none $UE bash -c "
   source $C/bptt/clariden/env-m17.sh && export DK_FP64=0 CUDA_VISIBLE_DEVICES=2 && cd \$HP_CODE &&
   for n in def noisy; do python - $R3/runs/h10_clips/\$n/rec $R3/runs/h10_clips/\$n/type <<'P' && python tools/record.py export $R3/runs/h10_clips/\$n/type | tail -1; done
 import json, shutil, sys
