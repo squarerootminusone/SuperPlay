@@ -156,9 +156,16 @@ class HandplayConfig(BenchConfig):
                          "default (1e-6)", bitwise=True)
     ccd_iters: int = opt(0, "the convex collision's iterations, MuJoCo's opt.ccd_iterations; 0: MuJoCo's default (35)",
                          bitwise=True)
+    soft: str = opt("", "a deformable object in place of the box, built from bodies, joints and springs "
+                    "(handplay.soft_objects): tproll (a squishy toilet roll), stressball, spatula (wooden, rubber blade); "
+                    "'' (default): none", choices=("", "tproll", "stressball", "spatula"), bitwise=True)
+    soft_params: str = opt("", "task.soft's parameters, 'name=value,...' over handplay.soft_objects.DEFAULTS (to be "
+                           "fitted to bench measurements)", bitwise=True)
     noslip: int = opt(0, "MuJoCo's noslip post-pass, opt.noslip_iterations (both simulators; the engine's forest noslip, "
                       "forward and adjoint): friction that holds a grasp still below the friction limit instead of the "
                       "soft contact's steady creep; 0: off (the default)", bitwise=True)
+    noslip_tol: float = opt(-1.0, "with task.noslip: opt.noslip_tolerance (both simulators); 0 runs every sweep "
+                            "(the converged pass the adjoint assumes); below 0 (default): MuJoCo's 1e-6", bitwise=True)
     noslip_pairs: str = opt("", "with task.noslip: the pairs the pass acts on, 'objects' (the tool against the hand and "
                             "anything else not the world) or '' (every pair, MuJoCo's)", choices=("", "objects"),
                             bitwise=True)

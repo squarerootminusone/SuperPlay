@@ -144,6 +144,12 @@ class HandPlay(Spec):
             # the scene's box: a cube (its inertial frame is then the body frame) of the largest half extent, or
             # with inertia=fixed of half cfg.half, whose inertia every world then has
             box = dict(half=float(cfg.half if cfg.inertia == "fixed" else self.sizes.max()), shape="box")
+        self.soft = None
+        if cfg.soft:                                   # a deformable object built from joints and springs (soft_objects)
+            from handplay import soft_objects
+            assert not cfg.objects and not cfg.sizes and cfg.shape == "box" and not cfg.obj_first, (
+                "task.soft: not with task.objects, task.sizes, task.shape or obj_first")
+            self.soft = (cfg.soft, soft_objects.params(cfg.soft, cfg.soft_params))
         self.lpeg = None
         if cfg.shape == "lpeg":                        # the L-peg (scene.lpeg_body) and, with goals=socket, its socket
             v = [float(x) * 1e-3 for x in cfg.lpeg.split(",")]
@@ -166,7 +172,7 @@ class HandPlay(Spec):
             assert k == 1, "no <option> element in the scene"
         if cfg.noslip > 0:                             # MuJoCo's noslip post-pass (both simulators)
             import re as _re
-            self.xml, k = _re.subn(r"<option\b", f'<option noslip_iterations="{int(cfg.noslip)}"', self.xml, count=1)
+            self.xml, k = _re.subn(r"<option\b", f'<option noslip_iterations="{int(cfg.noslip)}"' + (f' noslip_tolerance="{cfg.noslip_tol}"' if cfg.noslip_tol >= 0 else ""), self.xml, count=1)
             assert k == 1, "no <option> element in the scene"
         assert cfg.noslip > 0 or not cfg.noslip_pairs, "task.noslip_pairs: needs task.noslip > 0"
         self._c = None
@@ -217,6 +223,8 @@ class HandPlay(Spec):
         if self.cfg.tip_pad:
             assert self.cfg.hand == "sharpa", "task.tip_pad: needs task.hand=sharpa"
             xml = scene.set_tip_pad(xml, [float(x) for x in self.cfg.tip_pad.replace(";", ",").split(",")])
+        if self.soft is not None:
+            xml = scene.set_soft_object(xml, *self.soft, self.cfg.obj_solimp + (";" + self.cfg.obj_solref if self.cfg.obj_solref else ""))
         if self.cfg.obj_condim != 3:
             xml = scene.set_obj_condim(xml, self.cfg.obj_condim, self.cfg.obj_torsion)
         if self.cfg.goals == "socket":
@@ -323,6 +331,7 @@ class HandPlay(Spec):
         # rest_z: the object's centre height at rest (one size); with several sizes it is each world's aux["rest_z"]
         rest_z = (None if self.sizes is not None or self.pool is not None
                   else self.lpeg["h"] / 2 if self.lpeg is not None
+                  else soft_rest_z(self.soft) if self.soft is not None
                   else float(scene.obj_geom(cfg.shape, cfg.half, cfg.half_y, cfg.half_z)[1]))
         kp = (cfg.kp_len or cfg.half * cfg.kp_scale) * KP
         socket = None
@@ -922,6 +931,11 @@ class HandPlay(Spec):
         if self.cfg.goals == "p2p":                    # Play2Perfect ends the episode at max_consecutive_successes
             out = out | (s.aux["goals"] >= P2P_MAX_GOALS)
         return out
+
+
+def soft_rest_z(soft):
+    from handplay import soft_objects
+    return float(soft_objects.rest_z(*soft))
 
 
 class HandTask(EngineTask):
