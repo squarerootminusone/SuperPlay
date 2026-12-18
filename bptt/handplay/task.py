@@ -751,6 +751,76 @@ def _pool_rows(m, pool):
     return out
 
 
+FORCE_BIN, FORCE_NBIN = 0.25, 1200                 # the evaluators' contact-force histogram: 0.25 N bins up to 300 N
+
+
+def _hand_tool_pairs(tk):
+    """(npair + 1,) 1 for the contact pairs between the object and the hand (the palm body and every body below it),
+    0 for the rest and the empty slot; None when the model has no left_hand_C_MC body (no force statistics)."""
+    from nablaengine.envs.dmc import _pair_bodies
+    m = tk.original
+    names = [m.body(i).name for i in range(m.nbody)]
+    if "left_hand_C_MC" not in names:
+        return None
+    hand = {names.index("left_hand_C_MC")}
+    for b in range(m.nbody):                           # bodies come after their parents
+        if int(m.body_parentid[b]) in hand:
+            hand.add(b)
+    ob = tk.spec.consts(tk)["L"]["obj_body"]
+    b1, b2 = (np.asarray(x) for x in _pair_bodies(tk))
+    HP = np.zeros(len(b1) + 1, np.float32)
+    HP[:len(b1)] = [((x in hand) and y == ob) or ((y in hand) and x == ob) for x, y in zip(b1, b2)]
+    return HP
+
+
+class _ForceTap:
+    """While tracing an evaluator's step: the summed normal force (N) of the hand-object contacts at the step's last
+    physics substep, read off the contact table the step hands to tip_contacts (as tools/dropwhy.py does)."""
+
+    def __init__(self, tk):
+        self.tk, self.HP, self.box = tk, _hand_tool_pairs(tk), {}
+
+    def __enter__(self):
+        if self.HP is not None:
+            self.orig = self.tk.tip_contacts
+
+            def tap(con):
+                self.box["con"] = con
+                return self.orig(con)
+            self.tk.tip_contacts = tap
+        return self
+
+    def __exit__(self, *exc):
+        if self.HP is not None:
+            self.tk.tip_contacts = self.orig
+
+    def add(self, hist, live):
+        """hist (FORCE_NBIN,) plus one count per live world whose hand touches the object, at its force's bin."""
+        import jax.numpy as jnp
+        if self.HP is None:
+            return hist
+        con = self.box["con"]
+        HP = jnp.asarray(self.HP)
+        pair = jnp.where(con["pair"] >= 0, con["pair"], HP.shape[0] - 1)
+        fn = jnp.where(con["valid"], jnp.maximum(con["force_normal"], 0.0), 0.0)
+        hfn = jnp.sum(fn * HP[pair], -1)
+        idx = jnp.clip((hfn / FORCE_BIN).astype(jnp.int32), 0, FORCE_NBIN - 1)
+        return hist.at[idx].add((live & (hfn > 0)).astype(jnp.float32))
+
+
+def force_percentiles(hist):
+    """p5, p50 and p95 (N, bin centres) of the hand-object normal force over touching steps, from the histogram; {}
+    without one, Nones when nothing touched."""
+    if hist is None:
+        return {}
+    h = np.asarray(hist, np.float64)
+    if h.sum() <= 0:
+        return {"force_p5": None, "force_p50": None, "force_p95": None, "force_steps": 0}
+    c = np.cumsum(h) / h.sum()
+    q = lambda x: float((np.searchsorted(c, x) + 0.5) * FORCE_BIN)
+    return {"force_p5": q(0.05), "force_p50": q(0.5), "force_p95": q(0.95), "force_steps": int(h.sum())}
+
+
 class EngineEvaluator:
     """The deterministic policy in the training simulator from table starts, for one episode."""
 
@@ -763,34 +833,42 @@ class EngineEvaluator:
         act = _actor(actor_spec, protocol)
         sp, tk, n = env.task.spec, env.task, self.n
 
+        tap = _ForceTap(tk)
+        self.has_force = tap.HP is not None
+
         @jax.jit
         def run(actor, key):
             s = env.batch_reset(key, n)
 
             def body(c, _):
-                s, ret, alive, tips = c
+                s, ret, alive, tips, hist = c
                 o, g = env.policy_obs(s)
                 a = act(actor, o, g)
                 s2 = env.batch_step(s, a)
+                hist = tap.add(hist, alive)
                 r = jnp.nan_to_num(env.reward(s, s2, a)[0])
                 ret = ret + jnp.where(alive, r, 0.0)
                 alive = alive & ~env.terminated(s2)
-                return (s2, ret, alive, tips + s2.ts.aux["tipc"].sum(-1)), None
+                return (s2, ret, alive, tips + s2.ts.aux["tipc"].sum(-1), hist), None
             z0 = jnp.zeros(n)
-            (s, ret, alive, tips), _ = jax.lax.scan(body, (s, z0, jnp.ones(n, bool), z0), None, length=env.time_limit)
+            with tap:
+                (s, ret, alive, tips, hist), _ = jax.lax.scan(body, (s, z0, jnp.ones(n, bool), z0, jnp.zeros(FORCE_NBIN)),
+                                                             None, length=env.time_limit)
             F = tk.frames(s.ts)
             kp, _, pos, rot = sp.errors(tk, s.ts, F)
             a = s.ts.aux
             return dict(succ=a["succ"], lifted=a["lifted"], regrasp=a["regrasp"], kp_end=kp, pos_end=pos, rot_end=rot,
                         z_end=sp.obj_pose(tk, F)[0][:, 2], z_lift=a["rest_z"] + 0.03, ret=ret,
-                        alive=alive.astype(jnp.float32), tips_mean=tips / env.time_limit,
+                        alive=alive.astype(jnp.float32), tips_mean=tips / env.time_limit, force_hist=hist,
                         **({"oid": a["oid"]} if "oid" in a else {}), **({"stage": a["stage"]} if "stage" in a else {}))
         self.fn = run
 
     def evaluate(self, actor):
         import jax
-        return summary({k: np.asarray(v) for k, v in jax.device_get(self.fn(actor, self.key)).items()},
-                       self.env.task.spec.consts(self.env.task)["pool"])
+        m = {k: np.asarray(v) for k, v in jax.device_get(self.fn(actor, self.key)).items()}
+        hist = m.pop("force_hist")
+        return {**summary(m, self.env.task.spec.consts(self.env.task)["pool"]),
+                **force_percentiles(hist if self.has_force else None)}
 
 
 class MujocoEvaluator:
@@ -936,6 +1014,8 @@ class ChainEvaluator:
             return s._replace(ts=s.ts._replace(aux=a))
 
         chained = cfg.goals == "p2p"                   # the env chains the goals itself: pin its tolerance, read its count
+        tap = _ForceTap(tk)
+        self.has_force = tap.HP is not None
 
         @jax.jit
         def run(actor, key):
@@ -951,16 +1031,17 @@ class ChainEvaluator:
                 s = set_aux(s, with_goal(s.ts.aux, lo + (hi - lo) * jax.random.uniform(k1, (n, 3)),
                                          quat_mat(jax.random.normal(k2, (n, 4)))))
             z = jnp.zeros(n)
-            c0 = (s, key, z, z, z, jnp.zeros(n, bool), z - 1.0, z, jnp.int32(0))
+            c0 = (s, key, z, z, z, jnp.zeros(n, bool), z - 1.0, z, jnp.int32(0), jnp.zeros(FORCE_NBIN))
 
             def cond(c):
-                return (c[-1] < cap) & ~jnp.all(c[5])
+                return (c[-2] < cap) & ~jnp.all(c[5])
 
             def body(c):
-                s, key, goals, near, timer, done, t1, length, i = c
+                s, key, goals, near, timer, done, t1, length, i, hist = c
                 o, g = env.policy_obs(s)
                 s2 = env.batch_step(s, act(actor, o, g))
                 live = ~done
+                hist = tap.add(hist, live)
                 if chained:
                     a = s2.ts.aux
                     goals = jnp.where(live, a["goals"], goals)
@@ -968,7 +1049,7 @@ class ChainEvaluator:
                     t1 = jnp.where((t1 < 0) & hit, (i + 1) * dt, t1)
                     end = live & (env.terminated(s2) | (a["since"] >= T) | (goals >= K))
                     length = jnp.where(live, (i + 1) * dt, length)
-                    return (s2, key, goals, near, a["since"], done | end, t1, length, i + 1)
+                    return (s2, key, goals, near, a["since"], done | end, t1, length, i + 1, hist)
                 F = tk.frames(s2.ts)
                 _, dmax, _, _ = sp.errors(tk, s2.ts, F)
                 near = near + (dmax <= tol)
@@ -987,24 +1068,27 @@ class ChainEvaluator:
                                            jnp.where(hit[:, None, None], nR, Rp)))
                 end = live & (env.terminated(s2) | (timer >= T) | (goals >= K))
                 length = jnp.where(live, (i + 1) * dt, length)
-                return (s2, key, goals, near, timer, done | end, t1, length, i + 1)
+                return (s2, key, goals, near, timer, done | end, t1, length, i + 1, hist)
 
-            s, _, goals, _, _, done, t1, length, i = jax.lax.while_loop(cond, body, c0)
+            with tap:
+                s, _, goals, _, _, done, t1, length, i, hist = jax.lax.while_loop(cond, body, c0)
             a = s.ts.aux
             return dict(goals=goals, ended=done.astype(jnp.float32), t_first=t1, length=length,
-                        lifted=a["lifted"], steps=i, **({"oid": a["oid"]} if "oid" in a else {}))
+                        lifted=a["lifted"], steps=i, force_hist=hist, **({"oid": a["oid"]} if "oid" in a else {}))
         self.fn = run
 
     def evaluate(self, actor):
         import jax
         m = {k: np.asarray(v) for k, v in jax.device_get(self.fn(actor, self.key)).items()}
+        hist = m.pop("force_hist")
         g = m["goals"]
         f = lambda x: float(np.mean(x))
         out = {"goals_per_episode": f(g), "goals_median": float(np.median(g)), "goals_max": float(np.max(g)),
                "share_1_goal": f(g >= 1), "share_5_goals": f(g >= 5), "share_50_goals": f(g >= 50),
                "first_goal_s": f(m["t_first"][g >= 1]) if (g >= 1).any() else None,
                "episode_s": f(m["length"]), "lifted": f(m["lifted"] > 0), "ended": f(m["ended"]),
-               "steps": int(m["steps"]), "episodes": len(g), "goals_hist": np.bincount(g.astype(int)).tolist()}
+               "steps": int(m["steps"]), "episodes": len(g), "goals_hist": np.bincount(g.astype(int)).tolist(),
+               **force_percentiles(hist if self.has_force else None)}
         pool = self.env.task.spec.consts(self.env.task)["pool"]
         if pool is not None and "oid" in m:
             from handplay import p2p_objects

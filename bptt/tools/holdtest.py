@@ -145,7 +145,8 @@ def main(a):
         r = dict(dropped=float(lost[held].mean()), slide_mm_p50=float(np.median(slide[kept])),
                  slide_mm_p90=float(np.percentile(slide[kept], 90)), turn_deg_p50=float(np.median(turn[kept])),
                  turn_deg_p90=float(np.percentile(turn[kept], 90)),
-                 squeeze_over_mg_p50=float(np.median((hfn[-1] / mg)[kept])), force_N_p50=float(np.median(hfn[-1][kept])),
+                 squeeze_over_mg_p50=float(np.median((hfn[-1] / mg)[kept])), force_N_p5=float(np.percentile(hfn[-1][kept], 5)), force_N_p50=float(np.median(hfn[-1][kept])),
+                 force_N_p95=float(np.percentile(hfn[-1][kept], 95)),
                  slide_mm_s_last_half_p50=float(np.median(np.linalg.norm(rel[-1] - rel[T1 // 2], axis=-1)[kept] * 1e3 / (a.hold / 2))))
         # sliding speed against squeeze, in quartiles of squeeze (the last half of the hold)
         sq = (hfn[-1] / mg)[kept]
