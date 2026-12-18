@@ -584,6 +584,8 @@ class HandPlay(Spec):
             assert self.cfg.obs_set == "p2p" and not self.cfg.obs_objvel and not self.cfg.obj_kp_reward == "scaled"
             op, oR = seen[:, :3], quat_mat(seen[:, 3:])
         palm = F.site_xpos(L["palm_site"])
+        if self.cfg.obs_barrier:  # the shared poses once, not per observation entry
+            op, oR, palm = jax.lax.optimization_barrier((op, oR, palm))
         ov = L["obj_v"]
         kp = self.obj_kp(env, F, s)
         held = s.qpos @ jnp.asarray(c["read"]).T
@@ -609,11 +611,14 @@ class HandPlay(Spec):
             if self.cfg.reward == "p2p":               # what this reward depends on (there only the critic sees it)
                 _, up, rk, rt = self._p2p_records(env, s, s.aux)
                 vel = {**vel, "closest_keypoint_max_dist": rk[:, None], "closest_fingertip_dist": rt, "lifted_object": up[:, None]}
-            return {"joint_pos": s.qpos[:, hq], "joint_vel": s.qvel[:, hv], "prev_action_targets": size["p2p_targets"],
-                    "palm_pos": size["p2p_palm_pos"], "palm_rot": size["p2p_palm_rot"],
-                    "object_rot": size["p2p_obj_rot"], "fingertip_pos_rel_palm": size["p2p_tips_palm"],
-                    "keypoints_rel_palm": size["kp_obs_rel"], "keypoints_rel_goal": -size["kp_obs_err"],
-                    "object_scales": size["obj_scale"], **vel}
+            d = {"joint_pos": s.qpos[:, hq], "joint_vel": s.qvel[:, hv], "prev_action_targets": size["p2p_targets"],
+                 "palm_pos": size["p2p_palm_pos"], "palm_rot": size["p2p_palm_rot"],
+                 "object_rot": size["p2p_obj_rot"], "fingertip_pos_rel_palm": size["p2p_tips_palm"],
+                 "keypoints_rel_palm": size["kp_obs_rel"], "keypoints_rel_goal": -size["kp_obs_err"],
+                 "object_scales": size["obj_scale"], **vel}
+            if self.cfg.obs_barrier:  # each piece once, then a plain join
+                d = dict(zip(d, jax.lax.optimization_barrier(tuple(d.values()))))
+            return d
         return {"hand_q": s.qpos[:, hq], "hand_v": 0.1 * s.qvel[:, hv], "tgt_err": s.aux["tgt"] - held,
                 "obj_rel": op - palm, "obj_z": op[:, 2:3], "obj_R": oR[:, :, :2].reshape(-1, 6),
                 "obj_v": jnp.concatenate([s.qvel[:, ov:ov + 3], 0.1 * s.qvel[:, ov + 3:ov + 6]], -1),

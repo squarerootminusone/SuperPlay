@@ -279,6 +279,9 @@ class HandplayConfig(BenchConfig):
                           "model's, 0.02 and 1)", bitwise=True)
     memory: int = opt(0, "> 0: an LSTM of this many units in front of the actor's MLP (Play2Perfect: 1024); needs the "
                          "learner copy with bptt/nablapo_patches/memory.patch", min=0, bitwise=True)
+    obs_barrier: bool = opt(False, "compute the policy's and critic's observation pieces (and the poses they share) once "
+                                    "before joining them (jax.lax.optimization_barrier): XLA otherwise fuses the join "
+                                    "with everything before it and recomputes shared terms per entry (speed only)")
     obs_objvel: bool = opt(False, "obs_set=p2p: the object's linear and angular velocity at the end of the observation "
                                   "(actor and critic)", bitwise=True)
     delay_act: int = opt(0, "the simulator gets the policy's action 0 to this many control steps late, drawn anew for every "

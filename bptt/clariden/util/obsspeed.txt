@@ -1,0 +1,5 @@
+# Speed of task.obs_barrier at 1,024 worlds, 5 min each, four at once (two of each).
+0 o_base nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 5
+1 o_bar nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.obs_barrier=true bench 5
+2 o_base2 nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 5
+3 o_bar2 nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.obs_barrier=true bench 5

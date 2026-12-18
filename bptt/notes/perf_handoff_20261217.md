@@ -129,7 +129,9 @@ utilization of the m17 default at 2,048 worlds".
 
 - Trainings launched through `timing/nabla_runs.sh` (learner `nm`) run **2,048 worlds**: its NM preset sets
   `learner.num_envs=2048`, which overrides `p2p_tools.toml`'s 1,024. Profile 2 (prof17) forced 1,024. Profile 1's
-  launches (grid 2,048) were actor launches.
+  launches (grid 2,048) were actor launches. Not every round runs 2,048: the absabl rounds (e.g. the v1_* reward runs)
+  ran 1,024. On m17, four runs per node: 1,024 worlds 0.163-0.172 s per update (~197k samples/s), 2,048 worlds
+  0.257-0.263 s (~252k samples/s).
 - At 2,048 worlds the update is GPU-bound: without stage timers, GPU work fills ~96% of a clean update (0.25-0.26 s).
   The stage timers of nsys mode (`NABLAPO_STAGE_TIMERS=1`) add the idle that profile 2 showed.
 - Per update (2,048 worlds): engine 162 ms (k_adjoint 94, k_post 37, k_pre 31), XLA fusions 60 ms (~14,000 kernels,
