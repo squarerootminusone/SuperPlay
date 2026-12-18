@@ -350,6 +350,9 @@ class HandEnv(BenchEnv):
         assert not self.n_lag or self.late, "task.obs_lag: needs task.delay_*"
         if self.extra_dim:
             assert not cfg.memory and cfg.critic_extra == "none", "task.act_hist, obs_lag: not with task.memory or critic_extra"
+            o = self.obs
+            assert o.history_len == 1 and not o.goal and not o.current and len(o.history) == 1 and o.critic == o.history, (
+                "task.act_hist, obs_lag: written for the bench layout of one shared observation segment", o)
             seg = (Segment("obs", self.obs_dim + self.extra_dim, 1.0, 0.0,
                            "the task's observation, then the last actions (act_hist) and the delays (obs_lag)"),)
             self.obs = ObsLayout(seg, 1, (), 0, seg, actor_norm=self.obs.actor_norm)
@@ -534,6 +537,7 @@ class HandEnv(BenchEnv):
         return (self._targets(state, action) - 0.5 * (lo + hi)) / (0.5 * (hi - lo))
 
     def wm_next(self, state, x, action=None):
+        assert not self.extra_dim, "world-model imagination does not carry task.act_hist or obs_lag"
         from nablaengine.envs.env import TaskState
         ts, tk = state.ts, self.task
         nq, nv = ts.qpos.shape[1], ts.qvel.shape[1]
@@ -591,7 +595,8 @@ class HandplayTask(BenchTask):
         if str(protocol.get("scenario", "")).startswith("p2p_chain"):
             return ChainEvaluator(self, env, protocol, ctx["actor_spec"])
         if protocol.get("physics", "engine") == "mujoco":
-            assert not self.cfg.memory and not env.late, "the MuJoCo evaluator carries neither the LSTM's memory nor delays"
+            assert not self.cfg.memory and not env.late and not env.extra_dim, (
+                "the MuJoCo evaluator carries neither the LSTM's memory, delays nor task.act_hist / obs_lag")
             return MujocoEvaluator(self, env, protocol, ctx["actor_spec"])
         return EngineEvaluator(self, env, protocol, ctx["actor_spec"])
 

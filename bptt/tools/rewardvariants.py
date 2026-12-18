@@ -107,6 +107,9 @@ def one(d, scales):
     out = {"dir": d.name}
     for nm, idx in sel.items():
         idx = np.array(idx)
+        if not len(idx):
+            out[nm] = {"n": 0}
+            continue
         if len(idx) > 4000:
             idx = idx[rng.choice(len(idx), 4000, replace=False)]
         t, e = idx[:, 0], idx[:, 1]

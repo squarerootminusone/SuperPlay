@@ -32,7 +32,8 @@ def main():
     aq, av = L["obj_q"], L["obj_v"]
     s0 = env.batch_reset(jax.random.PRNGKey(0), N)
     q = s0.ts.qpos.at[:, aq + 2].add(0.40).at[:, aq].add(0.50)
-    up = s0._replace(ts=tk._attach(s0.ts._replace(qpos=q, qvel=jnp.zeros_like(s0.ts.qvel))))
+    aux0 = {**s0.ts.aux, "plift": jnp.ones_like(s0.ts.aux["plift"])}                           # lifted before (the latch)
+    up = s0._replace(ts=tk._attach(s0.ts._replace(qpos=q, qvel=jnp.zeros_like(s0.ts.qvel), aux=aux0)))
     u = jnp.zeros((N, env.action_dim))
     pool = tk.spec.consts(tk)["pool"]
     inert = np.asarray(pool["inert"])[np.asarray(s0.ts.aux["oid"]).astype(int)]
@@ -48,7 +49,9 @@ def main():
     w1, x1, y1, z1 = (q1 / np.linalg.norm(q1, axis=-1, keepdims=True)).T
     R1 = np.stack([1 - 2 * (y1 * y1 + z1 * z1), 2 * (x1 * y1 - z1 * w1), 2 * (x1 * z1 + y1 * w1), 2 * (x1 * y1 + z1 * w1), 1 - 2 * (x1 * x1 + z1 * z1),
                    2 * (y1 * z1 - x1 * w1), 2 * (x1 * z1 - y1 * w1), 2 * (y1 * z1 + x1 * w1), 1 - 2 * (x1 * x1 + y1 * y1)], -1).reshape(N, 3, 3)
-    vcom = v1[:, :3] + np.cross(np.einsum("nij,nj->ni", R1, v1[:, 3:]), np.einsum("nij,nj->ni", R1, inert[:, 4:7].astype(np.float64)))
+    from handplay import scene as _scene
+    c0 = inert[:, 4:7].astype(np.float64) + np.array([_scene.P2P_IPOS0, 0.0, 0.0])          # the row's offset is from P2P_IPOS0
+    vcom = v1[:, :3] + np.cross(np.einsum("nij,nj->ni", R1, v1[:, 3:]), np.einsum("nij,nj->ni", R1, c0))
     err_v = np.abs(vcom - want_v).max(-1) / np.maximum(np.linalg.norm(want_v, axis=-1), 1e-3)
     # angular: free joint qvel's rotational part is in the body frame (MuJoCo); world torque -> body frame
     qq = np.asarray(up.ts.qpos[:, aq + 3:aq + 7], np.float64)
@@ -75,7 +78,7 @@ def main():
                                                     bad_com=round(float(bad[(ff == a) & (ft == b)].mean()), 3),
                                                     bad_origin=round(float((err_raw > 0.02)[(ff == a) & (ft == b)].mean()), 3))
               for a in (False, True) for b in (False, True) if ((ff == a) & (ft == b)).any()}
-    com_norm = np.linalg.norm(inert[:, 4:7], axis=-1)
+    com_norm = np.linalg.norm(c0, axis=-1)
     diag = dict(groups=groups, com_offset_cm=[round(float(100 * com_norm.min()), 2), round(float(100 * np.median(com_norm)), 2), round(float(100 * com_norm.max()), 2)],
                 omega_bad_median=round(float(np.median(np.linalg.norm(v1[bad, 3:], axis=-1))), 2) if bad.any() else None,
                 omega_ok_median=round(float(np.median(np.linalg.norm(v1[~bad, 3:], axis=-1))), 2),
@@ -97,6 +100,7 @@ def main():
     # a torque push spins a thin tool at tens of rad/s in free flight (Play2Perfect scales torque by mass, not inertia),
     # where the integrator's centre-of-mass drift is large: the linear test counts only worlds without a torque push
     out["lin_rel_err_max_no_torque"] = round(float(err_v[~ft].max()), 4)
+    out["lin_rel_err_median_torque"] = round(float(np.median(err_v[ft])), 4) if ft.any() else None
     ok = (abs(out["fired_force"] - p.mean()) < 0.1 and out["lin_rel_err_max_no_torque"] < 0.02 and out["at_rest_pushes"] == 0
           and out["grad_finite"] and abs(out["force_per_kg_std"] / cfg.push_force - 1) < 0.1)
     print(json.dumps({"check": "push", "pass": bool(ok), **out}))

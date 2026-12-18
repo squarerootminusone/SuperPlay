@@ -403,7 +403,7 @@ class HandPlay(Spec):
                      "clk": zero, "gseed": rnd.uniform((B,), 0.0, 2.0 ** 24)}
             if cfg.push_force > 0 or cfg.push_torque > 0:   # each world's chance of a push per step (task.push_p_*)
                 lo, hi = math.log(cfg.push_p_lo), math.log(cfg.push_p_hi)
-                extra = {**extra, "push_p": jnp.exp(rnd.uniform((B,), lo, hi))}
+                extra = {**extra, "push_p": jnp.exp(rnd.uniform((B,), lo, hi)), "plift": zero}
             if cfg.reward == "p2p":                    # the records of _p2p_records; -1: the next step's own distances
                 extra = {**extra, "rec_lift": zero, "rec_kp": zero - 1.0, "rec_tip": jnp.full((B, 5), -1.0, F32)}
         ko = self.kp_world(env, extra["oid"]) if "oid" in extra else None
@@ -554,6 +554,7 @@ class HandPlay(Spec):
                 "goal_pos": gpos, "goal_R": Rg.reshape(B, 9), "goal_kp": gkp.reshape(B, 12),
                 "succ": jnp.maximum(a["succ"], hit.astype(F32)),
                 "lifted": jnp.maximum(a["lifted"], (z > a["rest_z"] + 0.03).astype(F32)),
+                **({"plift": jnp.maximum(a["plift"], (z > a["rest_z"] + 0.15).astype(F32))} if "plift" in a else {}),
                 "regrasp": a["regrasp"] + up * jnp.sum(jnp.maximum(tipc - a["tipc"], 0.0), -1)}
 
     def _palm_quat(self, c, R):
@@ -836,7 +837,8 @@ class HandTask(EngineTask):
             com = com.at[:, o_inert[0]:o_inert[0] + 7].set(inert)
             if self._xfrc is not None:                 # this step's push: force, torque (world), at the centre of mass
                 f, t = self.push(state, inert[:, 0])
-                com = com.at[:, self._xfrc:self._xfrc + 9].set(jnp.concatenate([f, t, inert[:, 4:7]], -1))
+                c0 = inert[:, 4:7] + jnp.asarray([scene.P2P_IPOS0, 0.0, 0.0], F32)   # the inertial row's offset is from P2P_IPOS0
+                com = com.at[:, self._xfrc:self._xfrc + 9].set(jnp.concatenate([f, t, c0], -1))
             return com
         size = jax.lax.stop_gradient(state.aux["osize"])
         B, mass = size.shape[0], float(self.spec.cfg.mass)
@@ -851,8 +853,8 @@ class HandTask(EngineTask):
     def push(self, state, mass):
         """(force, torque) (B, 3) on the tool in this control step (task.push_*): each fires with the world's chance
         aux["push_p"], drawn from the world's seed and the step, so a stored state always gets the same; only once the
-        tool is lifted: its centre 15 cm above its rest height before the step (Play2Perfect: its lift latch at 15 cm,
-        from the previous step)."""
+        tool has been lifted: a latch, set once its centre is 15 cm above its rest height, until the episode ends
+        (Play2Perfect's lift latch at 15 cm, from the previous step)."""
         cfg = self.spec.cfg
         a = state.aux
 
@@ -862,8 +864,7 @@ class HandTask(EngineTask):
             return (jax.random.uniform(k[0], ()), jax.random.uniform(k[1], ()),
                     jax.random.normal(k[2], (3,), F32), jax.random.normal(k[3], (3,), F32))
         uf, ut, nf, nt = jax.vmap(draw)(jax.lax.stop_gradient(a["gseed"]), state.t)
-        z = state.qpos[:, self.spec.consts(self)["L"]["obj_q"] + 2]
-        on = jax.lax.stop_gradient(z - a["rest_z"]) > 0.15
+        on = jax.lax.stop_gradient(a["plift"]) > 0.5
         m = jax.lax.stop_gradient(mass)[:, None]
         p = jax.lax.stop_gradient(a["push_p"])
         f = jnp.where((on & (uf < p))[:, None], cfg.push_force * m * nf, 0.0)
