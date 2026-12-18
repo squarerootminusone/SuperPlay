@@ -696,7 +696,8 @@ def layout(m):
     base_act = [names.index(n) for n in (ARM_ACTS if arm else [f"base_a{n}" for n, _, _ in BASE])]
     return dict(names=names, read=read, obj_q=int(m.jnt_qposadr[oj]), obj_v=int(m.jnt_dofadr[oj]), hand_q=hand_q,
                 hand_v=hand_v, base_q=np.array([m.jnt_qposadr[jid(n)] for n in base_j], np.int32), arm=arm,
-                base_act=np.array(base_act, np.int32), obj_body=bid("obj"), tip_bodies=[bid(t) for t in tips],
+                base_act=np.array(base_act, np.int32), obj_body=bid("obj"),
+                obj_bodies=[b for b in range(m.nbody) if int(m.body_rootid[b]) == bid("obj")], tip_bodies=[bid(t) for t in tips],
                 tip_offset=np.array(tip_offset, np.float32), hand="sharpa" if sharpa else "shadow",
                 palm_site=mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, "grasp_site"),
                 joint_names=[mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_JOINT, j) for j in range(m.njnt)])

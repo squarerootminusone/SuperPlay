@@ -364,10 +364,10 @@ class HandPlay(Spec):
         if c["pair_tip"] is None:
             from nablaengine.envs.dmc import _pair_bodies
             b1, b2 = _pair_bodies(env)
-            ob = c["L"]["obj_body"]
+            ob = np.asarray(c["L"]["obj_bodies"])       # the object's body and, for task.soft, its segments
             T = np.zeros((len(b1), 5), np.float32)
             for k, tb in enumerate(c["L"]["tip_bodies"]):
-                T[:, k] = ((b1 == tb) & (b2 == ob)) | ((b2 == tb) & (b1 == ob))
+                T[:, k] = ((b1 == tb) & np.isin(b2, ob)) | ((b2 == tb) & np.isin(b1, ob))
             T[-1] = 0
             c["pair_tip"] = T
         return c["pair_tip"]
@@ -488,7 +488,7 @@ class HandPlay(Spec):
         gkp = (gpos[:, None, :] + mv(Rg[:, None], ko) if ko is not None
                else gpos[:, None, :] + mv(Rg[:, None], jnp.asarray(c["kp"])[None]))
         aux = {"tgt": tgt, "goal_pos": gpos, "goal_R": Rg.reshape(B, 9), "goal_kp": gkp.reshape(B, 12),
-               "goal_angle": ang, "tipc": jnp.zeros((B, 5), F32), "hold": zero, "succ": zero, "lifted": zero,
+               "goal_angle": ang, "tipc": jnp.zeros((B, 5), F32), **({"tip_f": jnp.zeros((B, 5), F32)} if self.cfg.obs_tip_force else {}), "hold": zero, "succ": zero, "lifted": zero,
                "regrasp": zero, "rest_z": rest, **extra}
         if cfg.jump:                                   # the switch-time term's history (HandTask._step_x)
             M = int(env.info["maxcon"])
@@ -771,7 +771,8 @@ class HandPlay(Spec):
                  "palm_pos": size["p2p_palm_pos"], "palm_rot": size["p2p_palm_rot"],
                  "object_rot": size["p2p_obj_rot"], "fingertip_pos_rel_palm": size["p2p_tips_palm"],
                  "keypoints_rel_palm": size["kp_obs_rel"], "keypoints_rel_goal": -size["kp_obs_err"],
-                 "object_scales": size["obj_scale"], **vel}
+                 "object_scales": size["obj_scale"], **vel,
+                 **({"tip_force": 0.1 * s.aux["tip_f"]} if self.cfg.obs_tip_force else {})}
             if self.cfg.obs_barrier:  # each piece once, then a plain join
                 d = dict(zip(d, jax.lax.optimization_barrier(tuple(d.values()))))
             return d
@@ -780,6 +781,7 @@ class HandPlay(Spec):
                 "obj_v": jnp.concatenate([s.qvel[:, ov:ov + 3], 0.1 * s.qvel[:, ov + 3:ov + 6]], -1),
                 "tips_rel": (self.tips(env, F) - op[:, None, :]).reshape(-1, 15),
                 "kp_err": (s.aux["goal_kp"].reshape(-1, 4, 3) - kp).reshape(-1, 12), **size,
+                **({"tip_force": 0.1 * s.aux["tip_f"]} if self.cfg.obs_tip_force else {}),
                 **({"stage": s.aux["stage"][:, None],      # the stage, and the keypoints' way to the inserted pose
                     "kp_err_in": (jnp.asarray(c["socket"]["in_kp"])[None] - kp).reshape(-1, 12)}
                    if self.cfg.goals == "socket" else {})}
@@ -1133,6 +1135,13 @@ class HandTask(EngineTask):
         idx = jnp.where(con["valid"] & (con["force_normal"] > 0), con["pair"], T.shape[0] - 1)
         return jnp.max(T[idx], 1)
 
+    def tip_forces(self, con):
+        """(B, 5): each fingertip's summed normal force on the object in the step's last substep, N (no gradient)."""
+        T = jnp.asarray(self.spec.pair_tip(self))
+        idx = jnp.where(con["valid"], con["pair"], T.shape[0] - 1)
+        f = jnp.where(con["valid"], con["force_normal"], 0.0)
+        return jax.lax.stop_gradient(jnp.einsum("bck,bc->bk", T[idx], f))
+
     def com(self, state):
         """The engine's per-world input row: each world's box half extents, mass and principal moments (zero COM
         offsets), at the columns the build names; None for a build without per-world parameters."""
@@ -1220,7 +1229,10 @@ class HandTask(EngineTask):
                                         self.n_sub * self.refine, contacts=True, com=self.com(state))
             aux = state.aux
         s2 = self._attach(TaskState(q, v, w, state.t + 1, aux))
-        return self._attach(s2._replace(aux=self.spec.after(self, s2, tgt, self.tip_contacts(con))), s2)
+        a2 = self.spec.after(self, s2, tgt, self.tip_contacts(con))
+        if cfg.obs_tip_force:                          # task.obs_tip_force: the fingertips' normal forces
+            a2 = {**a2, "tip_f": self.tip_forces(con)}
+        return self._attach(s2._replace(aux=a2), s2)
 
     # ------------------------------------------------------------------ contact switches: adaptive steps, switch time
     def _one(self, q, v, w, ctrl, hs, com):

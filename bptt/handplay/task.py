@@ -374,6 +374,9 @@ class HandplayConfig(BenchConfig):
     obs_barrier: bool = opt(False, "compute the policy's and critic's observation pieces (and the poses they share) once "
                                     "before joining them (jax.lax.optimization_barrier): XLA otherwise fuses the join "
                                     "with everything before it and recomputes shared terms per entry (speed only)")
+    obs_tip_force: bool = opt(False, "the policy and the critic see each fingertip's normal force on the object (N / 10, the "
+                              "engine's contact table at the step's last substep, five numbers, no gradient through "
+                              "it); the Sharpa's fingertip force sensors", bitwise=True)
     obs_objvel: bool = opt(False, "obs_set=p2p: the object's linear and angular velocity at the end of the observation "
                                   "(actor and critic)", bitwise=True)
     delay_act: int = opt(0, "the simulator gets the policy's action 0 to this many control steps late, drawn anew for every "
