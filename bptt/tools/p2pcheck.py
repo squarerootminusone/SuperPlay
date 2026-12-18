@@ -420,6 +420,10 @@ def main():
                 return out[0], out[1]
             u0 = jnp.asarray(uu, RD)
             g = np.asarray(jax.jit(jax.grad(f))(u0), np.float64)
+            _q, _v, _n, cp_, cd_, _x = eng(Q, V, jnp.broadcast_to(u0, (B, tk.nu)))   # contacts at the last substep
+            cp_, cd_ = np.asarray(cp_)[i], np.asarray(cd_)[i]
+            pairs = sorted(("/".join(sorted(pnames[int(cp_[k])])), round(float(cd_[k]) * 1e3, 4))
+                           for k in range(len(cp_)) if cp_[k] >= 0)
             fj = jax.jit(f)
             errs, side, kink, status, tight = [], [], [], [], []
             free_u = (np.asarray(uu) > np.asarray(lo) + 1e-9) & (np.asarray(uu) < np.asarray(hi) - 1e-9)
@@ -513,7 +517,7 @@ def main():
             gres.append({"world": int(i), "dist": None if dists is None else int(dists[i]), "clamped": int((~free_u).sum()),
                          "rel_err": [float(x) for x in errs], "kink": kink, "status": status,
                          "rel_err_vs_tight": [float(x) for x in tight], "rel_err_one_sided": [float(x) for x in side],
-                         "gnorm": float(np.linalg.norm(g))})
+                         "gnorm": float(np.linalg.norm(g)), "pairs": pairs})
         summ["grad"] = {"states": len(gres), "rel_err_median": float(np.median([e for r in gres for e in r["rel_err"]])),
                         "rel_err_max": float(np.max([e for r in gres for e in r["rel_err"]])),
                         "pass_1e-3": int(sum(max(r["rel_err"]) < 1e-3 for r in gres)),
