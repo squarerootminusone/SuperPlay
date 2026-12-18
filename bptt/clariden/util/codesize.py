@@ -66,6 +66,7 @@ def main():
     ap.add_argument("kernel")
     ap.add_argument("--ncu")
     ap.add_argument("--top", type=int, default=40)
+    ap.add_argument("--dump", help="also write [offset, chain, opcode, executed, no_inst] per instruction (JSON)")
     a = ap.parse_args()
     W = Path(a.work)
     obj = next(p for p in (W / f"{a.unit}.o", W / f"{a.unit}.cu.o") if p.exists())
@@ -99,6 +100,9 @@ def main():
             d[key][0] += 1
             d[key][1] += e
             d[key][2] += s
+    if a.dump:
+        import json
+        json.dump([[o, c, op, exe.get(o, 0.0), stall.get(o, 0.0)] for o, c, op in ins], open(a.dump, "w"))
     E, S = sum(exe.values()) or 1, sum(stall.values()) or 1
     for title, d in (("by device function (innermost)", by_fn), ("by the outermost three functions of the chain", by_top),
                      ("by source line", by_line)):
