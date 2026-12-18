@@ -73,6 +73,11 @@ def write_replay(rp, m, c, cl, poses, gpose, meta, goals=None, cons=None):
         (rp / "scene.json").write_text(json.dumps(dict(nbody=int(m.nbody), bodies=names, geoms=geoms, meshes=meshes,
                                                        obj_size=None, kpts=[], geom_names=[], obj_body="p2p_object",
                                                        obj_geoms=[G_OBJ])))
+    elif cons is not None:                               # a scene.json from an export without contacts: mark the object
+        sj = json.loads((rp / "scene.json").read_text())
+        if sj.get("obj_geoms") != [G_OBJ]:
+            sj["obj_geoms"] = [G_OBJ]
+            (rp / "scene.json").write_text(json.dumps(sj))
     extra, _, _, _ = scene_geoms(m, keep=lambda g: m.geom_bodyid[g] in moc)
     P = np.stack(poses)
     T = len(P)
