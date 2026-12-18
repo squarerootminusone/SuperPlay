@@ -1,0 +1,4 @@
+# Bitwise check of DK_CONTACT_ROLL=1 (rolled box-box / capsule-box loops, box clip out of line), deterministic XLA ops, 1,024 worlds.
+0 base XLA_FLAGS=--xla_gpu_deterministic_ops=true
+1 base_again XLA_FLAGS=--xla_gpu_deterministic_ops=true
+2 roll XLA_FLAGS=--xla_gpu_deterministic_ops=true DK_CONTACT_ROLL=1
