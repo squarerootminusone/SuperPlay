@@ -111,8 +111,10 @@ def _tproll(p, z0, sa):
                         f'<joint name="{nm}" axis="1 0 0" {joint}/>'
                         f'<geom name="{nm}" type="capsule" size="{sr} {max(hz - sr, 1e-3):.6f}" mass="{seg_mass:.6f}" '
                         f'{att} rgba="0.96 0.96 0.93 1"/></body>')
-    core = (f'<geom name="obj" type="cylinder" size="{p["r_core"]} {p["height"] / 2}" mass="{core_mass:.6f}" {att} '
-            f'rgba="0.75 0.6 0.4 1"/>')
+    # the cardboard core lies inside the ring of segments: it carries mass but does not collide (a cylinder's pairs go
+    # through GJK/EPA in the engine, the dearest narrow phase; the ring's capsules give the roll's whole surface)
+    core = (f'<geom name="obj" type="cylinder" size="{p["r_core"]} {p["height"] / 2}" mass="{core_mass:.6f}" '
+            f'contype="0" conaffinity="0" rgba="0.75 0.6 0.4 1"/>')
     body = f'<body name="obj" pos="0 0 {z0}"><freejoint name="obj"/>{core}{"".join(segs)}</body>'
     ten = []
     for a in range(na):
