@@ -6,10 +6,10 @@
 #SBATCH --cpus-per-task=288
 #SBATCH --time=00:30:00
 #SBATCH --output=/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/logs/%x-%j.out
-# Hand contact margin (task.hand_margin): three 20-min trainings (GPUs 0-2, selfcolm_arms.txt) and the float64 check against MuJoCo C
+# Hand contact margin (task.hand_margin; engine m15 with the margin fix): three 20-min trainings (GPUs 0-2, selfcolm_arms.txt) and the float64 check against MuJoCo C
 # (one step, contacts, gradients; GPU 3), then each training's final policy recorded on 20 evaluation starts.
 R2=/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214
-CODE=$R2/code-sc5; ENVF=$CODE/bptt/clariden/env-m15.sh; RUN=$R2/runs/selfcolm; REC=$R2/runs/selfcolm_rec; OUT=$R2/out/selfcol
+CODE=$R2/code-sc5; ENVF=$CODE/bptt/clariden/env-m15mg.sh; RUN=$R2/runs/selfcolm; REC=$R2/runs/selfcolm_rec; OUT=$R2/out/selfcol
 mkdir -p $REC $OUT
 UE="uenv --repo /iopsstor/scratch/cscs/wkim/.uenv-images run pytorch/v2.9.1:v2 --view=default --"
 ARMS=$(grep -v '^#' $CODE/bptt/clariden/selfcolm_arms.txt)
