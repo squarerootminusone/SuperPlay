@@ -271,6 +271,12 @@ class HandplayConfig(BenchConfig):
     obj_solref: str = opt("", "solref of every contact of the object (with priority 1, like obj_solimp), e.g. "
                           "'0.0134,1': time constant (s, at least 2 physics substeps) and damping ratio (empty: the "
                           "model's, 0.02 and 1)", bitwise=True)
+    hand_solimp: str = opt("", "Sharpa: solimp of every contact of the hand with the object and the table (its geoms get "
+                          "priority 2, over the object's 1), e.g. '0.95,0.999,0.001'; steady penetration under a load goes "
+                          "as (1 - dmax) / dmax (empty: the model's, 0.9 0.95 0.001)", bitwise=True)
+    hand_solref: str = opt("", "Sharpa: solref of every contact of the hand (with hand_solimp's priority) (empty: the model's)",
+                          bitwise=True)
+    self_solimp: str = opt("", "self_pairs: the pairs' solimp (empty: 0.5 0.99 0.0001)", bitwise=True)
     memory: int = opt(0, "> 0: an LSTM of this many units in front of the actor's MLP (Play2Perfect: 1024); needs the "
                          "learner copy with bptt/nablapo_patches/memory.patch", min=0, bitwise=True)
     obs_objvel: bool = opt(False, "obs_set=p2p: the object's linear and angular velocity at the end of the observation "

@@ -137,7 +137,9 @@ class HandPlay(Spec):
             # the scene's box: a cube (its inertial frame is then the body frame) of the largest half extent, or
             # with inertia=fixed of half cfg.half, whose inertia every world then has
             box = dict(half=float(cfg.half if cfg.inertia == "fixed" else self.sizes.max()), shape="box")
-        self.compose_kw = dict(timestep=cfg.timestep, mass=cfg.mass, mu=cfg.mu, self_collide=cfg.self_collide, self_pairs=cfg.self_pairs, self_margin=cfg.self_margin, hand_shapes=cfg.hand_shapes, obj_first=cfg.obj_first,
+        self.compose_kw = dict(timestep=cfg.timestep, mass=cfg.mass, mu=cfg.mu, self_collide=cfg.self_collide, self_pairs=cfg.self_pairs, self_margin=cfg.self_margin, hand_shapes=cfg.hand_shapes,
+                               hand_contact=cfg.hand_solimp + (";" + cfg.hand_solref if cfg.hand_solref else ""),
+                               self_contact=cfg.self_solimp, obj_first=cfg.obj_first,
                                arm=cfg.arm, arm_x=cfg.arm_x, arm_z=cfg.arm_z, cone=cfg.cone,
                                obj_solimp=cfg.obj_solimp + (";" + cfg.obj_solref if cfg.obj_solref else ""), hand=cfg.hand, arm_table=cfg.arm_table,
                                nativeccd=cfg.nativeccd, **box)

@@ -22,13 +22,13 @@ import selfgeom  # noqa: E402
 from selfgeom_stats import P2P_FILTER  # noqa: E402
 
 
-def scene_xml(run, self_pairs, margin=0.0):
+def scene_xml(run, self_pairs, margin=0.0, extra=()):
     """The training scene (handplay.env.HandPlay: composed, then its table and arm servo edits) with self_pairs."""
     import dataclasses
     from nablapo.config import resolve
     from handplay.env import HandPlay
     cfg = resolve(Path(run) / "config.resolved.toml").config
-    tcfg = dataclasses.replace(cfg.task, self_pairs=self_pairs, self_margin=margin)
+    tcfg = dataclasses.replace(cfg.task, self_pairs=self_pairs, self_margin=margin, **dict(extra))
     sp = HandPlay(tcfg)
     return sp.source()[0], sp.pool, tcfg
 
@@ -56,8 +56,10 @@ def main():
     filt = {tuple(sorted(p)) for p in P2P_FILTER}
     out = {"rec": str(rec), "steps": T, "substeps": sub, "iterations": a.iterations, "modes": {}}
     for mode in a.modes:
+        name = mode
+        mode, *ov = mode.split(";")                    # "env@0.0015;hand_shapes=enclose;hand_solimp=0.95,0.999,0.001"
         mode, _, mg = mode.partition("@")              # "env@0.0015": pairs env with that margin
-        xml, pool, tcfg = scene_xml(rj["run"], mode, float(mg or 0))
+        xml, pool, tcfg = scene_xml(rj["run"], mode, float(mg or 0), [o.split("=", 1) for o in ov])
         sub = int(round(tcfg.control_dt / tcfg.timestep))
         out["substeps"] = sub
         m0 = mujoco.MjModel.from_xml_string(xml)
@@ -120,7 +122,7 @@ def main():
                             finite=bool(np.isfinite(d.qpos).all()),
                             out_pen_mean_mm=float(np.mean(outp) * 1e3), out_pen_p99_mm=float(np.percentile(outp, 99) * 1e3),
                             pairs={p_: [c_[0], c_[1] / c_[0] * 1e3] for p_, c_ in pairc.items()}))
-            print(mode or "none", res[-1], flush=True)
+            print(name or "none", res[-1], flush=True)
         agg = {key: float(np.mean([r[key] for r in res])) for key in ("share", "mean_mm", "max_mm", "self_contacts",
                                                                       "self_force_n", "hand_q_dev_med", "out_pen_mean_mm",
                                                                       "out_pen_p99_mm")}
@@ -132,8 +134,8 @@ def main():
                 t_[1] += n_ * mm
         agg["pairs"] = {p_: [round(t_[0] / (T * len(res)), 4), round(t_[1] / t_[0], 2)]
                         for p_, t_ in sorted(tot.items(), key=lambda kv: -kv[1][0])[:15]}
-        out["modes"][(mode or "none") + (f"@{mg}" if mg else "")] = dict(pairs=pairs, mean=agg, episodes=res)
-        print("MODE", mode or "none", "pairs", pairs, agg, flush=True)
+        out["modes"][name or "none"] = dict(pairs=pairs, mean=agg, episodes=res)
+        print("MODE", name or "none", "pairs", pairs, agg, flush=True)
     Path(a.out).write_text(json.dumps(out, indent=1))
 
 
