@@ -516,8 +516,8 @@ def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, 
                 if not visual:
                     body.remove(g)
                 continue
-            if g.get("class") == "sharpa_enclose":       # in no contact unless hand_shapes=enclose (below)
-                continue
+            if g.get("class") in ("sharpa_enclose", "sharpa_hull"):   # in no contact (but the explicit pairs) unless
+                continue                                               # hand_shapes=enclose (below: the enclosing ones)
             g.set("contype", "1")                     # hand: collides with the object and the table
             g.set("conaffinity", "1" if self_collide else "0")
             g.set("rgba", "0.85 0.6 0.35 1")
