@@ -333,7 +333,8 @@ def set_friction(xml, rest, tip):
     n = 0
     for b in root.find("worldbody").iter():
         for g in b.findall("geom"):
-            if g.get("contype") == "0" and g.get("name", "").endswith(("_c", "_e")):   # shapes only in explicit
+            if g.get("class") in ("sharpa_hull", "sharpa_enclose") and g.get("contype") in (None, "0") or \
+                    g.get("contype") == "0" and g.get("name", "").endswith(("_c", "_e")):   # shapes only in explicit
                 continue                                                                  # (frictionless) self pairs
             on = b.get("name") in tips
             n += on and g.get("class") != "sharpa_visual"
