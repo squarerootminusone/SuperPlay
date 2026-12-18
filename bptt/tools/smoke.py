@@ -25,6 +25,7 @@ def main():
     ap.add_argument("--checks", default="geom,mujoco,speed,script,grad")
     ap.add_argument("--set", nargs="+", default=[])
     ap.add_argument("--envs", type=int, nargs="+", default=[1024, 4096], help="batch sizes of the forward speed check")
+    ap.add_argument("--bwd_envs", type=int, default=1024, help="batch size of the speed check's backward window")
     a = ap.parse_args()
     import jax
     import jax.numpy as jnp
@@ -137,7 +138,7 @@ def main():
                 jax.block_until_ready(f(s, A))
             dt = (time.time() - t0) / 3
             rows.append({"envs": n, "compile_s": round(tc, 1), "control_steps_per_s": round(20 * n / dt)})
-        n, H = 1024, 16
+        n, H = a.bwd_envs, 16
         s = env.batch_reset(jax.random.fold_in(key, 5), n)
         A = 0.3 * jax.random.normal(jax.random.fold_in(key, 6), (H, n, tk.nu))
         g = jax.jit(jax.grad(lambda A, s: rollout(s, A)[1][0].sum()))
