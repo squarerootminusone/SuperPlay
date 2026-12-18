@@ -8,6 +8,9 @@
 #           (Play2Perfect's 20 N/kg and 2 N m/kg for 1/60 s at 0.001-0.1 per step, same impulse and rate per second)
 # The critic and the reward see the true state. 1 h on Clariden, seed 0, with delays to 60 ms: 12.4 goals per episode
 # against 20.8 without (delays to 60 ms alone 13.9, stale pose 19.1, pushes 18.9).
+# Since 18 Dec the actor also sees its last 4 actions as sent (task.act_hist = 4; the critic too): 1 h on Clariden, seed 0,
+# first 20 s of 256 starts: 10.7 goals against 8.8 without, stalls per attempt 2.0% against 3.2%. The delays themselves
+# as inputs (task.obs_lag) added nothing on top.
 base = "p2p_tools.toml"
 
 [task]
@@ -18,3 +21,4 @@ noise_obj_pos = 0.01
 noise_obj_rot = 5.0
 push_force = 16.7
 push_torque = 1.67
+act_hist = 4
