@@ -78,6 +78,18 @@ episode_s = 120.0
 w_far = 0.0  # since 19 Dec; before 2.0 (a slope of 2 per metre within 60 cm)
 w_bonus = 0.0  # since 19 Dec; before 1.5 (within about 2 cm)
 w_near = 30.0
+# Play2Perfect's realism for the policy, the default since 19 Dec (before: p2p_tools_noisy.toml; the old clean default is
+# p2p_tools_clean.toml): delays of 0-2 control steps on the action and on the observation, the object pose up to 9 steps
+# stale with 1 cm and 5 deg noise, pushes on a lifted tool (16.7 N/kg and 1.67 N m/kg, Play2Perfect's 20 N/kg and 2 N m/kg
+# for 1/60 s with the same impulse), and the actor's last 4 actions as input. The critic and the reward see the true state.
+delay_act = 2
+delay_obs = 2
+delay_obj = 9
+noise_obj_pos = 0.01
+noise_obj_rot = 5.0
+push_force = 16.7
+push_torque = 1.67
+act_hist = 4
 
 [learner]
 num_envs = 1024

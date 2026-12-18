@@ -1,3 +1,5 @@
+# Since 19 Dec 2026 the same as p2p_tools.toml, whose default now has these realism settings (kept so older run scripts
+# resolve; p2p_tools_clean.toml is the old clean default). Its notes from 17-18 Dec:
 # The P2P default (p2p_tools.toml) with Play2Perfect's realism settings for the policy (17-18 Dec):
 #   delays: the simulator gets the action and the policy sees its observation 0 to 2 control steps late each (0-40 ms at
 #           our 20 ms; Play2Perfect's 0-2 steps are 0-33 ms at 60 Hz), drawn anew every step

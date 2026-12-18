@@ -1,0 +1,13 @@
+# The P2P default (p2p_tools.toml) without Play2Perfect's realism settings: no delays, the exact current object pose, no
+# pushes, no action history. This was the default until 19 Dec 2026 (the realism was p2p_tools_noisy.toml).
+base = "p2p_tools.toml"
+
+[task]
+delay_act = 0
+delay_obs = 0
+delay_obj = 0
+noise_obj_pos = 0.0
+noise_obj_rot = 0.0
+push_force = 0.0
+push_torque = 0.0
+act_hist = 0
