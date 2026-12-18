@@ -1,7 +1,7 @@
 """Does the arm hit the table in the episodes without a goal? From a recording (tools/record.py rollout), every control
 step of every world in its first 20 s (and of the zero-goal worlds over the whole recording) is put through MuJoCo C
 (mj_forward at the recorded qpos) and its contacts sorted into: arm link with the table, hand (palm or finger) with the
-table, tool with the table. Arm bodies are the ones between the robot base and the hand's root, found by name.
+table, tool with the table. Arm bodies are the iiwa 14's links link0..link7 (handplay.scene).
 Reports, for zero-goal and goal-reaching worlds: share with any arm-table contact, its first time, contact steps,
 deepest penetration, and the tool kind.
   python tools/armtable.py REC_DIR [--procs 64]"""
@@ -24,8 +24,9 @@ def init(d):
     table_b = {b for b, n in enumerate(names) if "table" in n.lower()}
     table_g = {g for g in range(m.ngeom) if m.geom_bodyid[g] in table_b or "table" in gname[g].lower()
                or (m.geom_bodyid[g] == 0 and m.geom_type[g] in (mujoco.mjtGeom.mjGEOM_BOX, mujoco.mjtGeom.mjGEOM_PLANE))}
-    arm_b = {b for b, n in enumerate(names) if any(k in n.lower() for k in ("iiwa", "lbr", "kuka", "arm_link", "link_"))
-             and b != obj and b not in table_b}
+    import re
+    arm_b = {b for b, n in enumerate(names) if re.fullmatch(r"link[0-7]", n)}       # the iiwa 14's links (scene.arm)
+    assert len(arm_b) >= 7, f"arm links not found among {names}"
     G.update(m=m, d=mujoco.MjData(m), obj=obj, table_g=table_g, arm_b=arm_b, names=names)
     return names, sorted(table_g), sorted(arm_b)
 
