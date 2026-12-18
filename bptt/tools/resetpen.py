@@ -87,7 +87,8 @@ def main():
         tc = dataclasses.replace(tc, **{k: type(getattr(tc, k))(v)})
     sp = HandPlay(tc)
     mt = mujoco.MjModel.from_xml_string(sp.source()[0])
-    env = types.SimpleNamespace(original=mt, nq=mt.nq, nv=mt.nv, nu=mt.nu)
+    from nablaengine.envs import kin, ops
+    env = types.SimpleNamespace(original=mt, nq=mt.nq, nv=mt.nv, nu=mt.nu, kin=kin.Kinematics(mt), o=ops.JaxOps())
     q, _, aux = sp.reset(env, Rnd(0), a.B)
     q, oid = np.asarray(q), np.asarray(aux["oid"]).astype(int)
     mv0 = mujoco.MjModel.from_xml_string(sp.visual_xml())

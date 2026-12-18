@@ -86,6 +86,10 @@ class HandplayConfig(BenchConfig):
                         "one farthest from the joint limits. p2p: the one next to Play2Perfect's start pose (its base is "
                         "at arm_x = -0.8, arm_z = -0.53)", choices=("free", "p2p"), bitwise=True)
     reset_arm_noise: float = opt(0.05, "start: arm joint noise, rad", bitwise=True)
+    reset_clear: float = opt(0.0, "start: > 0, the object's placement is redrawn (up to 8 draws, the first clear one) "
+                             "until the hand's mesh-enclosing shapes (sharpa_self_shapes.json, after the finger and arm "
+                             "noise) are this far (m) from its handle and head; 0: one draw, which can start the hand inside "
+                             "the object (about 2% of the starts)", min=0, bitwise=True)
     arm_servo: str = opt("menagerie", "the arm's position servos. menagerie: the published iiwa 14 model's (gain 2000 "
                          "N m/rad, damping 200 N m s/rad on every joint, no torque limit). p2p: Play2Perfect's "
                          "(robots.py: gains 600, 600, 500, 400, 200, 200, 200, dampings 27.0, 27.0, 24.7, 22.1, 9.75, "

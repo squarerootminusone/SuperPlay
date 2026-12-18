@@ -284,7 +284,12 @@ class HandPlay(Spec):
                         kp_scaled=cfg.obj_kp_reward == "scaled",
                         cache={})
         models = None if self.sizes is None else scene.sized_models(m, self.sizes, cfg.mass, cfg.inertia != "fixed")
-        self._c = dict(L=L, site0=site0.astype(np.float32), palm_normal=site_mat, lo=lo, hi=hi, dscale=dscale, fabs=fabs, arm_v=arm_v, fing_v=fing_v,
+        clear = None
+        if cfg.reset_clear > 0:
+            assert L["arm"] and self.pool is not None and L["hand"] == "sharpa", \
+                "task.reset_clear: the Sharpa on the arm with Play2Perfect's objects"
+            clear = self._clear_geometry(m)
+        self._c = dict(L=L, site0=site0.astype(np.float32), clear=clear, palm_normal=site_mat, lo=lo, hi=hi, dscale=dscale, fabs=fabs, arm_v=arm_v, fing_v=fing_v,
                        pose0=pose0, qlo=qlo, qhi=qhi, fingers=fingers, kp=kp, tips=tips, rest_z=rest_z,
                        home=home, read=L["read"], pair_tip=None, sizes=self.sizes, models=models, pool=pool)
         return self._c
@@ -339,6 +344,80 @@ class HandPlay(Spec):
         return d.mean(-1), d.max(-1), norm(p - s.aux["goal_pos"]), ang
 
     # ------------------------------------------------------------------ Spec interface
+    def _clear_geometry(self, m):
+        """task.reset_clear: the hand's enclosing shapes as points with radii in their bodies' frames (capsules: 7 points
+        along the axis; boxes: a 3x3x3 grid of radius 0, and the box itself for the object's corners), and per pool
+        object its handle and head as boxes in the object's frame (a lying cylinder or capsule by its bounding box)."""
+        import json
+        import mujoco
+        sh = json.loads(scene.SHARPA_SELF_SHAPES.read_text())["shapes"]
+        pts, pb, pr, boxes = [], [], [], []
+        for name, s in sh.items():
+            b = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, name)
+            assert b >= 0, name
+            if s["type"] == "capsule":
+                a, e = np.array(s["fromto"][:3]), np.array(s["fromto"][3:])
+                for t in np.linspace(0.0, 1.0, 7):
+                    pts.append(a + t * (e - a))
+                    pb.append(b)
+                    pr.append(s["size"][0])
+            else:
+                R = np.zeros(9)
+                mujoco.mju_quat2Mat(R, np.asarray(s["quat"], float))
+                R = R.reshape(3, 3)
+                h, c0 = np.asarray(s["size"]), np.asarray(s["pos"])
+                for u in np.stack(np.meshgrid(*[[-1.0, 0.0, 1.0]] * 3, indexing="ij"), -1).reshape(-1, 3):
+                    pts.append(c0 + R @ (h * u))
+                    pb.append(b)
+                    pr.append(0.0)
+                boxes.append((b, c0, R, h))
+        P = self.pool
+        cap = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, "obj_hcyl")
+        cap = cap >= 0 and m.geom_type[cap] == mujoco.mjtGeom.mjGEOM_CAPSULE
+        r, hl = P["cyl_size"][:, 0], P["cyl_size"][:, 1]
+        hcyl = np.stack([hl + (r if cap else 0.0), r, r], 1)
+        handle = np.where(P["cyl"][:, None], hcyl, P["box"])
+        N = len(handle)
+        cen = np.stack([np.zeros((N, 3)), np.stack([P["head_x"], np.zeros(N), np.zeros(N)], 1)], 1)
+        half = np.stack([handle, P["head"]], 1)
+        on = np.stack([np.ones(N, bool), P["head_on"].astype(bool)], 1)
+        f = lambda x: np.asarray(x, np.float32)
+        return dict(pts=f(pts), pb=np.array(pb, np.int32), pr=f(pr), boxes=[(b, f(c0), f(R), f(h)) for b, c0, R, h in boxes],
+                    cen=f(cen), half=f(half), on=on)
+
+    def _clear_pick(self, env, c, q, oxy, yaw, rest, oid):
+        """The first of the K candidate placements (oxy (K, B, 2), yaw (K, B)) that keeps task.reset_clear between the
+        hand at q (B, nq) and the object (the first one when none does): (B, 2), (B,)."""
+        cl, gap = c["clear"], self.cfg.reset_clear
+        Fr = env.kin.fk(env.o, q)
+        xpos, xmat = Fr.xpos, Fr.xmat                  # (B, nbody, 3), (B, nbody, 3, 3)
+        pb = cl["pb"]
+        X = xpos[:, pb] + jnp.einsum("bnij,nj->bni", xmat[:, pb], jnp.asarray(cl["pts"]))      # (B, Np, 3)
+        K = oxy.shape[0]
+        opos = jnp.concatenate([oxy, jnp.broadcast_to(rest[None, :, None] + 1e-3, (K,) + rest.shape + (1,))], -1)
+        cs, sn = jnp.cos(yaw)[..., None], jnp.sin(yaw)[..., None]
+        d = X[None] - opos[:, :, None, :]                                                        # (K, B, Np, 3)
+        xo = jnp.stack([cs * d[..., 0] + sn * d[..., 1], -sn * d[..., 0] + cs * d[..., 1], d[..., 2]], -1)
+        cen, half = jnp.asarray(cl["cen"])[oid], jnp.asarray(cl["half"])[oid]                     # (B, 2, 3)
+        on = jnp.asarray(cl["on"])[oid]                                                            # (B, 2)
+        rel = jnp.abs(xo[:, :, :, None, :] - cen[None, :, None]) - half[None, :, None]           # (K, B, Np, 2, 3)
+        out = jnp.sqrt(jnp.sum(jnp.maximum(rel, 0.0) ** 2, -1))                                  # (K, B, Np, 2)
+        bad = jnp.any((out < jnp.asarray(cl["pr"])[None, None, :, None] + gap) & on[None, :, None, :], (2, 3))
+        sg = np.stack(np.meshgrid(*[[-1.0, 1.0]] * 3, indexing="ij"), -1).reshape(-1, 3).astype(np.float32)
+        co = cen[:, :, None, :] + half[:, :, None, :] * sg[None, None]                             # (B, 2, 8, 3)
+        cw = jnp.stack([cs[..., None] * co[None, ..., 0] - sn[..., None] * co[None, ..., 1],
+                        sn[..., None] * co[None, ..., 0] + cs[..., None] * co[None, ..., 1],
+                        jnp.broadcast_to(co[None, ..., 2], (K,) + co.shape[:-1])], -1) + opos[:, :, None, None, :]
+        for b, c0, R, h in cl["boxes"]:                 # the object's corners inside the palm's or pinky_MC's box
+            Cw = xpos[:, b] + jnp.einsum("bij,j->bi", xmat[:, b], jnp.asarray(c0))                # (B, 3)
+            Rw = jnp.einsum("bij,jk->bik", xmat[:, b], jnp.asarray(R))                            # (B, 3, 3)
+            loc = jnp.einsum("kbpcj,bji->kbpci", cw - Cw[None, :, None, None, :], Rw)            # (K, B, 2, 8, 3)
+            inside = jnp.all(jnp.abs(loc) <= jnp.asarray(h) + gap, -1) & on[None, :, :, None]
+            bad = bad | jnp.any(inside, (2, 3))
+        k = jnp.argmax(~bad, 0)                                                                    # (B,)
+        B = oxy.shape[1]
+        return oxy[k, jnp.arange(B)], yaw[k, jnp.arange(B)]
+
     def reset(self, env, rnd, B):
         c, cfg = self.consts(env), self.cfg
         L = c["L"]
@@ -347,8 +426,9 @@ class HandPlay(Spec):
         fm = np.zeros(env.nq, np.float32)
         fm[c["fingers"]] = 1.0
         q = jnp.clip(q + noise * jnp.asarray(fm), jnp.asarray(c["qlo"]), jnp.asarray(c["qhi"]))
-        oxy = rnd.uniform((B, 2), -cfg.obj_xy, cfg.obj_xy)
-        yaw = rnd.uniform((B,), -math.pi, math.pi)
+        KC = 8 if c["clear"] is not None else 0        # task.reset_clear: candidate placements, picked after the arm noise
+        oxy = rnd.uniform((KC, B, 2) if KC else (B, 2), -cfg.obj_xy, cfg.obj_xy)
+        yaw = rnd.uniform((KC, B) if KC else (B,), -math.pi, math.pi)
         zero = jnp.zeros((B,), F32)
         extra = {}
         if c["pool"] is not None:                       # pool objects in turn along the batch, from a random first one
@@ -364,14 +444,20 @@ class HandPlay(Spec):
             size = jnp.asarray(c["sizes"])[oid]
             rest = size[:, 2]
             extra = {"osize": size, "oid": oid.astype(F32)}
-        opos = jnp.concatenate([oxy, rest[:, None] + 1e-3], -1)
-        oquat = jnp.stack([jnp.cos(yaw / 2), zero, zero, jnp.sin(yaw / 2)], -1)
         a = L["obj_q"]
-        q = q.at[:, a:a + 3].set(opos).at[:, a + 3:a + 7].set(oquat)
+        if not KC:
+            opos = jnp.concatenate([oxy, rest[:, None] + 1e-3], -1)
+            oquat = jnp.stack([jnp.cos(yaw / 2), zero, zero, jnp.sin(yaw / 2)], -1)
+            q = q.at[:, a:a + 3].set(opos).at[:, a + 3:a + 7].set(oquat)
         bq = jnp.asarray(L["base_q"])
         if L["arm"]:                                   # the arm near its start pose: the palm within a few cm of it
             an = rnd.uniform((B, len(L["base_q"])), -cfg.reset_arm_noise, cfg.reset_arm_noise)
             q = q.at[:, bq].set(jnp.clip(q[:, bq] + an, jnp.asarray(c["qlo"])[bq], jnp.asarray(c["qhi"])[bq]))
+        if KC:
+            oxy, yaw = self._clear_pick(env, c, q, oxy, yaw, rest, oid)
+            opos = jnp.concatenate([oxy, rest[:, None] + 1e-3], -1)
+            oquat = jnp.stack([jnp.cos(yaw / 2), zero, zero, jnp.sin(yaw / 2)], -1)
+            q = q.at[:, a:a + 3].set(opos).at[:, a + 3:a + 7].set(oquat)
         else:
             site = jnp.concatenate([oxy + rnd.uniform((B, 2), -cfg.hand_xy, cfg.hand_xy),
                                     rnd.uniform((B, 1), cfg.hand_z_lo, cfg.hand_z_hi)], -1)
