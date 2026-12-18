@@ -10,7 +10,7 @@
 set -uo pipefail
 R3=/iopsstor/scratch/cscs/paulmist/p2p-damp-20261217; C=${CODE:?}; O=$R3/runs/isaac_drops; mkdir -p $O
 P2P=/iopsstor/scratch/cscs/paulmist/p2p-20261209
-EDF=/iopsstor/scratch/cscs/paulmist/p2p-time-20261213/repro/timing/clariden/isaac_time.toml
+EDF=$R3/isaac_edf.toml   # isaac_time.toml (p2p-time-20261213/repro/timing/clariden) with R3 mounted
 echo "job $SLURM_JOB_ID $(hostname) $(date +%T) code=$(cat $C/COMMIT)"
 srun --ntasks=1 --cpus-per-task=288 --cpu-bind=none --environment=$EDF taskset -c 0-71 \
   env CUDA_VISIBLE_DEVICES=0 timeout -s KILL 2400 /isaac-sim/python.sh -u $C/tools/isaacdrops.py \
