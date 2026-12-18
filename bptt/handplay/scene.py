@@ -358,7 +358,7 @@ def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_col
             kv_lin=800.0, kp_rot=400.0, kv_rot=20.0, lin_range=(0.35, 0.35, 0.5), rot_range=(0.8, 0.8, 1.6),
             obj_first=False, shape="box", half_y=0.0, half_z=0.0, arm="", arm_x=-1.1, arm_z=0.0, cone="elliptic",
             obj_solimp="", hand="shadow", arm_table=False, visual=False, p2p=None, nativeccd=False, self_pairs="",
-            self_margin=0.0, hand_shapes="fit", hand_contact="", self_contact="", hand_margin=0.0):
+            self_margin=0.0, hand_shapes="fit", hand_contact="", self_contact="", hand_margin=0.0, hand_pad=0.0):
     """MJCF text of the scene. self_pairs (Sharpa only): explicit hand-hand contact pairs (sharpa_self_pairs). nativeccd: MuJoCo's native CCD on (box-box and the cylinder pairs by GJK/EPA in both
     simulators); off (default): box-box by the separating-axis routine, but MuJoCo C then collides cylinder pairs
     with libccd while the engine always uses native CCD for them. shape="p2p" with p2p=p2p_bounds(pool): Play2Perfect's handle-and-head object body
@@ -373,8 +373,8 @@ def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_col
         return _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, kv_lin, kp_rot, kv_rot,
                                lin_range, rot_range, obj_first, shape, half_y, half_z, arm, arm_x, arm_z, cone,
                                obj_solimp, arm_table, visual, p2p, nativeccd, self_pairs, self_margin, hand_shapes,
-                               hand_contact, self_contact, hand_margin)
-    assert not self_pairs and hand_shapes == "fit" and not hand_contact and not self_contact and not hand_margin, \
+                               hand_contact, self_contact, hand_margin, hand_pad)
+    assert not self_pairs and hand_shapes == "fit" and not hand_contact and not self_contact and not hand_margin and not hand_pad, \
         "self_pairs, hand_shapes, hand_contact, self_contact: the Sharpa hand only"
     root = ET.parse(HAND_XML).getroot()
     comp = root.find("compiler")
@@ -490,7 +490,7 @@ def sharpa_self_pairs(mode):
 def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, kv_lin, kp_rot, kv_rot, lin_range,
                     rot_range, obj_first, shape, half_y, half_z, arm, arm_x, arm_z, cone, obj_solimp, arm_table, visual,
                     p2p=None, nativeccd=False, self_pairs="", self_margin=0.0, hand_shapes="fit", hand_contact="",
-                    self_contact="", hand_margin=0.0):
+                    self_contact="", hand_margin=0.0, hand_pad=0.0):
     meta = json.loads(SHARPA_META.read_text())
     root = ET.parse(SHARPA_XML).getroot()
     comp = root.find("compiler")
@@ -560,6 +560,23 @@ def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, 
             for k in list(d):
                 if k.tag == "default" and k.get("class") == "sharpa_self":
                     d.remove(k)
+    if hand_pad > 0:            # the hand's contacts with the object and the table by copies of the enclosing shapes
+        assert enc, "hand_pad needs hand_shapes=enclose"    # hand_pad (m) larger all round (<body>_w); the explicit self
+        for body in hand.iter("body"):                      # pairs keep <body>_e, which then touch nothing else
+            for g in list(body.findall("geom")):
+                if g.get("class") != "sharpa_enclose":
+                    continue
+                w = ET.Element("geom", dict(g.attrib))
+                w.set("name", g.get("name")[:-2] + "_w")
+                sz = [float(x) for x in g.get("size").split()]
+                if g.get("type") == "box":
+                    sz = [x + hand_pad for x in sz]
+                else:
+                    assert g.get("type") in ("capsule", "sphere"), g.get("type")
+                    sz[0] += hand_pad
+                w.set("size", " ".join(f"{x:.6g}" for x in sz))
+                g.attrib.update(contype="0", conaffinity="0", group="4")
+                body.insert(list(body).index(g) + 1, w)
     if hand_margin > 0:         # the hand's contacts with the object and the table start hand_margin (m) before touch: the
         for g in hand.iter("geom"):     # soft contact's give happens in that gap, not in the shapes (that enclose the meshes)
             if g.get("contype") == "1":

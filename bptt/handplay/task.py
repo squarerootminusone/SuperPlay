@@ -275,6 +275,9 @@ class HandplayConfig(BenchConfig):
     obj_solref: str = opt("", "solref of every contact of the object (with priority 1, like obj_solimp), e.g. "
                           "'0.0134,1': time constant (s, at least 2 physics substeps) and damping ratio (empty: the "
                           "model's, 0.02 and 1)", bitwise=True)
+    hand_pad: float = opt(0.0, "Sharpa: the hand's contacts with the object and the table by its enclosing shapes this much "
+                          "(m) larger all round (<body>_w; the self pairs keep the unpadded ones), so that a contact's give "
+                          "under load stays outside the visible meshes (needs hand_shapes=enclose)", min=0, bitwise=True)
     hand_margin: float = opt(0.0, "Sharpa: contact margin (m) of the hand's contacts with the object and the table: the push "
                              "starts this far before touch, so a contact's give under load stays in the gap (0: none; needs "
                              "NablaEngine m15 with feat/margin-planebox; 18 Dec: there it disagrees with MuJoCo C by up to 49 mm after one "
