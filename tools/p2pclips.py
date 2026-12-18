@@ -158,7 +158,7 @@ if args.contacts:
           f"+ table {tab_p}); first sensors {list(v_obj.sensor_paths[:2])}", flush=True)
     pdt = float(env.physics_dt)
     NL, NS = len(lnames), len(o_env)
-    CON, SUB, NET = [], [], []
+    CON, SUB, NET, PTD = [], [], [], []
     DUMP = dict(sub_nf=[], sub_fm=[], sub_k=[], vel=[], avel=[], elen=[])
     cmask = np.array([e_ < args.contacts for e_ in o_env])
     SMAX = int(np.nonzero(cmask)[0].max()) + 1         # sensors are in env order: the first SMAX hold envs < contacts
@@ -167,12 +167,15 @@ if args.contacts:
         """One physics substep: per (object, link or table) pair of envs < args.contacts, the sum of fn x normal (the force
         on the object: on a resting tool it points up and equals m g), the sum of the friction forces, the fn-weighted
         contact point, the smallest separation and the contact count."""
+        # copy the contact data before asking for the friction data: PhysX writes the friction anchors' points into the
+        # buffer the contact points came in
         f, pt, nrm, sep, cnt, st = v_obj.get_contact_data(pdt)
-        ff, _fp, fcnt, fst = v_obj.get_friction_data(pdt)
-        cnt, st, fcnt, fst = (x[:SMAX].cpu().numpy() for x in (cnt, st, fcnt, fst))   # sensors of the first envs only
-        e1 = int((st + cnt).max()) if cnt.size else 0                                 # and the buffer prefix they use
-        fe1 = int((fst + fcnt).max()) if fcnt.size else 0
+        cnt, st = cnt[:SMAX].cpu().numpy(), st[:SMAX].cpu().numpy()     # sensors of the first envs only
+        e1 = int((st + cnt).max()) if cnt.size else 0                     # and the buffer prefix they use
         f, pt, nrm, sep = (x[:e1].cpu().numpy() for x in (f, pt, nrm, sep))
+        ff, _fp, fcnt, fst = v_obj.get_friction_data(pdt)
+        fcnt, fst = fcnt[:SMAX].cpu().numpy(), fst[:SMAX].cpu().numpy()
+        fe1 = int((fst + fcnt).max()) if fcnt.size else 0
         ff = ff[:fe1].cpu().numpy()
         out = np.zeros((NS, NL + 1, 10), np.float64)      # Fn 3, friction 3, sum |fn| p 3 ... (point weights below)
         W = np.zeros((NS, NL + 1)); SEP = np.full((NS, NL + 1), np.inf); N = np.zeros((NS, NL + 1))
@@ -285,6 +288,9 @@ for k in range(args.steps):
             nets = np.mean(NET, 0); NET.clear()
         R_ = control_rows()
         CON.append(R_)
+        if len(R_):                                      # every pair's point on its own env's object (tools < 0.4 m)
+            wp = env.object.data.root_pos_w.cpu().numpy()
+            PTD.append(np.linalg.norm(R_[:, 3:6] - wp[R_[:, 0].astype(int)], axis=-1))
         if args.probe:                                   # the force PhysX reports against the one the motion asks for
             vel = env.object.data.root_lin_vel_w.cpu().numpy()
             DUMP["vel"].append(vel.copy()); DUMP["avel"].append(env.object.data.root_ang_vel_w.cpu().numpy())
@@ -314,6 +320,10 @@ for k in range(args.steps):
             np.savez_compressed(out / "probe_forces.npz", masses=masses, env=np.array(o_env), dt=dt, pdt=pdt,
                                 v0=PV0, **{k_: np.array(v_) for k_, v_ in DUMP.items()})
             print("PROBE_DONE", flush=True); sys.stdout.flush(); os._exit(0)
+if CON is not None:
+    d_ = np.concatenate(PTD) if PTD else np.zeros(1)
+    print(f"CONTACT_POINTS distance to their own object: median {np.median(d_):.3f} m, max {d_.max():.3f} m, "
+          f"share beyond 0.4 m {np.mean(d_ > 0.4):.4f}", flush=True)
 rec = {key: torch.stack(v).cpu() for key, v in rec.items()}
 fall, tout = rec["fall"].numpy(), rec["timeout"].numpy()
 L = int(round(args.seconds / dt))

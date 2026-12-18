@@ -13,7 +13,7 @@ srun --overlap --ntasks=1 --cpus-per-task=72 --cpu-bind=none --environment=$R/en
   env CUDA_VISIBLE_DEVICES=0 timeout -s KILL 1300 /isaac-sim/python.sh -u $C/tools/p2pclips.py \
   --out $O --mode first --tol 0.02 --seconds 20 --assets-per-type 100 --checkpoint $R/upstream/pretrained_policy/model.pth $ARGS \
   > $O/clips.log 2>&1 < /dev/null
-echo "ISAAC rc=$? $(grep -a '^EPISODES\|^ROLLOUT\|^ALL_DONE\|^CONTACT_VIEW\|^PROBE' $O/clips.log | cut -c1-400)"
+echo "ISAAC rc=$? $(grep -a '^EPISODES\|^ROLLOUT\|^ALL_DONE\|^CONTACT\|^PROBE' $O/clips.log | cut -c1-400)"
 grep -a -A12 Traceback $O/clips.log | head -30
 if [ -z "${PROBE:-}" ]; then
   srun --overlap --ntasks=1 --cpu-bind=none $UE bash -c "
