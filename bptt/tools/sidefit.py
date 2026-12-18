@@ -23,6 +23,7 @@ import selfgeom  # noqa: E402
 F = ("index", "middle", "ring", "pinky")
 PH = ("PP", "MP", "DP")
 L = lambda f, p: f"left_{f}_{p}"
+HULLS = (0, 64, 32)                                    # maxhullvert of the hull candidates (0: the full hull)
 
 
 def fm(x):
@@ -42,8 +43,18 @@ def main():
         for p in PH:
             fits[(L(f, p), "b")] = selfgeom.fit(selfgeom.body_verts(m0, bid(L(f, p))), "box", 102)
     fits[("left_pinky_MCP_VL", "e")] = selfgeom.fit(selfgeom.body_verts(m0, bid("left_pinky_MCP_VL")), "capsule", 102)
+    HB = [L(f, p) for f in F for p in PH] + ["left_pinky_MCP_VL", "left_hand_C_MC"]
     root = ET.fromstring(xml)
+    asset = root.find("asset")
+    for b in HB:                                       # convex hulls of each link's visual meshes (vertex-only meshes)
+        V = selfgeom.body_verts(m0, bid(b))
+        for nv in HULLS:
+            ET.SubElement(asset, "mesh", name=f"{b}_hm{nv}", vertex=fm(V), **({"maxhullvert": str(nv)} if nv else {}))
     for el in root.iter("body"):
+        if el.get("name") in HB:
+            for nv in HULLS:
+                ET.SubElement(el, "geom", name=f"{el.get('name')}_h{nv}", type="mesh", mesh=f"{el.get('name')}_hm{nv}",
+                              contype="0", conaffinity="0", group="5", mass="0")
         for (b, k), s in fits.items():
             if el.get("name") == b:
                 at = dict(name=f"{b}_{k}", type=s["type"], size=fm(s["size"]), contype="0", conaffinity="0", group="5",
@@ -60,7 +71,8 @@ def main():
     for g in range(m.ngeom):
         if m.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH:
             b = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, m.geom_bodyid[g])
-            if mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_MESH, m.geom_dataid[g]) != "sharpa_mount":
+            mn = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_MESH, m.geom_dataid[g])
+            if mn != "sharpa_mount" and "_hm" not in mn:
                 meshes.setdefault(b, []).append(g)
     cands = {}                                         # name: (body1, body2, geom1, geom2)
     for f1, f2 in (("index", "middle"), ("middle", "ring"), ("ring", "pinky")):
@@ -68,7 +80,15 @@ def main():
             b1, b2 = L(f1, p1), L(f2, p2)
             cands[f"{f1}_{p1}/{f2}_{p2} box"] = (b1, b2, gid(b1 + "_b"), gid(b2 + "_b"))
             cands[f"{f1}_{p1}/{f2}_{p2} cur"] = (b1, b2, gid(b1 + "_c"), gid(b2 + "_c"))
+            for nv in HULLS:
+                cands[f"{f1}_{p1}/{f2}_{p2} hull{nv}"] = (b1, b2, gid(b1 + f"_h{nv}"), gid(b2 + f"_h{nv}"))
     cands["palm/pinky_MCP_VL enc"] = ("left_hand_C_MC", "left_pinky_MCP_VL", gid("left_hand_C_MC_e"), gid("left_pinky_MCP_VL_e"))
+    for nv in HULLS:
+        cands[f"palm/pinky_MCP_VL hull{nv}"] = ("left_hand_C_MC", "left_pinky_MCP_VL", gid(f"left_hand_C_MC_h{nv}"),
+                                               gid(f"left_pinky_MCP_VL_h{nv}"))
+    for nv in HULLS:
+        print("hull", nv, "vertices", {b.replace("left_", ""): int(m.mesh_graph[m.mesh_graphadr[mujoco.mj_name2id(
+            m, mujoco.mjtObj.mjOBJ_MESH, f"{b}_hm{nv}")]]) for b in ("left_index_PP", "left_index_DP", "left_hand_C_MC")})
     fr = np.zeros(6)
     DMAX = 0.003                                       # distances reported up to 3 mm (beyond: 3 mm)
     gd = lambda g1, g2: mujoco.mj_geomDistance(m, d, g1, g2, DMAX, fr)
@@ -126,6 +146,15 @@ def main():
             rows.append((k, rest[k], v["mesh_ov"], v["caught"], v["false_touch"],
                          round(max(v["depth_when_ov"]), 2) if v["depth_when_ov"] else 0))
     rows.sort(key=lambda r: -r[2])
+    kinds = sorted({k.split()[-1] for k in cands})
+    for kd in kinds:
+        ks = [k for k in cands if k.endswith(" " + kd)]
+        if not ks:
+            continue
+        ov = sum(st[k]["mesh_ov"] for k in ks)
+        print(f"KIND {kd:8s} pairs {len(ks):3d} touching at rest {sum(min(rest[k]['zero'], rest[k]['start']) <= 0 for k in ks):3d} "
+              f"(min {min(min(rest[k]['zero'], rest[k]['start']) for k in ks):.2f} mm) | mesh overlaps {ov} caught "
+              f"{sum(st[k]['caught'] for k in ks)} | touch with meshes >1 mm apart {sum(st[k]['false_touch'] for k in ks)}")
     print("frames", nfr)
     for r in rows:
         print(f"{r[0]:28s} rest(zero/start; mesh) {r[1]['zero']:6.2f}/{r[1]['start']:6.2f}; {r[1]['zero_mesh']:6.2f}/{r[1]['start_mesh']:6.2f} "
