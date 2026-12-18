@@ -51,6 +51,9 @@ def main():
                 at.update(dict(pos=fm(s["pos"]), quat=fm(s["quat"])) if s["type"] == "box" else dict(fromto=fm(s["fromto"])))
                 ET.SubElement(el, "geom", **at)
     m = mujoco.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"))
+    # distances near zero: native CCD (the scene turns it off for the engine's build; libccd's MPR would measure hulls
+    # inflated by distmax) and a small distmax (the box colliders report distmax beyond their margin)
+    m.opt.disableflags &= ~int(mujoco.mjtDisableBit.mjDSBL_NATIVECCD)
     d = mujoco.MjData(m)
     gid = lambda n: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, n)
     meshes = {}
@@ -66,11 +69,10 @@ def main():
             cands[f"{f1}_{p1}/{f2}_{p2} box"] = (b1, b2, gid(b1 + "_b"), gid(b2 + "_b"))
             cands[f"{f1}_{p1}/{f2}_{p2} cur"] = (b1, b2, gid(b1 + "_c"), gid(b2 + "_c"))
     cands["palm/pinky_MCP_VL enc"] = ("left_hand_C_MC", "left_pinky_MCP_VL", gid("left_hand_C_MC_e"), gid("left_pinky_MCP_VL_e"))
-    cands["pinky_MC/pinky_MCP_VL"] = None                # parent and child: never a pair
-    del cands["pinky_MC/pinky_MCP_VL"]
     fr = np.zeros(6)
-    gd = lambda g1, g2: mujoco.mj_geomDistance(m, d, g1, g2, 0.05, fr)
-    md = lambda b1, b2: min(mujoco.mj_geomDistance(m, d, x, y, 0.05, fr) for x in meshes[b1] for y in meshes[b2])
+    DMAX = 0.003                                       # distances reported up to 3 mm (beyond: 3 mm)
+    gd = lambda g1, g2: mujoco.mj_geomDistance(m, d, g1, g2, DMAX, fr)
+    md = lambda b1, b2: min(mujoco.mj_geomDistance(m, d, x, y, DMAX, fr) for x in meshes[b1] for y in meshes[b2])
     hand_j = [j for j in range(m.njnt) if mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_JOINT, j).startswith("left_")]
     rest = {}
     for pose in ("zero", "start"):
@@ -91,7 +93,6 @@ def main():
     rec = Path(a.rec)
     Q = np.load(rec / "record.npz")["qpos"]
     rj = json.loads((rec / "record.json").read_text())
-    mr = mujoco.MjModel.from_xml_string(Path(rec / "model_e0.mjb").read_bytes()) if False else None
     from nablapo.config import resolve
     from handplay.env import HandPlay
     cfg = resolve(Path(rj["run"]) / "config.resolved.toml").config
@@ -110,7 +111,7 @@ def main():
             nfr += 1
             for k, (b1, b2, g1, g2) in cands.items():
                 s_ = gd(g1, g2)
-                if s_ > 0.02:
+                if s_ >= DMAX:
                     continue
                 mdist = md(b1, b2)
                 if mdist < -5e-4:
