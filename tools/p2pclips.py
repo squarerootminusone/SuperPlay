@@ -45,6 +45,8 @@ p.add_argument("--checkpoint", default="pretrained_policy/model.pth")
 p.add_argument("--mode", choices=("failures", "episodes", "first"), default="failures")
 p.add_argument("--tol", type=float, default=0.0, help="pin the goal tolerance (m); 0 keeps the config's")
 p.add_argument("--contacts", type=int, default=0, help="record PhysX contacts of the first this many envs")
+p.add_argument("--per-type", type=int, default=0, help="--mode first: the first this many envs of each tool type, in "
+               "order, instead of the first CLIPS (with --contacts: contacts of these envs only)")
 p.add_argument("--probe-map", action="store_true", help="with --contacts: check PhysX's sensor and filter order "
                "against the objects' positions after a few steps, then stop")
 p.add_argument("--probe", action="store_true", help="with --contacts: print the contact views and the first frames' "
@@ -127,6 +129,13 @@ def pose(obj):
 
 
 corners, tool = env._object_collision_corners, [Path(env._object_urdf_paths[int(i)]).stem for i in env._object_asset_index_per_env]
+TYPES = ("hammer", "screwdriver", "marker", "spatula", "eraser", "brush")
+PICK = None
+if args.per_type:                                     # the first K envs of each type, in env order
+    ttype = [next((t for t in TYPES if t in x), "") for x in tool]
+    PICK = sorted(sum([[e for e in range(n) if ttype[e] == t][:args.per_type] for t in TYPES], []))
+    print("PER_TYPE", {t: [e for e in PICK if ttype[e] == t] for t in TYPES}, flush=True)
+CENV = set(PICK) if PICK is not None else set(range(args.contacts))
 from isaacsimenvs.tasks.play.utils.goal_table_clearance import _rotate  # noqa: E402
 J2 = [i for i, b in enumerate(env.robot.body_names) if b.endswith("link_2")][0]
 rec = dict(q=[], op=[], gp=[], tp=[], fall=[], timeout=[], succ=[], low=[], far=[])
@@ -160,7 +169,7 @@ if args.contacts:
     NL, NS = len(lnames), len(o_env)
     CON, SUB, NET, PTD = [], [], [], []
     DUMP = dict(sub_nf=[], sub_fm=[], sub_k=[], vel=[], avel=[], elen=[])
-    cmask = np.array([e_ < args.contacts for e_ in o_env])
+    cmask = np.array([e_ in CENV for e_ in o_env])
     SMAX = int(np.nonzero(cmask)[0].max()) + 1         # sensors are in env order: the first SMAX hold envs < contacts
 
     def grab():
@@ -370,7 +379,7 @@ if args.mode in ("episodes", "first"):
             if ev["kind"] == kind and ev["env"] not in used:
                 picked.append(ev); used.add(ev["env"]); break
     if args.mode == "first":
-        picked = [dict(ev, tool=tool[ev["env"]]) for ev in events[:args.clips]]
+        picked = [dict(ev, tool=tool[ev["env"]]) for ev in (events[:args.clips] if PICK is None else [events[e] for e in PICK])]
         used = {ev["env"] for ev in picked}
     for ev in events:                                  # (fill up if some kinds are missing)
         if len(picked) >= args.clips:
@@ -448,7 +457,7 @@ for c, ev in enumerate(picked):
     fr = np.arange(ev["start"], ev["end"] + 1, 2)
     for key in ("q", "op", "gp", "tp", "bp", "succ"):
         arrays[f"c{c}_{key}"] = rec[key][fr, e].numpy()
-    if CON is not None and e < args.contacts:
+    if CON is not None and e in CENV:
         rows = [CON[t][CON[t][:, 0] == e][:, 1:] for t in fr]
         arrays[f"c{c}_cstart"] = np.cumsum([0] + [len(x) for x in rows]).astype(np.int32)
         arrays[f"c{c}_con"] = np.concatenate(rows).astype(np.float32) if rows else np.zeros((0, 15), np.float32)
