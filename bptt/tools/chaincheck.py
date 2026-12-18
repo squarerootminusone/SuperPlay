@@ -13,7 +13,7 @@ from nablapo.core.trainer import jax_setup
 from nablapo.tasks import registry
 
 jax_setup()
-cfg = resolve(sys.argv[1], ["task.p2p_tol0=1.0", "task.reward_kp=goal", "task.p2p_rot_tol=0"]).config.task   # goal-test keypoints; no angle limit, so random actions reach goals
+cfg = resolve(sys.argv[1], ["task.p2p_tol0=1.0", "task.reward_kp=goal", "task.p2p_rot_tol=0", "task.w_far=2.0"]).config.task   # goal-test keypoints; no angle limit, so random actions reach goals
 from handplay.env import P2P_VOL_HI, P2P_VOL_LO
 env = registry.get(cfg.family)(cfg).build({"batch_sizes": (64,)}).env
 tk, sp = env.task, env.task.spec

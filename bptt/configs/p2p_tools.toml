@@ -28,6 +28,9 @@
 # Since 18 Dec (Paul): arm targets move at up to 0.5 rad/s on every joint (d_arm 0.01; before the fitted arm_d above).
 # Round smn on p2p_tools_noisy.toml, m17, seed 0, goals per episode after update 8,000: 0.5 rad/s 12.9, 1.0 rad/s 11.5,
 # fitted x 1.3 10.8, fitted 10.2 (real tool masses: 10.1, 9.7, 9.8, 7.7). Without the noise 1.0 rad/s led (round sm).
+# Since 19 Dec (Paul): no bonus and no far term (w_bonus = 0, w_far = 0); the reward is reach, lift, goal, near and the
+# costs. Round rcut on p2p_tools_noisy.toml, 1 h, seed 0: training eval 21.7 against 17.9 and 17.1 with both, 33.8 goals
+# over 120 s against 21.9 and 24.1, falls per attempt 1.1% against 2.5 and 1.8%; without the bonus alone 16.0.
 # bptt.toml plus timing/nabla_runs.sh's settings. Before: delta, 0.02, menagerie, 0, 0, positive, 1.0.
 techniques = []
 
@@ -71,7 +74,8 @@ p2p_rot_tol = 15.0
 obj_kp_reward = "fixed"
 reward_kp = "sphere12"
 episode_s = 120.0
-w_far = 2.0
+w_far = 0.0  # since 19 Dec; before 2.0 (a slope of 2 per metre within 60 cm)
+w_bonus = 0.0  # since 19 Dec; before 1.5 (within about 2 cm)
 w_near = 30.0
 
 [learner]
