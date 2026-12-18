@@ -157,6 +157,7 @@ if args.contacts:
     pdt = float(env.physics_dt)
     NL, NS = len(lnames), len(o_env)
     CON, SUB, NET = [], [], []
+    DUMP = dict(sub_nf=[], sub_fm=[], sub_k=[], vel=[], avel=[], elen=[])
     cmask = np.array([e_ < args.contacts for e_ in o_env])
 
     def grab():
@@ -181,6 +182,9 @@ if args.contacts:
         SUB.append((out, W, SEP, N))
         if args.probe:
             NET.append(v_obj.get_net_contact_forces(pdt).cpu().numpy())
+            DUMP["sub_nf"].append(out[:, :, 0:6].astype(np.float32))
+            DUMP["sub_fm"].append(v_obj.get_contact_force_matrix(pdt).cpu().numpy())
+            DUMP["sub_k"].append(len(CON))
 
     def control_rows():
         """The substeps of the last control step averaged: rows env, link (-1 the table), partner (0 a link on the object,
@@ -205,6 +209,7 @@ if args.contacts:
     env.sim.step = _hooked
     masses = env.object.root_physx_view.get_masses().cpu().numpy().reshape(NS, -1).sum(-1)
     PV, ERR = env.object.data.root_lin_vel_w.cpu().numpy().copy(), []
+    PV0 = PV.copy()
 for k in range(args.steps):
     action = player.get_action(obs, is_deterministic=True)
     obs, _r, _d, _i = player.env_step(wrapped, action)
@@ -227,6 +232,8 @@ for k in range(args.steps):
         CON.append(R_)
         if args.probe:                                   # the force PhysX reports against the one the motion asks for
             vel = env.object.data.root_lin_vel_w.cpu().numpy()
+            DUMP["vel"].append(vel.copy()); DUMP["avel"].append(env.object.data.root_ang_vel_w.cpu().numpy())
+            DUMP["elen"].append(env.episode_length_buf.cpu().numpy().copy())
             reset = env.episode_length_buf.cpu().numpy() <= 1
             for si in np.nonzero(cmask)[0]:
                 e_ = o_env[si]
@@ -249,6 +256,8 @@ for k in range(args.steps):
                     print(f"PROBE_SUM {nm}: {int(m_.sum())} env-steps, |m(a-g)| median {np.median(E[m_, 1]):.2f} N; error of "
                           f"normal+friction median {np.median(E[m_, 2]):.3f} N p90 {np.percentile(E[m_, 2], 90):.3f}; "
                           f"of PhysX net (normal only) median {np.median(E[m_, 3]):.3f}; of normal only median {np.median(E[m_, 4]):.3f}", flush=True)
+            np.savez_compressed(out / "probe_forces.npz", masses=masses, env=np.array(o_env), dt=dt, pdt=pdt,
+                                v0=PV0, **{k_: np.array(v_) for k_, v_ in DUMP.items()})
             print("PROBE_DONE", flush=True); sys.stdout.flush(); os._exit(0)
 rec = {key: torch.stack(v).cpu() for key, v in rec.items()}
 fall, tout = rec["fall"].numpy(), rec["timeout"].numpy()
