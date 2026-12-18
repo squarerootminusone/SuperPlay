@@ -52,6 +52,12 @@ elif [ "${SET:-1}" = 6 ]; then   # SET=6: bisect the Sharpa model (scene.py HP_S
   ( MOD=noforce run 1 m_noforce $G; MOD=armature=0.005 run 1 m_arm005 $G ) &
   ( MOD=damping=0.05 run 2 m_damp $G; MOD=euler run 2 m_euler $G ) &
   ( MOD=nokv,euler run 3 m_nokv_euler $G; MOD=nokv,noforce,armature=0.005,damping=0.05 run 3 m_all $G ) &
+elif [ "${SET:-1}" = 7 ]; then   # SET=7: the engine adjoint's clamp_kv (0, the default: keeps -kv lambda at the forcerange)
+  G="--cube --hand sharpa --per 8 --steps 60 --grad 32 --grad_free --grad_dirs acted"
+  run 0 ck1_float $G --boxdims 0.03,0.01,0.025 --clamp_kv 1 &
+  run 1 ck1_arm $G --boxdims 0.03,0.01,0.025 --arm --table p2p --clamp_kv 1 &
+  run 2 ck1_lp05 $G --lpeg 0.0005 --arm --table p2p --clamp_kv 1 &
+  run 3 ck0_float $G --boxdims 0.03,0.01,0.025 --clamp_kv 0 &
 fi
 wait
 echo "GRADIAG_DONE $(date +%T)"

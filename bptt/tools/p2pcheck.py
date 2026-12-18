@@ -85,6 +85,8 @@ def main():
     ap.add_argument("--reseat", type=int, default=10, help="with --lpeg: every this many steps the peg is put in the hole "
                     "(offset up to 1.2 x the clearance, tilted up to 4 deg, up to 5 mm high; every other time 5 mm "
                     "above the socket's top instead), at rest; MuJoCo drives it in between")
+    ap.add_argument("--clamp_kv", type=int, default=-1, help="the engine adjoint's clamp_kv (0: MuJoCo Warp's, keeps "
+                    "-kv lambda on a dof whose actuator force is clamped; 1: drops it, exact; -1: the engine's default)")
     ap.add_argument("--grad_dirs", default="all", choices=("all", "acted", "unacted"), help="gradient directions only "
                     "along the controls the policy moves (dscale > 0: acted) or only the others (the Sharpa's pad servo)")
     ap.add_argument("--iters", type=int, default=50, help="solver iterations of both simulators (engine and MuJoCo)")
@@ -213,9 +215,11 @@ def main():
     warm0 = jnp.zeros(ts.warm.shape, RD)
     fr = jnp.ones((B,), RD)
 
+    ckw = {} if a.clamp_kv < 0 else {"clamp_kv": a.clamp_kv}
+
     @jax.jit
     def eng(qq, vv, uu):
-        q1, v1, _w, ctab = tk._ffi.step(qq, vv, warm0, uu, fr, com, iterations=a.iters, substeps=n_sub, contacts=True)
+        q1, v1, _w, ctab = tk._ffi.step(qq, vv, warm0, uu, fr, com, iterations=a.iters, substeps=n_sub, contacts=True, **ckw)
         con = tk._ffi.contact_table(ctab)
         return q1, v1, jnp.sum(con["valid"], -1), con["pair"], con["dist"], con["pos"]
 
@@ -422,7 +426,7 @@ def main():
                 return jnp.sum(q1[i] * wq) + jnp.sum(v1[i] * wv)
 
             def _step(U):
-                out = tk._ffi.step(Q, V, warm0, U, fr, com, iterations=a.iters, substeps=n_sub)
+                out = tk._ffi.step(Q, V, warm0, U, fr, com, iterations=a.iters, substeps=n_sub, **ckw)
                 return out[0], out[1]
             u0 = jnp.asarray(uu, RD)
             g = np.asarray(jax.jit(jax.grad(f))(u0), np.float64)
