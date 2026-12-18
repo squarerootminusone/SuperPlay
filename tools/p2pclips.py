@@ -159,13 +159,19 @@ if args.contacts:
     CON, SUB, NET = [], [], []
     DUMP = dict(sub_nf=[], sub_fm=[], sub_k=[], vel=[], avel=[], elen=[])
     cmask = np.array([e_ < args.contacts for e_ in o_env])
+    SMAX = int(np.nonzero(cmask)[0].max()) + 1         # sensors are in env order: the first SMAX hold envs < contacts
 
     def grab():
         """One physics substep: per (object, link or table) pair of envs < args.contacts, the sum of fn x normal (the force
         on the object: on a resting tool it points up and equals m g), the sum of the friction forces, the fn-weighted
         contact point, the smallest separation and the contact count."""
-        f, pt, nrm, sep, cnt, st = (x.cpu().numpy() for x in v_obj.get_contact_data(pdt))
-        ff, _fp, fcnt, fst = (x.cpu().numpy() for x in v_obj.get_friction_data(pdt))
+        f, pt, nrm, sep, cnt, st = v_obj.get_contact_data(pdt)
+        ff, _fp, fcnt, fst = v_obj.get_friction_data(pdt)
+        cnt, st, fcnt, fst = (x[:SMAX].cpu().numpy() for x in (cnt, st, fcnt, fst))   # sensors of the first envs only
+        e1 = int((st + cnt).max()) if cnt.size else 0                                 # and the buffer prefix they use
+        fe1 = int((fst + fcnt).max()) if fcnt.size else 0
+        f, pt, nrm, sep = (x[:e1].cpu().numpy() for x in (f, pt, nrm, sep))
+        ff = ff[:fe1].cpu().numpy()
         out = np.zeros((NS, NL + 1, 10), np.float64)      # Fn 3, friction 3, sum |fn| p 3 ... (point weights below)
         W = np.zeros((NS, NL + 1)); SEP = np.full((NS, NL + 1), np.inf); N = np.zeros((NS, NL + 1))
         for si in np.nonzero(cmask)[0]:
