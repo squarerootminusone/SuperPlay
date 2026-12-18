@@ -7,7 +7,7 @@
 # Scores of the 1 h reward-variant runs (var_a/b/c.txt): training eval (mean of the last 10 evaluations), first 20 s of the
 # 256 recorded starts (stat56.py), and the missing turn's axis at stalls (stallaxis.py).
 R2=/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214; C=$R2/${CODE:?}; Q=$R2/runs/absabl_rec
-N="v1_base_s0 v1_base_s1 v1_rot_s0 v1_rot_s1 v1_nearrot_s0 v1_nearrot_s1 v1_sph6_s0 v1_sph6_s1 v1_sph12_s0 v1_sph12_s1"
+N="${NAMES:-v1_base_s0 v1_base_s1 v1_rot_s0 v1_rot_s1 v1_nearrot_s0 v1_nearrot_s1 v1_sph6_s0 v1_sph6_s1 v1_sph12_s0 v1_sph12_s1}"
 UE="uenv --repo /iopsstor/scratch/cscs/wkim/.uenv-images run pytorch/v2.9.1:v2 --view=default --"
 for n in $N; do python3 - $R2/runs/absabl/$n <<'PY'
 import json, sys, os
