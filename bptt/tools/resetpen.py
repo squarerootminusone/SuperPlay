@@ -48,7 +48,7 @@ def prep(m):
     bn = lambda g: mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, m.geom_bodyid[g])
     hand = np.array([bn(g).startswith("left_") for g in range(m.ngeom)])
     mesh = (m.geom_type == mujoco.mjtGeom.mjGEOM_MESH) & np.array(
-        [m.geom_dataid[g] < 0 or mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_MESH, m.geom_dataid[g]) != "sharpa_mount"
+        [m.geom_dataid[g] < 0 or mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_MESH, m.geom_dataid[g]) not in ("sharpa_mount",) and not mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_MESH, m.geom_dataid[g]).endswith("_hull")
          for g in range(m.ngeom)])
     shape = hand & ~(m.geom_type == mujoco.mjtGeom.mjGEOM_MESH) & (m.geom_contype > 0)
     world = np.zeros(m.ngeom, bool)
