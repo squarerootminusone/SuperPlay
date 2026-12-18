@@ -57,7 +57,7 @@ class PyrAnchors:
         for i in range(d.ncon):
             c = d.contact[i]
             a = c.efc_address
-            if a < 0 or c.dim != 3:
+            if a < 0 or c.dim not in (3, 4) or (pyr and c.dim != 3):
                 continue
             b1 = m.geom_bodyid[c.geom1]
             q1 = d.xmat[b1].reshape(3, 3).T @ (c.pos - d.xpos[b1])
@@ -66,8 +66,9 @@ class PyrAnchors:
                 if p[0] == c.geom1 and p[1] == c.geom2 and np.linalg.norm(p[3] - q1) < bd:
                     best, bd = j, np.linalg.norm(p[3] - q1)
             s = np.zeros(3) if best is None else self.prev[best][2]
+            th = 0.0 if best is None else self.prev[best][4]   # the spin offset about the normal (condim 4), rad
             if best is not None:
-                self.prev[best] = (-1, -1, s, q1)
+                self.prev[best] = (-1, -1, s, q1, th)
             fr = c.frame.reshape(3, 3)
             n, t = fr[0], fr[1:]
             s = s - n * (s @ n)
@@ -82,7 +83,9 @@ class PyrAnchors:
             else:
                 d.efc_aref[a + 1] -= kk * st[0]
                 d.efc_aref[a + 2] -= kk * st[1]
-            self.cur.append((c.geom1, c.geom2, s, q1, a, kk, t, mu, pyr))
+                if c.dim == 4:                         # the torsional row: its own position term on the spin offset
+                    d.efc_aref[a + 3] -= kk * th
+            self.cur.append((c.geom1, c.geom2, s, q1, a, kk, t, mu, pyr, c.dim, th, float(c.friction[2])))
 
     def after(self, m, d):
         import mujoco
@@ -91,7 +94,7 @@ class PyrAnchors:
         if self.cur:
             mujoco.mj_mulJacVec(m, d, jv, d.qvel)
         nxt, offs = [], []
-        for g1, g2, s, q1, a, kk, t, mu, pyr in self.cur:
+        for g1, g2, s, q1, a, kk, t, mu, pyr, dim, th, mus in self.cur:
             if pyr:
                 vt = np.array([(jv[a + 2 * j] - jv[a + 2 * j + 1]) / (2 * mu[j]) for j in range(2)])
                 f4 = d.efc_force[a:a + 4]
@@ -108,11 +111,21 @@ class PyrAnchors:
                 fn = float(d.efc_force[a])
                 smax = mu[0] * max(fn, 0.0) * d.efc_R[a + 1] / kk if kk > 0 else 0.0
             s = s + h * (vt @ t)
-            ns = np.linalg.norm(s)
-            if self.cap and ns > smax:
-                s = s * (smax / ns) if ns > 0 else s
+            if dim == 4 and not pyr:                   # elliptic condim 4: one cap on the friction vector
+                th = th + h * jv[a + 3]               # (f_t / mu, f_spin / mu_spin) against f_n, the springs' forces
+                if self.cap and kk > 0:
+                    ft = kk * (t @ s) / d.efc_R[a + 1:a + 3]
+                    fs = kk * th / d.efc_R[a + 3]
+                    nrm = float(np.sqrt(np.sum((ft / mu) ** 2) + (fs / mus) ** 2))
+                    if nrm > max(fn, 0.0):
+                        sc = max(fn, 0.0) / nrm
+                        s, th = s * sc, th * sc
+            else:
+                ns = np.linalg.norm(s)
+                if self.cap and ns > smax:
+                    s = s * (smax / ns) if ns > 0 else s
             offs.append(float(np.linalg.norm(s)))
-            nxt.append((g1, g2, s, q1))
+            nxt.append((g1, g2, s, q1, th))
         self.prev = nxt
         return offs
 
