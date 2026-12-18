@@ -47,8 +47,8 @@ class PyrAnchors:
     """Per-contact tangential offsets for the pyramidal cone (or the elliptic, as anchormj), matched across steps by
     geom pair and the nearest contact point in body 1's frame."""
 
-    def __init__(self, k, cap=True):
-        self.k, self.cap, self.prev, self.cur = k, cap, [], []
+    def __init__(self, k, cap=True, rule="formula"):
+        self.k, self.cap, self.rule, self.prev, self.cur = k, cap, rule, [], []
 
     def before(self, m, d):
         import mujoco
@@ -94,8 +94,15 @@ class PyrAnchors:
         for g1, g2, s, q1, a, kk, t, mu, pyr in self.cur:
             if pyr:
                 vt = np.array([(jv[a + 2 * j] - jv[a + 2 * j + 1]) / (2 * mu[j]) for j in range(2)])
-                fn = float(d.efc_force[a:a + 4].sum())
+                f4 = d.efc_force[a:a + 4]
+                fn = float(f4.sum())
                 smax = fn * d.efc_R[a] / (2 * kk * mu[0]) if kk > 0 else 0.0
+                if self.rule == "cone":                # on the cone (an edge of the pair carries no force): the contact
+                    st = t @ s                         # slides; the offset stops growing in that direction
+                    for j in range(2):
+                        if min(f4[2 * j], f4[2 * j + 1]) <= 1e-6 * max(fn, 1e-9) and vt[j] * st[j] > 0:
+                            vt[j] = 0.0
+                    smax = np.inf
             else:
                 vt = jv[a + 1:a + 3]
                 fn = float(d.efc_force[a])
@@ -110,11 +117,11 @@ class PyrAnchors:
         return offs
 
 
-def run(cone, k, press, mu, seconds, noslip=0, ramp=0.5):
+def run(cone, k, press, mu, seconds, noslip=0, ramp=0.5, rule="formula"):
     import mujoco
     m = mujoco.MjModel.from_xml_string(toy_xml(cone, mu, noslip))
     d = mujoco.MjData(m)
-    anc = PyrAnchors(k) if k > 0 else None
+    anc = PyrAnchors(k, rule=rule) if k > 0 else None
     box = m.body("box").id
     zq = m.jnt_qposadr[m.body_jntadr[box]] + 2
     zv = m.jnt_dofadr[m.body_jntadr[box]] + 2
@@ -141,7 +148,7 @@ def run(cone, k, press, mu, seconds, noslip=0, ramp=0.5):
     zs = np.array(zs)
     half = len(zs) // 2
     creep = (zs[half] - zs[-1]) / ((len(zs) - half) * h)
-    return dict(cone=cone, k=k, noslip=noslip, press_N=press, mu=mu, creep_mm_s=round(1e3 * creep, 5),
+    return dict(cone=cone, k=k, rule=rule, noslip=noslip, press_N=press, mu=mu, creep_mm_s=round(1e3 * creep, 5),
                 drop_mm=round(1e3 * (zs[0] - zs[-1]), 4), slip_pull_N=slip_pull,
                 slip_over_limit=round((slip_pull + 0.0) / limit, 3) if slip_pull is not None and limit > 0 else None,
                 limit_N=round(limit, 4), offset_mm_end=round(1e3 * offs[-1], 4) if offs else 0.0)
@@ -157,10 +164,11 @@ def main():
     a = ap.parse_args()
     res = []
     for press in a.press:
-        variants = [("pyramidal", 0.0, 0), ("pyramidal", 0.0, 10), ("elliptic", 0.0, 0)]
-        variants += [("pyramidal", k, 0) for k in a.k] + [("elliptic", k, 0) for k in a.k]
-        for cone, k, ns in variants:
-            r = run(cone, k, press, a.mu, a.seconds, ns)
+        variants = [("pyramidal", 0.0, 0, "formula"), ("pyramidal", 0.0, 10, "formula")]
+        variants += [("pyramidal", k, 0, rl) for k in a.k for rl in ("formula", "cone")]
+        variants += [("elliptic", k, 0, "formula") for k in a.k]
+        for cone, k, ns, rl in variants:
+            r = run(cone, k, press, a.mu, a.seconds, ns, rule=rl)
             print("ANCHOR", json.dumps(r))
             res.append(r)
     json.dump(res, open(a.out, "w"), indent=1)
