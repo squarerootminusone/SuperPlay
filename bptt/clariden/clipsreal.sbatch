@@ -10,5 +10,5 @@ OUT=$R2/runs/clips/$N; PR=/iopsstor/scratch/cscs/paulmist/p2p-pr-20261216/tools;
 UE="uenv --repo /iopsstor/scratch/cscs/wkim/.uenv-images run pytorch/v2.9.1:v2 --view=default --"
 srun --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "
   source $C/bptt/clariden/env-m17.sh && export DK_FP64=0 && cd \$HP_CODE && export PYTHONPATH=$R2/pylib:\$PYTHONPATH
-  python $PR/sub20b.py $R2/runs/absabl_rec/$N $OUT/rep20 20 1000 | tail -3 && python tools/record.py export $OUT/rep20 | tail -2" < /dev/null
+  python tools/epmodels.py $R2/runs/absabl_rec/$N 20 && python $PR/sub20b.py $R2/runs/absabl_rec/$N $OUT/rep20 20 1000 | tail -3 && python tools/record.py export $OUT/rep20 | tail -2" < /dev/null
 echo "CLIPSREAL_DONE $(date +%T)"; ls $OUT/rep20/replay | head -3; du -sh $OUT/rep20/replay
