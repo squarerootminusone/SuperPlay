@@ -486,6 +486,19 @@ class HandPlay(Spec):
             return jnp.mean(action ** 2, -1)
         return jnp.sum(jnp.where(jnp.asarray(c["fabs"]), 0.0, action ** 2), -1) / action.shape[-1]
 
+    def _grip_effort(self, env, c, s2):
+        """Mean over the finger actuators of (kp (target - angle) / force limit)^2: how hard the finger servos push."""
+        if c.get("_grip") is None:
+            m = env.original
+            fm = (np.asarray(c["dscale"]) > 0) & ~np.isin(np.arange(m.nu), c["L"]["base_act"])
+            idx = np.nonzero(fm)[0]
+            lim = np.where(m.actuator_forcelimited[idx], np.abs(m.actuator_forcerange[idx]).max(-1), 1.0)
+            c["_grip"] = (idx, (m.actuator_gainprm[idx, 0] / lim).astype(np.float32))
+        idx, k = c["_grip"]
+        q = s2.qpos @ jnp.asarray(c["read"]).T
+        e = (s2.aux["tgt"] - q)[:, jnp.asarray(idx)] * jnp.asarray(k)
+        return jnp.mean(e * e, -1)
+
     def _speed_cost(self, c, s2):
         """Play2Perfect's joint-speed penalty (its reward_utils.action_penalty: an L1 norm of the joint velocities),
         with the corner at zero rounded (quadratic below 0.05 rad/s) so that its slope is defined at rest."""
@@ -832,12 +845,15 @@ class HandPlay(Spec):
                 if cfg.socket_pre > 0 else jnp.ones_like(rest)
         else:
             lift = jnp.clip((op[:, 2] - rest) / (gz - rest), 0.0, 1.0)
-        terms = {"reach": cfg.w_reach * (1.0 - jnp.tanh(d_reach / 0.08)), "lift": cfg.w_lift * lift,
+        reach_w = cfg.w_reach * (1.0 - (1.0 - cfg.reach_hold) * jax.lax.stop_gradient(lift))
+        terms = {"reach": reach_w * (1.0 - jnp.tanh(d_reach / 0.08)), "lift": cfg.w_lift * lift,
                  "goal": cfg.w_goal * (1.0 - jnp.tanh(d_r / 0.10)),
                  "bonus": cfg.w_bonus * jnp.exp(-(d_r / 0.02) ** 2),
                  "act": -cfg.w_act * self._act_cost(c, action) - self._speed_cost(c, s2)}
         if cfg.w_far > 0:
             terms["far"] = cfg.w_far * jnp.maximum(0.6 - d_r, 0.0)
+        if cfg.w_grip > 0:
+            terms["grip"] = -cfg.w_grip * self._grip_effort(env, c, s2)
         if cfg.goals == "socket":
             terms["stage"] = cfg.w_stage * s2.aux["stage"]
         if cfg.w_rot > 0:                              # the angle to the goal, smooth at zero: sin(angle / 2) from the matrices
@@ -917,7 +933,18 @@ class HandTask(EngineTask):
         if not c["fabs"].any():
             return delta
         k = self.spec.cfg.finger_ema                   # a convex mix of two points of the range: no clip, no flat part
-        return jnp.where(jnp.asarray(c["fabs"]), k * (lo + 0.5 * (a + 1.0) * (hi - lo)) + (1.0 - k) * tgt, delta)
+        out = jnp.where(jnp.asarray(c["fabs"]), k * (lo + 0.5 * (a + 1.0) * (hi - lo)) + (1.0 - k) * tgt, delta)
+        return self._finger_cap(c, state, out)
+
+    def _finger_cap(self, c, state, t):
+        """task.finger_cap_deg: finger servo targets kept within the cap of their joints' angles."""
+        cap = self.spec.cfg.finger_cap_deg
+        if cap <= 0:
+            return t
+        q = state.qpos @ jnp.asarray(c["read"]).T
+        fm = jnp.asarray((np.asarray(c["dscale"]) > 0) & ~np.isin(np.arange(self.nu), c["L"]["base_act"]))
+        r = math.radians(cap)
+        return jnp.where(fm, jnp.clip(t, q - r, q + r), t)
 
     # ------------------------------------------------------------------ the arm servos' command (arm_ff, _modal, _gain_span)
     def _arm_consts(self):

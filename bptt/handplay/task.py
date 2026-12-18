@@ -277,6 +277,14 @@ class HandplayConfig(BenchConfig):
     c_lift: float = opt(100.0, "reward=changes: for the whole way from the table up to the goal's height", min=0.0, bitwise=True)
     c_goal: float = opt(200.0, "reward=changes: per metre of mean keypoint distance (Play2Perfect's 200)", min=0.0, bitwise=True)
     w_act: float = opt(0.05, "penalty weight: mean squared action", bitwise=True)
+    reach_hold: float = opt(1.0, "reward=levels: the reach term's weight once the tool is up at the goal's height, "
+                            "blended by the lift share (1: reach pays all the time, as before; 0: it fades out as the tool "
+                            "is lifted, so a held tool gives no pull of the fingertips towards its centre)", min=0.0, bitwise=True)
+    w_grip: float = opt(0.0, "reward=levels: penalty weight on the finger servos' effort, the mean over finger actuators "
+                        "of (kp (target - angle) / force limit)^2 (0: off)", min=0.0, bitwise=True)
+    finger_cap_deg: float = opt(0.0, "> 0: every finger servo target stays within this many degrees of its joint's "
+                                "angle (a compliance cap: in steady contact a servo pushes at most kp x cap)", min=0.0,
+                                bitwise=True)
     # contact switches (engine with forest_engine.hscale, DK_HSCALE=1, for adapt)
     adapt: int = opt(0, "adaptive steps: each substep also as this many shorter steps, kept where a contact starts "
                      "or ends inside the substep (0 or 1: off; needs DK_HSCALE=1)", min=0, bitwise=True)

@@ -110,10 +110,12 @@ def main(a):
         oid = s.ts.aux["oid"].astype(jnp.int32)
         mass = jnp.asarray(pmass)[oid]
         F0 = tk.frames(s.ts)
-        p0, _ = sp.obj_pose(tk, F0)
+        p0, R0 = sp.obj_pose(tk, F0)
+        pp0, pR0 = F0.xpos[:, palm], F0.xmat[:, palm]
+        rel0 = jnp.einsum("bji,bj->bi", pR0, p0 - pp0)
         z0 = jnp.zeros(n)
         c0 = dict(drops=z0, up=jnp.zeros(n, bool), ended=jnp.zeros(n, bool), tout=jnp.zeros(n, bool), last=z0, goals=z0,
-                  p1=p0, p2=p0, hist=jnp.zeros((len(TYPES), len(EDGES) + 1)), touch=z0)
+                  p1=p0, p2=p0, pp1=pp0, pp2=pp0, rel1=rel0, Rrel1=jnp.einsum("bji,bjk->bik", pR0, R0), R1=R0, hist=jnp.zeros((len(TYPES), len(EDGES) + 1)), touch=z0)
 
         def body(carry, t):
             s, cc = carry
@@ -132,8 +134,18 @@ def main(a):
                                                       + con["tangent2"] * con["force_t2"][..., None])
             Fw = jnp.sum(jnp.where(v[..., None], fv * SGN[pair][..., None], 0.0), 1)     # (n, 3) on the tool, if b2
             F = tk.frames(s2.ts)
-            p, _ = sp.obj_pose(tk, F)
+            p, Ro = sp.obj_pose(tk, F)
             acc = (p - 2 * cc["p1"] + cc["p2"]) / (dt * dt)
+            pp, pR = F.xpos[:, palm], F.xmat[:, palm]
+            pacc = jnp.linalg.norm((pp - 2 * cc["pp1"] + cc["pp2"]) / (dt * dt), axis=-1)
+            pspd = jnp.linalg.norm(pp - cc["pp1"], axis=-1) / dt
+            rel = jnp.einsum("bji,bj->bi", pR, p - pp)                    # the tool's centre in the palm's frame
+            creep = jnp.linalg.norm(rel - cc["rel1"], axis=-1) / dt
+            Rrel = jnp.einsum("bji,bjk->bik", pR, Ro)
+            rtr = jnp.sum(Rrel * cc["Rrel1"], (1, 2))
+            rcreep = jnp.arccos(jnp.clip((rtr - 1) * 0.5, -1.0, 1.0)) / dt   # its turning in the palm's frame, rad/s
+            wtr = jnp.sum(Ro * cc["R1"], (1, 2))
+            wspd = jnp.arccos(jnp.clip((wtr - 1) * 0.5, -1.0, 1.0)) / dt
             alive = ~cc["ended"]
             h = p[:, 2] - rest
             end = env.terminated(s2) & alive
@@ -149,10 +161,11 @@ def main(a):
             on = alive & (hfn > 0)
             hist = cc["hist"].at[jnp.asarray(ptype)[oid], jnp.searchsorted(edges, hfn)].add(on.astype(jnp.float32))
             new = dict(drops=cc["drops"] + drop, up=up & alive, ended=cc["ended"] | end | tout, tout=cc["tout"] | tout,
-                       last=last, goals=g2, p1=p, p2=cc["p1"], hist=hist, touch=cc["touch"] + on)
+                       last=last, goals=g2, p1=p, p2=cc["p1"], pp1=pp, pp2=cc["pp1"], rel1=rel, Rrel1=Rrel, R1=Ro, hist=hist, touch=cc["touch"] + on)
             rec = dict(h=h, hfn=hfn, ntip=ntip, tbl=tbl, alive=alive, drop=drop, end=end, goal=(g2 > cc["goals"]) & alive,
                        clos=clos, sat=sat, lag=lag, res=Fw - mass[:, None] * (acc - jnp.asarray(g)[None]), res2=-Fw - mass[:, None] * (acc - jnp.asarray(g)[None]),
-                       net=Fw, acc=acc, vz=(p[:, 2] - cc["p1"][:, 2]) / dt)
+                       net=Fw, acc=acc, vz=(p[:, 2] - cc["p1"][:, 2]) / dt,
+                       pacc=pacc, pspd=pspd, creep=creep, rcreep=rcreep, wspd=wspd)
             return (s2, new), rec
         (s, cc), R = jax.lax.scan(body, (s, c0), jnp.arange(T, dtype=jnp.float32))
         return cc, R, oid, mass
@@ -193,7 +206,11 @@ def main(a):
                 k -= 1
             after_goal = bool(goal[max(k - int(1 / dt), 0):k + 1].any())
             peak = float(h[s0:t + 1].max())
-            ev.append(dict(env=int(e), t=int(t), type=TYPES[typ[e]], cat=cat, after_goal=after_goal, peak_h=peak,
+            kk = slice(max(k - 3, 0), k + 1)
+            kin = dict(palm_acc=float(R["pacc"][kk, e].max()), palm_speed=float(R["pspd"][kk, e].max()),
+                       tool_turn=float(R["wspd"][kk, e].max()), creep_before=float(R["creep"][max(k - 10, 0):k - 2, e].mean())
+                       if k > 3 else None)
+            ev.append(dict(env=int(e), t=int(t), type=TYPES[typ[e]], cat=cat, after_goal=after_goal, peak_h=peak, **kin,
                            raised_s=float((t - s0) * dt), hfn_before=float(hfn[max(k - 3, 0):k + 1].mean()),
                            ntip_before=float(R["ntip"][max(k - 3, 0):k + 1, e].mean())))
     by = {}
@@ -219,6 +236,27 @@ def main(a):
                residual_quiet_p50_other_sign=float(np.median(rres2[quiet])),
                net_over_mg_quiet_p50=float(np.median((np.linalg.norm(R["net"], axis=-1) / mg)[quiet])),
                squeeze_over_mg_p50=float(np.median(sq[held])), squeeze_over_mg_p95=float(np.percentile(sq[held], 95)))
+    # ---- carrying: how long, how the grasp looks, how much the tool creeps in it, the hand's motion
+    carry = R["alive"] & (R["hfn"] > 0) & (R["h"] > 0.03)
+    held_s = float(carry.sum(0).mean() * dt)
+    nt = R["ntip"][carry]
+    sqc = (R["hfn"] / (mass * gn)[None, :])[carry]
+    cr, rc = R["creep"][carry] * 1e3, np.degrees(R["rcreep"][carry])
+    bins = np.percentile(sqc, [0, 25, 50, 75, 100])
+    carry_stats = dict(held_s=held_s, tips_share=[float((nt == k).mean()) for k in range(5)] + [float((nt >= 5).mean())],
+                       creep_mm_s_p50=float(np.median(cr)), creep_mm_s_p90=float(np.percentile(cr, 90)),
+                       turn_deg_s_p50=float(np.median(rc)),
+                       creep_by_squeeze_quartile=[[float(bins[i]), float(bins[i + 1]), float(np.median(cr[(sqc >= bins[i]) & (sqc <= bins[i + 1])])),
+                                                   float(np.median(rc[(sqc >= bins[i]) & (sqc <= bins[i + 1])]))] for i in range(4)],
+                       palm_acc_p50=float(np.median(R["pacc"][carry])), palm_acc_p90=float(np.percentile(R["pacc"][carry], 90)),
+                       palm_speed_p50=float(np.median(R["pspd"][carry])), tool_turn_p50=float(np.median(R["wspd"][carry])),
+                       tool_turn_p90=float(np.percentile(R["wspd"][carry], 90)))
+    sl = [x for x in ev if x["cat"] == "slipped"]
+    if sl:
+        carry_stats["at_slip"] = {k: float(np.median([x[k] for x in sl if x[k] is not None])) for k in
+                                  ("palm_acc", "palm_speed", "tool_turn", "creep_before")}
+        carry_stats["at_slip"]["creep_before_mm_s"] = carry_stats["at_slip"].pop("creep_before") * 1e3
+
     # ---- episode outcomes and grip signals
     goals = cc["goals"]
     tch = R["alive"] & (R["hfn"] > 0)
@@ -235,7 +273,8 @@ def main(a):
                ended_fall=float(R["end"].any(0).mean()), f50=pct(H, 0.5), f5=pct(H, 0.05), f95=pct(H, 0.95),
                touch_s=float(tch.sum(0).mean() * dt), finger_sat_touch=float(R["sat"][tch].mean()),
                closure_touch_p50=float(np.median(R["clos"][tch])), lag_touch_p50_deg=float(np.degrees(np.median(R["lag"][tch]))),
-               drops=by, force_check=chk, n_events=len(ev))
+               drops=by, force_check=chk, n_events=len(ev), carry=carry_stats,
+               drops_per_goal=len(ev) / max(float(np.sum(goals)), 1.0), drops_per_carry_min=len(ev) / max(held_s * n / 60, 1e-9))
     (out / "dropwhy.json").write_text(json.dumps(res, indent=1))
     (out / "events.json").write_text(json.dumps(ev))
     print("DROPWHY", json.dumps({k: v for k, v in res.items() if k not in ("drops",)} | {"all": by.get("all")}), flush=True)
