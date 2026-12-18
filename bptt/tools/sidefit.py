@@ -89,10 +89,38 @@ def main():
     Vpw = Vp @ d0.xmat[bp].reshape(3, 3).T + d0.xpos[bp]
     from numpy.linalg import norm
     dk = np.array([norm(Vk - v, axis=1).min() for v in Vpw])
+    # trimmed shapes for the pairs that sit close in the open hand: proximal phalanges side by side (their fitted
+    # capsules, thinner), the palm against the pinky's knuckle (a local palm box, its knuckle side pulled back), the
+    # pinky's metacarpal against the ring's knuckle
+    for f in F:
+        c_ = next(g for g in range(m0.ngeom) if mujoco.mj_id2name(m0, mujoco.mjtObj.mjOBJ_GEOM, g) == L(f, "PP") + "_c")
+        a_, b_ = m0.geom_pos[c_].copy(), None
+        R = m0.geom_xmat[c_] if False else None
+        q = m0.geom_quat[c_]
+        Rm = np.zeros(9)
+        mujoco.mju_quat2Mat(Rm, q)
+        ax = Rm.reshape(3, 3)[:, 2] * m0.geom_size[c_][1]
+        for dr in (0.25, 0.4):
+            fits[(L(f, "PP"), f"p{int(dr * 100)}")] = dict(type="capsule", size=np.array([m0.geom_size[c_][0] - dr * 1e-3]),
+                                                           fromto=np.concatenate([a_ - ax, a_ + ax]))
+    fits[("left_ring_MCP_VL", "e")] = selfgeom.fit(selfgeom.body_verts(m0, bid("left_ring_MCP_VL")), "capsule", 102)
+    fits[("left_pinky_MC", "b")] = selfgeom.fit(selfgeom.body_verts(m0, bid("left_pinky_MC")), "box", 102)
     for R_ in (8, 12, 18):                             # the palm's surface next to the knuckle: its vertices within R_ mm
         sel = dk < R_ * 1e-3
         if sel.sum() >= 8:
-            fits[("left_hand_C_MC", f"k{R_}")] = selfgeom.fit(Vp[sel], "box", 102)
+            bx = selfgeom.fit(Vp[sel], "box", 102)
+            fits[("left_hand_C_MC", f"k{R_}")] = bx
+            Rb = np.zeros(9)
+            mujoco.mju_quat2Mat(Rb, np.asarray(bx["quat"], float))
+            Rb = Rb.reshape(3, 3)
+            kc = np.linalg.inv(d0.xmat[bp].reshape(3, 3)) @ (d0.xpos[bk] - d0.xpos[bp])   # the knuckle in the palm frame
+            off = Rb.T @ (kc - np.asarray(bx["pos"], float))
+            ax_ = int(np.argmax(np.abs(off) / np.asarray(bx["size"], float)))             # the face towards the knuckle
+            for sh in (1.6, 2.0):
+                sz, ps = np.array(bx["size"], float), np.array(bx["pos"], float)
+                sz[ax_] -= sh * 0.5e-3
+                ps -= Rb[:, ax_] * np.sign(off[ax_]) * sh * 0.5e-3
+                fits[("left_hand_C_MC", f"k{R_}t{int(sh * 10)}")] = dict(type="box", size=sz, pos=ps, quat=bx["quat"])
     HB = [L(f, p) for f in F for p in PH] + ["left_pinky_MCP_VL", "left_hand_C_MC"]
     root = ET.fromstring(xml)
     asset = root.find("asset")
@@ -134,12 +162,23 @@ def main():
                 t = f"s{int(sf * 100)}"
                 cands[f"{f1}_{p1}/{f2}_{p2} {t}"] = (b1, b2, gid(b1 + "_" + t), gid(b2 + "_" + t))
             cands[f"{f1}_{p1}/{f2}_{p2} enc"] = (b1, b2, gid(b1 + "_e"), gid(b2 + "_e"))
-            for cname in ("mA", "mB", "mC"):
+            for cname in ("mA",):
                 cands[f"{f1}_{p1}/{f2}_{p2} {cname}"] = (b1, b2, gid(b1 + "_" + cname), gid(b2 + "_" + cname))
             for nv in HULLS:
                 cands[f"{f1}_{p1}/{f2}_{p2} hull{nv}"] = (b1, b2, gid(b1 + f"_h{nv}"), gid(b2 + f"_h{nv}"))
     cands["palm/pinky_MCP_VL penc"] = ("left_hand_C_MC", "left_pinky_MCP_VL", gid("left_hand_C_MC_e"), gid("left_pinky_MCP_VL_e"))
+    for f1, f2 in (("index", "middle"), ("middle", "ring"), ("ring", "pinky")):
+        for dr in (25, 40):
+            cands[f"{f1}_PP/{f2}_PP p{dr}"] = (L(f1, "PP"), L(f2, "PP"), gid(L(f1, "PP") + f"_p{dr}"), gid(L(f2, "PP") + f"_p{dr}"))
+        cands[f"{f1}_PP/{f2}_PP cur"] = (L(f1, "PP"), L(f2, "PP"), gid(L(f1, "PP") + "_c"), gid(L(f2, "PP") + "_c"))
+    cands["pinky_MC/ring_MCP_VL eb"] = ("left_pinky_MC", "left_ring_MCP_VL", gid("left_pinky_MC_e"), gid("left_ring_MCP_VL_e"))
+    cands["pinky_MC/ring_MCP_VL bb"] = ("left_pinky_MC", "left_ring_MCP_VL", gid("left_pinky_MC_b"), gid("left_ring_MCP_VL_e"))
+    cands["pinky_MC/ring_MCP_VL cc"] = ("left_pinky_MC", "left_ring_MCP_VL", gid("left_pinky_MC_c"), gid("left_ring_MCP_VL_e"))
     for R_ in (8, 12, 18):
+        for sh in (16, 20):
+            if gid(f"left_hand_C_MC_k{R_}t{sh}") >= 0:
+                cands[f"palmk{R_}t{sh}/pinky_MCP_VLe pk{R_}t{sh}"] = ("left_hand_C_MC", "left_pinky_MCP_VL",
+                                                                     gid(f"left_hand_C_MC_k{R_}t{sh}"), gid("left_pinky_MCP_VL_e"))
         if gid(f"left_hand_C_MC_k{R_}") >= 0:
             for kk in ("e", "b"):
                 cands[f"palmk{R_}/pinky_MCP_VL{kk} pk{R_}{kk}"] = ("left_hand_C_MC", "left_pinky_MCP_VL",
