@@ -1,0 +1,5 @@
+# Source-level Nsight Compute (engine built with -lineinfo, per-instruction stall sampling) of one actor-step launch of
+# k_adjoint, k_pre and k_post at 2,048 worlds: where k_adjoint's instruction-fetch stalls (78% at the kernel level) sit.
+0 src_adj nm run.seed=0|eval.every=1000000|learner.window.remat=true|task.remat_names=true|%XLA=cbw ncu_adj 10
+1 src_pre nm run.seed=0|eval.every=1000000|learner.window.remat=true|task.remat_names=true|%XLA=cbw ncu_pre 10
+2 src_post nm run.seed=0|eval.every=1000000|learner.window.remat=true|task.remat_names=true|%XLA=cbw ncu_post 10
