@@ -27,6 +27,9 @@ p.add_argument("--out", required=True)
 p.add_argument("--num-envs", type=int, default=2400)
 p.add_argument("--seconds", type=float, default=20.0)
 p.add_argument("--assets-per-type", type=int, default=200)
+p.add_argument("--goal-seconds", type=float, default=0.0, help="also play on to this long (or until every episode has "
+               "ended) and count goals per episode, as the play protocol: an episode ends by a fall, 10 s without a "
+               "goal or the goal limit; drops and forces stay over the first SECONDS")
 p.add_argument("--checkpoint", nargs="+", default=["pretrained_policy/model.pth"], help="one or more; each is scored "
                "in turn in the same scene, from a fresh reset")
 p.add_argument("--tol", type=float, default=0.02, help="pin the goal tolerance (m); 0 keeps the config's")
@@ -102,6 +105,7 @@ player = runner.create_player()
 player.has_batch_dimension = True
 dt = float(env.step_dt)
 T = int(round(args.seconds / dt))
+TG = max(T, int(round(args.goal_seconds / dt)))
 tool = [Path(env._object_urdf_paths[int(i)]).stem for i in env._object_asset_index_per_env]
 typ = np.array([next((j for j, t in enumerate(TYPES) if t in x), -1) for x in tool])
 print(f"READY {time.time() - t0:.0f} s, control step {dt:.5f} s, steps {T}, envs {n}, types {np.bincount(typ[typ >= 0]).tolist()}",
@@ -153,12 +157,23 @@ def score(ck):
     tt = torch.as_tensor(np.maximum(typ, 0), device="cuda:0")
     edges = torch.as_tensor(EDGES, dtype=torch.float32, device="cuda:0")
     hist = torch.zeros(len(TYPES), len(EDGES) + 1, device="cuda:0")
-    for k in range(T):
+    goals = torch.zeros(n, device="cuda:0")
+    g20 = torch.zeros(n, device="cuda:0")
+    for k in range(TG):
+        if k >= T and not alive.any():
+            break
         ACC["f"].zero_(); ACC["k"] = 0
         action = player.get_action(obs, is_deterministic=True)
         obs, _r, _d, _i = player.env_step(wrapped, action)
         tr = env._termination_reasons
         end_f, end_t = tr["fall"].bool() & alive, tr["timeout"].bool() & alive
+        reset = env.reset_buf.bool() & alive               # any end (also the goal limit): the env has reset already
+        goals = torch.where(alive & ~reset, env._successes.float(), goals)
+        if k == T - 1:
+            g20 = goals.clone()
+        if k >= T:
+            alive &= ~reset
+            continue
         z = env.object.data.root_pos_w[:, 2]
         if k == 1:
             z0 = z.clone()
@@ -173,7 +188,7 @@ def score(ck):
         b = torch.searchsorted(edges, fn.float().contiguous())
         hist.index_put_((tt, b), on.float(), accumulate=True)
         fell |= end_f; tout |= end_t
-        alive &= ~(end_f | end_t)
+        alive &= ~(end_f | end_t | reset)
 
 
     def pct(hh, q):
@@ -185,7 +200,7 @@ def score(ck):
 
 
     H = hist.cpu().numpy()
-    dr, fl, to, tc = (x.cpu().numpy() for x in (drops, fell, tout, touch))
+    dr, fl, to, tc, gc, g20c = (x.cpu().numpy() for x in (drops, fell, tout, touch, goals, g20))
     res = dict(policy=ck, envs=n, seconds=args.seconds, control_dt=dt, hand_links=[lnames[i] for i in hand.tolist()],
                by_type={})
     for j, name in [(j, x) for j, x in enumerate(TYPES)] + [(None, "all")]:
@@ -193,7 +208,8 @@ def score(ck):
         hh = H.sum(0) if j is None else H[j]
         res["by_type"][name] = dict(n=int(w.sum()), drops=float(dr[w].mean()), ended_fall=float(fl[w].mean()),
                                     ended_timeout=float(to[w].mean()), touch_s=float(tc[w].mean() * dt),
-                                    f5=pct(hh, 0.05), f50=pct(hh, 0.5), f95=pct(hh, 0.95))
+                                    f5=pct(hh, 0.05), f50=pct(hh, 0.5), f95=pct(hh, 0.95),
+                                    goals_20s=float(g20c[w].mean()), goals=float(gc[w].mean()), share_1_goal=float((gc[w] > 0).mean()))
     return res
 
 
