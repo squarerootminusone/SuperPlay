@@ -454,20 +454,25 @@ def sharpa_enclosing():
 
 
 def sharpa_self_pairs(mode):
-    """(geom1, geom2) names of the hand-hand pairs. p2p: the collision shapes (<body>_c) throughout. env: the side-by-side
-    pairs (ring-pinky; with env also index-middle and middle-ring, but not their proximal phalanges) keep those
-    (shapes that enclose the meshes overlap there in the open hand: fingers are taller than wide), every other pair uses shapes that enclose each link's visual meshes (<body>_e in sharpa_left_hand.xml),
-    and the thumb's knuckle link (thumb_MCP_VL) joins the thumb's pairs."""
+    """(geom1, geom2) names of the hand-hand pairs. p2p: the fitted collision shapes (<body>_c), ring against pinky and
+    the thumb against the rest. env: side-by-side fingers (every phalanx against the neighbour's) and the palm against
+    the pinky's knuckle link by their convex hulls (<body>_h), the thumb (with its knuckle link) against the fingers,
+    the palm and the pinky's metacarpal, and the fingers' MP and DP against the palm, by the shapes that enclose each
+    link's visual meshes (<body>_e); both in sharpa_left_hand.xml."""
     assert mode in ("p2p", "env"), f"self_pairs={mode!r}: 'p2p' or 'env'"
     L = lambda f, p: f"left_{f}_{p}"
     F, PH = ("index", "middle", "ring", "pinky"), ("PP", "MP", "DP")
     c, e = (lambda b: f"{b}_c"), ((lambda b: f"{b}_e") if mode == "env" else (lambda b: f"{b}_c"))
     thumb = ("MC", "PP", "DP") + (("MCP_VL",) if mode == "env" else ())
-    out = [(c(L("ring", a)), c(L("pinky", b))) for a in PH for b in PH]
-    if mode == "env":    # index-middle and middle-ring side by side: their tips converge and cross; the two proximal
-        # phalanges are left out (their fitted capsules touch in the open hand)
-        out += [(c(L(f1, a)), c(L(f2, b))) for f1, f2 in (("index", "middle"), ("middle", "ring")) for a in PH
-                for b in PH if (a, b) != ("PP", "PP")]
+    if mode == "env":    # side-by-side fingers, every phalanx against every phalanx of the neighbour, and the palm
+        # against the pinky's knuckle link: their convex hulls (<body>_h; the links sit 0.6-2 mm apart in the open hand,
+        # where any box or capsule that encloses the meshes already touches its neighbour)
+        h = lambda b: f"{b}_h"
+        out = [(h(L(f1, a)), h(L(f2, b))) for f1, f2 in (("index", "middle"), ("middle", "ring"), ("ring", "pinky"))
+               for a in PH for b in PH]
+        out.append((h("left_hand_C_MC"), h("left_pinky_MCP_VL")))
+    else:
+        out = [(c(L("ring", a)), c(L("pinky", b))) for a in PH for b in PH]
     out += [(e(L("thumb", t)), e(L(f, p))) for t in thumb for f in F for p in PH]
     out += [(e(L("thumb", t)), e(x)) for t in ("PP", "DP") for x in ("left_hand_C_MC", "left_pinky_MC")]
     out += [(e(L(f, p)), e("left_hand_C_MC")) for f in F for p in ("MP", "DP")]
@@ -535,6 +540,19 @@ def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, 
             for k in list(d):
                 if k.tag == "default" and k.get("class") == "sharpa_enclose":
                     d.remove(k)
+    if self_pairs != "env":     # the convex hulls (<body>_h, class sharpa_hull, and their meshes) serve only the env pairs
+        for body in hand.iter("body"):
+            for g in body.findall("geom"):
+                if g.get("class") == "sharpa_hull":
+                    body.remove(g)
+        for d in root.iter("default"):
+            for k in list(d):
+                if k.tag == "default" and k.get("class") == "sharpa_hull":
+                    d.remove(k)
+        asset = root.find("asset")
+        for a_ in list(asset):
+            if a_.tag == "mesh" and a_.get("name", "").endswith("_hull"):
+                asset.remove(a_)
     if hand_contact:            # every contact of the hand (with the object and the table) takes the hand's solimp/solref
         si, _, sr = hand_contact.partition(";")
         for g in hand.iter("geom"):
