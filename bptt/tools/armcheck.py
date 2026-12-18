@@ -47,7 +47,7 @@ def main():
     ok["caps"] = bool(np.abs(moved - want)[free].max() < 1e-6 and free.mean() > 0.9)
     u = 2 * jax.random.uniform(jax.random.PRNGKey(1), (N, tk.nu)) - 1
     t2 = tk.targets(ts, u)
-    cmd, t2 = np.asarray(tk.command(ts, t2), np.float64), np.asarray(t2, np.float64)
+    cmd, t2 = np.asarray(tk.command(ts, t2, u), np.float64), np.asarray(t2, np.float64)
     ref = t2.copy()
     ref[:, act] = np.clip(t2[:, act] + cfg.arm_ff * kd / kp * (t2 - t0)[:, act] / cfg.control_dt, lo[act], hi[act])
     ok["command"] = bool(np.abs(cmd - ref).max() < 1e-5)

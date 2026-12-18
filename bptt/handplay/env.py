@@ -424,7 +424,7 @@ class HandPlay(Spec):
                      "clk": zero, "gseed": rnd.uniform((B,), 0.0, 2.0 ** 24)}
             if self.goal_bank is not None:
                 gpos, Rg = self.bank_goal(extra["gseed"], zero)
-            if cfg.p2p_goal_clear >= 0:
+            if self._clear_margin() is not None:
                 gpos = self.clear_table(env, extra, gpos, Rg)
             if cfg.reward == "p2p":                    # the records of _p2p_records; -1: the next step's own distances
                 extra = {**extra, "rec_lift": zero, "rec_kp": zero - 1.0, "rec_tip": jnp.full((B, 5), -1.0, F32)}
@@ -491,20 +491,29 @@ class HandPlay(Spec):
         k = jnp.clip(k.astype(jnp.int32), 0, pos.shape[1] - 1)
         return jnp.asarray(pos)[i, k], quat_mat(jnp.asarray(quat)[i, k])
 
+    def _clear_margin(self):
+        """The clearance clear_table keeps: p2p_goal_clear; with a goal bank and goal_clear, 0 (the bank's goals skip
+        _pick_goal's table test); None: no raising."""
+        if self.cfg.p2p_goal_clear >= 0:
+            return self.cfg.p2p_goal_clear
+        return 0.0 if (self.goal_bank is not None and self.cfg.goal_clear) else None
+
     def clear_table(self, env, a, gpos, Rg):
-        """Goal positions raised until the world's object, at the goal, is p2p_goal_clear above the table (z = 0)."""
+        """Goal positions raised until the world's object, at the goal, is _clear_margin() above the table (z = 0)."""
         pool = self.consts(env)["pool"]
-        if self.cfg.p2p_goal_clear < 0 or pool is None:
+        margin = self._clear_margin()
+        if margin is None or pool is None:
             return gpos
         P = pool["P"]
-        cyl = P["cyl_size"]
-        handle = np.where(P["cyl"][:, None], np.stack([cyl[:, 1], cyl[:, 0], cyl[:, 0]], 1), P["box"])
         oid = a["oid"].astype(jnp.int32)
         up = Rg[:, 2]                                  # the world's vertical in the object's axes
-        drop = jnp.sum(jnp.abs(up) * jnp.asarray(handle, F32)[oid], -1)
+        r, hl = jnp.asarray(P["cyl_size"][:, 0], F32)[oid], jnp.asarray(P["cyl_size"][:, 1], F32)[oid]
+        along = jnp.abs(up[:, 0])                      # round handles lie along x; capsules add their end caps
+        cyl = along * hl + r * (1.0 if self.cfg.obj_capsule else jnp.sqrt(jnp.maximum(1.0 - along ** 2, 0.0)))
+        drop = jnp.where(jnp.asarray(P["cyl"])[oid], cyl, jnp.sum(jnp.abs(up) * jnp.asarray(P["box"], F32)[oid], -1))
         head = jnp.sum(jnp.abs(up) * jnp.asarray(P["head"], F32)[oid], -1) - up[:, 0] * jnp.asarray(P["head_x"], F32)[oid]
         drop = jnp.maximum(drop, jnp.where(jnp.asarray(P["head_on"])[oid], head, 0.0))
-        return gpos.at[:, 2].set(jnp.maximum(gpos[:, 2], drop + self.cfg.p2p_goal_clear))
+        return gpos.at[:, 2].set(jnp.maximum(gpos[:, 2], drop + margin))
 
     def _filtered(self):
         return self.cfg.goal_reach > 0 or self.cfg.goal_clear
@@ -553,7 +562,7 @@ class HandPlay(Spec):
         lo, hi = jnp.asarray(P2P_VOL_LO, F32), jnp.asarray(P2P_VOL_HI, F32)
 
         def draw(seed, k):
-            key = jax.random.fold_in(jax.random.fold_in(jax.random.PRNGKey(17), seed.astype(jnp.uint32)), k.astype(jnp.uint32))
+            key = jax.random.fold_in(jax.random.fold_in(jax.random.PRNGKey(17), seed.astype(jnp.int32).astype(jnp.uint32)), k.astype(jnp.uint32))
             k1, k2, k3 = jax.random.split(key, 3)
             return (jax.random.uniform(k1, (3,), F32, -P2P_DELTA_M, P2P_DELTA_M), jax.random.normal(k2, (3,), F32),
                     jax.random.uniform(k3, (), F32, -math.radians(P2P_DELTA_DEG), math.radians(P2P_DELTA_DEG)))
@@ -578,7 +587,7 @@ class HandPlay(Spec):
         if self.goal_bank is not None:
             bpos, bR = self.bank_goal(a["gseed"], goals)
             gpos, Rg = jnp.where(hit[:, None], bpos, a["goal_pos"]), jnp.where(hit[:, None, None], bR, Rp)
-        if cfg.p2p_goal_clear >= 0:
+        if self._clear_margin() is not None:
             gpos = jnp.where(hit[:, None], self.clear_table(env, a, gpos, Rg), gpos)
         ko = self.kp_world(env, a["oid"]) if "oid" in a else None
         gkp = (gpos[:, None, :] + mv(Rg[:, None], ko) if ko is not None
@@ -894,18 +903,22 @@ class HandTask(EngineTask):
             d = kd * jnp.sqrt(s)
         if getattr(self, "gain_set", None) is not None:  # (tools/gainopt.py) factors on gain and damping, (7,) each
             s, d = s * self.gain_set[0], d * self.gain_set[1]
-        u = q + s * (ta - q) - (d - kd) / kp * v if cfg.arm_gain_span > 1 or getattr(self, "gain_set", None) is not None else u
-        if cfg.arm_modal > 0:
+        scaled = cfg.arm_gain_span > 1 or getattr(self, "gain_set", None) is not None
+        u = q + s * (ta - q) - (d - kd) / kp * v if scaled else u
+        tv = (ta - state.aux["tgt"][:, act]) / cfg.control_dt   # the target's speed
+        if cfg.arm_ff > 0:                             # (written as before the modal fix: bitwise the same)
+            u = u + cfg.arm_ff * d / kp * (ta - state.aux["tgt"][:, act]) / cfg.control_dt
+        if cfg.arm_modal > 0:                          # joints 1-4: the modal damping D in place of the diagonal d
             n = 4
             M = jax.lax.stop_gradient(self.arm_mass(state, n))
             Li = jnp.linalg.inv(jnp.linalg.cholesky(M))
-            lam, V = jnp.linalg.eigh(jnp.einsum("bij,j,bkj->bik", Li, kp[:n], Li))
+            sk = jnp.broadcast_to(s * kp, v.shape)[:, :n]        # the stiffness the lines above give
+            lam, V = jnp.linalg.eigh(jnp.einsum("bij,bj,bkj->bik", Li, sk, Li))
             Q = jnp.linalg.solve(Li, V)                # M = Q Q', K = Q diag(lam) Q'
             D = 2 * cfg.arm_modal * jnp.einsum("bij,bj,bkj->bik", Q, jnp.sqrt(lam), Q)
-            D = jax.lax.stop_gradient(D) - jnp.diag(kd[:n])
-            u = u.at[:, :n].add(-jnp.einsum("bij,bj->bi", D, v[:, :n]) / kp[:n])
-        if cfg.arm_ff > 0:
-            u = u + cfg.arm_ff * d / kp * (ta - state.aux["tgt"][:, act]) / cfg.control_dt
+            Dx = jax.lax.stop_gradient(D) - jax.vmap(jnp.diag)(jnp.broadcast_to(d, v.shape)[:, :n])
+            w = -v[:, :n] + (cfg.arm_ff * tv[:, :n] if cfg.arm_ff > 0 else 0.0)
+            u = u.at[:, :n].add(jnp.einsum("bij,bj->bi", Dx, w) / kp[:n])
         c = self.spec.consts(self)
         return tgt.at[:, act].set(jnp.clip(u, jnp.asarray(c["lo"])[act], jnp.asarray(c["hi"])[act]))
 
@@ -962,7 +975,9 @@ class HandTask(EngineTask):
         cfg = self.spec.cfg
         if cfg.adapt > 1 or cfg.jump or cfg.calls or cfg.split:
             assert self.P is None, "adapt, jump, calls, split: not with task.sizes"
-            assert cfg.arm_ff == 0, "adapt, jump, calls, split: not with task.arm_ff"
+            assert (cfg.arm_ff == 0 and cfg.arm_modal == 0 and cfg.arm_gain_span == 1
+                    and getattr(self, "gain_set", None) is None), \
+                "adapt, jump, calls, split: not with task.arm_ff, arm_modal, arm_gain_span or a gain set"
             q, v, w, con, extra = self._step_x(state, tgt)
             aux = {**state.aux, **extra}
         else:

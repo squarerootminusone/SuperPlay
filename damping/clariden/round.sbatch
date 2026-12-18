@@ -9,6 +9,8 @@
 set -uo pipefail
 R3=/iopsstor/scratch/cscs/paulmist/p2p-damp-20261217; RUN=$R3/runs/${OUT:-r15}; mkdir -p $RUN
 echo "job $SLURM_JOB_ID $(hostname) $(date +%T) arms=$ARMS_FILE code=$(cat $HP_TREE/COMMIT)"
+PIN=$(sed -n 's/^# code: \([0-9a-f]*\).*/\1/p' $HP_TREE/$ARMS_FILE | head -1)   # an arms file tied to one code copy
+[ -z "$PIN" ] || [ "$PIN" = "$(cat $HP_TREE/COMMIT)" ] || { echo "ARMS PIN: $ARMS_FILE needs code $PIN"; exit 1; }
 ARMS=$(grep -v '^#' $HP_TREE/$ARMS_FILE | while read -r g n rest; do [ -e $RUN/$n/DONE ] || echo "$g $n $rest"; done)
 [ -n "${CHECK:-}" ] && ARMS=$(echo "$ARMS" | sed -E 's/ bench [0-9]+$/ bench 2/')
 echo "$ARMS" | awk '{print "arm", $1, $2}'

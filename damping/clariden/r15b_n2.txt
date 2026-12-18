@@ -1,3 +1,5 @@
+# code: 65165aa (these lines mean their labels only on that copy: later code takes arm_d, arm_ff, p2p_rot_tol, capsules and
+# the reward from main's default; round.sbatch refuses another copy)
 # Round r15b (17 Dec): Play2Perfect's delays and noise in training; 2 seeds per setup, two setups per node, 9,200 updates.
 # r15ff = the 17 Dec default (fitted limits, 80% feed-forward, 15 deg); r15one/two/half = one limit of 1.0/2.0/0.5 rad/s;
 # r15noff = 1.0 rad/s without feed-forward; r15no15 = 1.0 rad/s without the 15 deg limit; r15gn1 = 1.0 rad/s with P2P's

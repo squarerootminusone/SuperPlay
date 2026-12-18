@@ -361,7 +361,7 @@ class HandEnv(BenchEnv):
         c, f32 = self.cfg, jnp.float32
 
         def draw(seed, k):
-            key = jax.random.fold_in(jax.random.fold_in(jax.random.PRNGKey(29), seed.astype(jnp.uint32)), k.astype(jnp.uint32))
+            key = jax.random.fold_in(jax.random.fold_in(jax.random.PRNGKey(29), seed.astype(jnp.int32).astype(jnp.uint32)), k.astype(jnp.uint32))
             k = jax.random.split(key, 6)
             lag = [jax.random.randint(k[i], (), 0, m + 1) for i, m in enumerate((c.delay_act, c.delay_obs, c.delay_obj))]
             ax = jax.random.normal(k[4], (3,), f32)
@@ -663,7 +663,7 @@ class MujocoEvaluator:
             o, g = env.policy_obs(s)
             a = act(actor, o, g)
             tgt = tk.targets(s.ts, env.applied(a))
-            return a, tgt, tk.command(s.ts, tgt)
+            return a, tgt, tk.command(s.ts, tgt, env.applied(a))
 
         @jax.jit
         def after(s, q, v, tgt, tipc, a):

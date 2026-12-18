@@ -47,10 +47,10 @@ def ik(Rt, pt, q):
 
 
 H = []                                                  # the grasps
-for rec in a.recs:
+for i, rec in enumerate(a.recs):                       # GR grasps in all: the first GR % len(recs) give one more
     z = np.load(Path(rec) / "record.npz"); Q, G = z["qpos"], z["goals"].astype(int)
     hit = np.array([(t, e) for e in range(G.shape[1]) for t in np.flatnonzero(np.diff(G[:, e]) > 0)])
-    for t, e in hit[np.random.default_rng(0).choice(len(hit), GR // len(a.recs), replace=False)]:
+    for t, e in hit[np.random.default_rng(0).choice(len(hit), GR // len(a.recs) + (i < GR % len(a.recs)), replace=False)]:
         d.qpos[:] = Q[t, e]; mujoco.mj_kinematics(m, d); R, p = d.xmat[ob].reshape(3, 3), d.xpos[ob]
         H.append((R.T @ d.site_xmat[site].reshape(3, 3), R.T @ (d.site_xpos[site] - p)))
 gR, gp = jnp.asarray(np.array([h[0] for h in H]), jnp.float32), jnp.asarray(np.array([h[1] for h in H]), jnp.float32)
