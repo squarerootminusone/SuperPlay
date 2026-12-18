@@ -24,7 +24,7 @@ SOFT = ("tproll", "stressball", "spatula")
 
 DEFAULTS = {
     # toilet roll standing on its end: outer radius, core (cardboard tube) radius, height, total mass
-    "tproll": dict(r_out=0.055, r_core=0.021, height=0.10, mass=0.13, n_circ=8, n_axial=1, shell=0.012,
+    "tproll": dict(r_out=0.055, r_core=0.021, height=0.10, mass=0.13, n_circ=8, n_axial=1, seg_r=0.019,
                    k=400.0, c=2.0, floss=0.3, travel=0.02, out=0.003, limit_tc=0.01, k_nb=200.0, k_sum=50.0,
                    armature=0.02, mu=0.6),
     # foam stress ball: radius, mass, 12 spokes along an icosahedron's vertices
@@ -91,8 +91,10 @@ def _tproll(p, z0, sa):
     seg_mass = 0.85 * p["mass"] / n
     core_mass = p["mass"] - seg_mass * n
     hz = p["height"] / 2 / na
-    rc = p["r_out"] - p["shell"] / 2
-    hw = p["r_out"] * math.tan(math.pi / nc)       # half width of each flat outer face (a regular polygon)
+    # each segment a capsule along the roll's axis, touching the outer surface: n_circ of radius seg_r close the ring
+    # when n_circ seg_r >= pi (r_out - seg_r) (capsule pairs are much cheaper than box pairs for the engine)
+    sr = p["seg_r"]
+    rc = p["r_out"] - sr
     joint = (f'type="slide" stiffness="{p["k"]}" damping="{p["c"]}" frictionloss="{p["floss"]}" '
              f'armature="{p["armature"]}" range="{-p["travel"]} {p["out"]}" {_limit(p)}')
     att = _contact(p["mu"], sa)
@@ -107,7 +109,7 @@ def _tproll(p, z0, sa):
             names.append(nm)
             segs.append(f'<body name="{nm}" pos="{cx:.6f} {cy:.6f} {zc:.6f}" quat="{q[0]:.8f} 0 0 {q[3]:.8f}">'
                         f'<joint name="{nm}" axis="1 0 0" {joint}/>'
-                        f'<geom name="{nm}" type="box" size="{p["shell"] / 2} {hw:.6f} {hz:.6f}" mass="{seg_mass:.6f}" '
+                        f'<geom name="{nm}" type="capsule" size="{sr} {max(hz - sr, 1e-3):.6f}" mass="{seg_mass:.6f}" '
                         f'{att} rgba="0.96 0.96 0.93 1"/></body>')
     core = (f'<geom name="obj" type="cylinder" size="{p["r_core"]} {p["height"] / 2}" mass="{core_mass:.6f}" {att} '
             f'rgba="0.75 0.6 0.4 1"/>')
