@@ -107,6 +107,11 @@ def run(kind, p, depth, speed, timestep=0.002, hold=1.0, gap=0.003):
             mujoco.mj_step(m, d)
             bot = bottom0 + float(d.qpos[m.jnt_qposadr[m.joint("plate").id]])
             rows.append((ph, bot, plate_force(m, d, pg)))
+            if ph == "hold" and k == int(round(dur / timestep)) - 1:   # the soft joints and contacts at the deepest point
+                js = {m.joint(j).name: round(float(d.qpos[m.jnt_qposadr[j]]), 4) for j in range(m.njnt)
+                      if m.joint(j).name.startswith("soft_")}
+                cs = sorted({"/".join(sorted((m.geom(int(d.contact[i].geom1)).name, m.geom(int(d.contact[i].geom2)).name)))
+                             for i in range(d.ncon)})
     top1 = object_top(m, d, pg, xprobe)
     ph = np.array([r[0] for r in rows])
     bot = np.array([r[1] for r in rows])
@@ -125,7 +130,7 @@ def run(kind, p, depth, speed, timestep=0.002, hold=1.0, gap=0.003):
     loop = float(np.sum(0.5 * (f[1:] + f[:-1]) * -np.diff(bot)))   # net work put in over the cycle
     return dict(kind=kind, params=p, depth_mm=1e3 * depth, speed_mm_s=1e3 * speed, curve=curve,
                 peak_N=round(float(f.max()), 3), loop_mJ=round(1e3 * loop, 4), set_mm=round(1e3 * (top0 - top1), 3),
-                contact_at_mm=round(1e3 * (z0 - top0), 3))
+                contact_at_mm=round(1e3 * (z0 - top0), 3), joints_at_hold=js, contacts_at_hold=cs)
 
 
 def engine_check(kind, params_text):
@@ -167,6 +172,7 @@ def main():
             r = run(k, p, depth, sp)
             print("SQUEEZE", json.dumps({x: r.get(x) for x in ("kind", "speed_mm_s", "peak_N", "loop_mJ", "set_mm",
                                                                  "contact_at_mm", "error")}), json.dumps(r.get("curve")))
+            print("  at hold:", json.dumps(r.get("joints_at_hold")), json.dumps(r.get("contacts_at_hold")))
             res.append(r)
         if a.engine:
             e = engine_check(k, over.get(k, ""))
