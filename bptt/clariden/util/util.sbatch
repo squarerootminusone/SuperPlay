@@ -11,7 +11,7 @@
 # CODE: the code copy (codes/<commit>), fixed at submission. Learner: NablaPO-util (NablaPO-mem + host_ahead.patch, off
 # unless NABLAPO_HOST_AHEAD=1). Before the phases: register, stack and spill counts of the engine's kernels (cuobjdump).
 # ENGINE / ENGCACHE (optional): another engine checkout and its kernel cache in place of env-m17.sh's. A phase whose
-# file name starts with "bit" holds lines "<gpu> <name> [VAR=VALUE ...]": tools/bitcheck.py runs per line (in parallel
+# file name starts with "bit" holds lines "<gpu> <name> [VAR=VALUE ...] [-- task.x=v ...]": tools/bitcheck.py runs per line (in parallel
 # per GPU, in order on one GPU), then every result is compared with the phase's first line.
 # After them: sqlite export + analyze.py + gaps.py of every nsys report, CSV export + ncu_sum.py of every ncu report.
 set -uo pipefail
@@ -34,8 +34,9 @@ srun --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "
     if [ \${f#bit} != \$f ]; then
       mkdir -p $RUN/\$ph; A=\$(grep -v '^#' $P/\$f.txt)
       for g in \$(awk 'NF {print \$1}' <<< \"\$A\" | sort -u); do
-        ( awk -v g=\$g 'NF && \$1 == g' <<< \"\$A\" | while read -r gg nm envs; do
-            env CUDA_VISIBLE_DEVICES=\$g \$envs python tools/bitcheck.py configs/p2p_tools.toml --out $RUN/\$ph/\$nm.npz > $RUN/\$ph/\$nm.log 2>&1 < /dev/null
+        ( awk -v g=\$g 'NF && \$1 == g' <<< \"\$A\" | while read -r gg nm rest; do
+            rest=\" \$rest \"; envs=\${rest%% -- *}; sets=; [ \"\$envs\" != \"\$rest\" ] && sets=\"--set \${rest#* -- }\"
+            env CUDA_VISIBLE_DEVICES=\$g \$envs python tools/bitcheck.py configs/p2p_tools.toml --out $RUN/\$ph/\$nm.npz \$sets > $RUN/\$ph/\$nm.log 2>&1 < /dev/null
             echo \"bit \$nm rc=\$? \$(date +%T) \$(tail -1 $RUN/\$ph/\$nm.log | cut -c1-300)\"; done ) &
       done; wait
       first=\$(awk 'NF {print \$2; exit}' <<< \"\$A\")

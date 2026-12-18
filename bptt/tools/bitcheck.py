@@ -1,11 +1,11 @@
 """Bitwise check of an engine build or switch on the task: a fixed forward rollout and the exact gradient of a window's
 return, saved for comparison with another build or switch (same config, same GPU type).
 
-  python tools/bitcheck.py CONFIG --out A.npz [--n 2048 --warm 150 --horizon 16] [--set task.x=v ...]
+  python tools/bitcheck.py CONFIG --out A.npz [--n 1024 --warm 150 --horizon 16] [--set task.x=v ...]
   python tools/bitcheck.py --compare A.npz B.npz
 
 The run: reset n worlds (fixed key), `warm` control steps with fixed random actions (forward only: k_pre, k_post), then
-the gradient of the summed reward of `horizon` more steps with respect to their actions (forward and k_adjoint). Saved:
+the gradient of the summed reward (plus a fixed weighting of the policy's observations) of `horizon` more steps with respect to their actions (forward and k_adjoint). Saved:
 the states after the warm-up and after the window, the rewards and the gradient, and per-world hand-tool contact counts
 (so the check says how many worlds had contacts). --compare prints, per array, whether the bytes are equal, and the
 largest difference otherwise; exit status 0 only if every array is bitwise equal.
@@ -40,7 +40,7 @@ def main():
     ap.add_argument("config", nargs="?")
     ap.add_argument("--out")
     ap.add_argument("--compare", nargs=2)
-    ap.add_argument("--n", type=int, default=2048)
+    ap.add_argument("--n", type=int, default=1024)
     ap.add_argument("--warm", type=int, default=150)
     ap.add_argument("--horizon", type=int, default=16)
     ap.add_argument("--set", nargs="+", default=[])
@@ -68,17 +68,21 @@ def main():
             return s2, s2.ts.aux["tipc"].sum(-1) if "tipc" in s2.ts.aux else jnp.zeros(a.n)
         return jax.lax.scan(body, s, A)
 
+    o0 = env.policy_obs(s)[0]
+    Wo = jax.random.normal(jax.random.fold_in(key, 6), o0.shape[1:])  # a fixed weighting of the observation entries
+
     def ret(A, s):
         def body(s, u):
             s2 = env.batch_step(s, u)
             r, _ = env.reward(s, s2, u)
-            return s2, r
-        s2, r = jax.lax.scan(body, s, A)
-        return r.sum(), (s2, r)
+            o = env.policy_obs(s2)[0]
+            return s2, (r, (o.astype(jnp.float32) * Wo).sum(-1))
+        s2, (r, ow) = jax.lax.scan(body, s, A)
+        return r.sum() + 1e-3 * ow.sum(), (s2, r)
 
     sw, tipc = jax.jit(fwd)(s, Aw)
     (_, (sh, r)), g = jax.jit(jax.value_and_grad(ret, has_aux=True))(Ah, sw)
-    out = {"qpos_warm": sw.ts.qpos, "qvel_warm": sw.ts.qvel, "qpos_end": sh.ts.qpos, "qvel_end": sh.ts.qvel,
+    out = {"obs_warm": jax.jit(lambda s: env.policy_obs(s)[0])(sw), "qpos_warm": sw.ts.qpos, "qvel_warm": sw.ts.qvel, "qpos_end": sh.ts.qpos, "qvel_end": sh.ts.qvel,
            "reward": r, "grad": g}
     out = {k: np.asarray(v) for k, v in out.items()}
     tipc = np.asarray(tipc)
