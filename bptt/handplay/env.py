@@ -468,6 +468,8 @@ class HandPlay(Spec):
             Rg = jnp.broadcast_to(jnp.eye(3, dtype=F32), (B, 3, 3))
             ang = zero
             extra = {**extra, "stage": zero}
+        if cfg.w_slip > 0:                             # the tool's keypoints in the palm's frame, last step (w_slip)
+            extra = {**extra, "slip_rel": jnp.zeros((B, 12), F32), "slip_ok": zero}
         ko = self.kp_world(env, extra["oid"]) if "oid" in extra else None
         gkp = (gpos[:, None, :] + mv(Rg[:, None], ko) if ko is not None
                else gpos[:, None, :] + mv(Rg[:, None], jnp.asarray(c["kp"])[None]))
@@ -515,7 +517,24 @@ class HandPlay(Spec):
         return (self.cfg.w_vel_arm * jnp.sum(sab(s2.qvel[:, jnp.asarray(c["arm_v"])]), -1)
                 + self.cfg.w_vel_hand * jnp.sum(sab(s2.qvel[:, jnp.asarray(c["fing_v"])]), -1))
 
+    def tool_in_palm(self, env, F, s):
+        """(B, 12) the tool's four keypoints in the palm body's frame."""
+        m = env.original
+        pb = [m.body(i).name for i in range(m.nbody)].index("left_hand_C_MC")
+        pp, R = F.xpos[:, pb], F.xmat[:, pb]
+        kp = self.obj_kp(env, F, s)
+        return jnp.einsum("bji,bkj->bki", R, kp - pp[:, None, :]).reshape(kp.shape[0], 12)
+
     def after(self, env, s2, tgt, tipc):
+        a = self._after0(env, s2, tgt, tipc)
+        if self.cfg.w_slip > 0:
+            F = env.frames(s2)
+            z = jax.lax.stop_gradient(self.obj_pose(env, F)[0][:, 2])
+            a = {**a, "slip_rel": jax.lax.stop_gradient(self.tool_in_palm(env, F, s2)),
+                 "slip_ok": (z > s2.aux["rest_z"] + 0.02).astype(F32)}
+        return a
+
+    def _after0(self, env, s2, tgt, tipc):
         """The bookkeeping part of the state after a step (no gradient): servo targets, fingertip contacts, the
         success counter (keypoints within cfg.tol for cfg.hold_steps steps in a row), lift and regrasp counts."""
         cfg, a = self.cfg, s2.aux
@@ -861,6 +880,10 @@ class HandPlay(Spec):
             terms["far"] = cfg.w_far * jnp.maximum(0.6 - d_r, 0.0)
         if cfg.w_grip > 0:
             terms["grip"] = -cfg.w_grip * self._grip_effort(env, c, s2)
+        if cfg.w_slip > 0:                            # the tool sliding in the palm's frame while lifted, cm per step
+            ok = s.aux["slip_ok"] * jax.lax.stop_gradient((op[:, 2] > rest + 0.02).astype(F32))
+            dr = (self.tool_in_palm(env, F, s2) - s.aux["slip_rel"]).reshape(-1, 4, 3)
+            terms["slip"] = -cfg.w_slip * ok * 100.0 * jnp.mean(jnp.sqrt(jnp.sum(dr * dr, -1) + 1e-12), -1)
         if cfg.w_touch_force > 0:                     # touching fingers pushing beyond touch_force_free of their limit
             _, k = env.finger_servos()
             q = s2.qpos @ jnp.asarray(c["read"]).T

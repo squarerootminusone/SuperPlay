@@ -305,6 +305,9 @@ class HandplayConfig(BenchConfig):
                         "their solref time constant, solimp dmin, dmax and width (m), condim 4 with this torsional friction "
                         "(m), and solmix 100 so that their contacts take the pad's solref and solimp (empty: the hand's own "
                         "hard tips)", bitwise=True)
+    w_slip: float = opt(0.0, "reward=levels: penalty weight on the tool sliding in the hand while lifted: the mean step "
+                        "displacement (cm) of its four keypoints in the palm's frame (the previous step's position held "
+                        "fixed)", min=0.0, bitwise=True)
     finger_cap_deg: float = opt(0.0, "> 0: every finger servo target stays within this many degrees of its joint's "
                                 "angle (a compliance cap: in steady contact a servo pushes at most kp x cap)", min=0.0,
                                 bitwise=True)
