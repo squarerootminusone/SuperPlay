@@ -114,8 +114,10 @@ def engine_check(kind, params_text):
     conv = convert.to_engine(xml, assets, **hp.convert_options())
     m = conv.model
     rep = capability.check_forest(m)
-    bad = [(f.code, f.what[:120]) for f in rep if f.status == "error"]
-    return dict(nbody=int(m.nbody), nv=int(m.nv), npair=int(m.npair), ntendon=int(m.ntendon), errors=bad)
+    print(rep.summary())
+    print(rep.table())
+    return dict(nbody=int(m.nbody), nv=int(m.nv), npair=int(m.npair), ntendon=int(m.ntendon), ok=rep.ok(),
+                errors=[(f.code, f.what[:160]) for f in rep.errors()])
 
 
 def main():
