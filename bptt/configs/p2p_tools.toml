@@ -24,9 +24,14 @@
 # arms also set learner.window.remat=true|task.remat_names=true|%XLA=cbw (before: m15 f158abe, m13 6111678).
 # bptt.toml plus timing/nabla_runs.sh's settings. Before: delta, 0.02, menagerie, 0, 0, positive, 1.0.
 techniques = []
-
+# Since 18 Dec the hand does not pass through itself: 89 frictionless hand-hand pairs (task.self_pairs=env) and shapes
+# that enclose each link's visible mesh as its contacts with the object and the table (task.hand_shapes=enclose). The
+# 1 h validation (Clariden, 42 min, 20 recorded episodes): frames with any self-overlap 52% -> 0.7-1.4%, the hand's mesh
+# more than 0.5 mm into the object or table 49% -> 2-3% of frames, goals 15.1 -> 17.5 and 19.8, updates 5% slower.
 [task]
 family = "handplay"
+self_pairs = "env"
+hand_shapes = "enclose"
 env = "cube"
 squash = "clip"
 clamp_grad = "ste"
