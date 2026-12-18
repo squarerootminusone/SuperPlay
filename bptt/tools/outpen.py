@@ -33,7 +33,7 @@ def main():
         Q = z["qpos"]
         res = {}
         for kind in ("mesh", "shape"):
-            deep = []
+            deep, where = [], []
             for k in range(Q.shape[1]):
                 m = scene.p2p_model(m0, sp.pool, int(rj["episodes"][k]["oid"]))
                 hand = np.array([mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, m.geom_bodyid[g]).startswith("left_")
@@ -62,15 +62,22 @@ def main():
                 for f in range(0, Q.shape[0], a.every):
                     d.qpos[:] = Q[f, k]
                     mujoco.mj_fwdPosition(m, d)
-                    v = 0.0
+                    v, w = 0.0, None
                     for c in d.contact[:d.ncon]:
                         if pick[c.geom1] != pick[c.geom2] and (world[c.geom1] or world[c.geom2]) and c.dist < 0:
-                            v = max(v, -c.dist)
+                            if -c.dist > v:
+                                v, w = -c.dist, (c.geom1, c.geom2)
                     deep.append(v)
+                    if w:
+                        nm = lambda g: mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, g) or \
+                            mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, m.geom_bodyid[g])
+                        where.append((v, k, f, nm(w[0]), nm(w[1])))
             x = np.array(deep)
             res[kind] = dict(frames=len(x), share=float((x > 5e-4).mean()), mean_mm=float(x.mean() * 1e3),
                              when_mm=float(x[x > 5e-4].mean() * 1e3) if (x > 5e-4).any() else 0.0,
                              p99_mm=float(np.percentile(x, 99) * 1e3), max_mm=float(x.max() * 1e3))
+            where.sort(reverse=True)
+            res[kind]["deepest"] = [(round(v * 1e3, 2), k, f, g1, g2) for v, k, f, g1, g2 in where[:4]]
         print(rec.name, json.dumps(res), flush=True)
 
 
