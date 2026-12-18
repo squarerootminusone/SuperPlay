@@ -24,7 +24,7 @@ F = ("index", "middle", "ring", "pinky")
 PH = ("PP", "MP", "DP")
 L = lambda f, p: f"left_{f}_{p}"
 HULLS = ()                                             # maxhullvert of hull candidates (measured 18 Dec: too slow)
-SLABS = (0.5, 0.75)                                    # slab boxes: the enclosing box at this share of its height
+SLABS = ()                                    # slab boxes: the enclosing box at this share of its height
 
 
 def fm(x):
@@ -57,6 +57,28 @@ def main():
                 hs = h.copy()
                 hs[k] *= sf
                 fits[(L(f, p), f"s{int(sf * 100)}")] = dict(type="box", size=hs, pos=bx["pos"], quat=bx["quat"])
+    CONF = {"mA": {"PP": (0.5, 1.0), "MP": (0.75, 1.0), "DP": (0.75, 1.0)},
+            "mB": {"PP": (0.5, 0.7), "MP": (0.75, 1.0), "DP": (0.75, 1.0)},
+            "mC": {"PP": (0.45, 0.55), "MP": (0.75, 1.0), "DP": (0.75, 1.0)}}
+    for f in F:
+        for p in PH:
+            bx = fits[(L(f, p), "b")]
+            R = np.zeros(9)
+            mujoco.mju_quat2Mat(R, np.asarray(bx["quat"], float))
+            R = R.reshape(3, 3)
+            h = np.asarray(bx["size"], float)
+            k = 1 + int(np.argmax(h[1:]))              # the height axis (the larger minor one)
+            ch = {"PP": "MP", "MP": "DP"}.get(p)        # the distal direction: towards the child body
+            sgn = 1.0
+            if ch:
+                sgn = float(np.sign(R[:, 0] @ (m0.body_pos[bid(L(f, ch))] - np.asarray(bx["pos"]))) or 1.0)
+            for cname, conf in CONF.items():
+                fh, fl = conf[p]
+                hs = h.copy()
+                hs[k] *= fh
+                hs[0] *= fl
+                pos = np.asarray(bx["pos"], float) + R[:, 0] * sgn * h[0] * (1 - fl)
+                fits[(L(f, p), cname)] = dict(type="box", size=hs, pos=pos, quat=bx["quat"])
     fits[("left_pinky_MCP_VL", "e")] = selfgeom.fit(selfgeom.body_verts(m0, bid("left_pinky_MCP_VL")), "capsule", 102)
     fits[("left_pinky_MCP_VL", "b")] = selfgeom.fit(selfgeom.body_verts(m0, bid("left_pinky_MCP_VL")), "box", 102)
     d0 = mujoco.MjData(m0)
@@ -112,6 +134,8 @@ def main():
                 t = f"s{int(sf * 100)}"
                 cands[f"{f1}_{p1}/{f2}_{p2} {t}"] = (b1, b2, gid(b1 + "_" + t), gid(b2 + "_" + t))
             cands[f"{f1}_{p1}/{f2}_{p2} enc"] = (b1, b2, gid(b1 + "_e"), gid(b2 + "_e"))
+            for cname in ("mA", "mB", "mC"):
+                cands[f"{f1}_{p1}/{f2}_{p2} {cname}"] = (b1, b2, gid(b1 + "_" + cname), gid(b2 + "_" + cname))
             for nv in HULLS:
                 cands[f"{f1}_{p1}/{f2}_{p2} hull{nv}"] = (b1, b2, gid(b1 + f"_h{nv}"), gid(b2 + f"_h{nv}"))
     cands["palm/pinky_MCP_VL penc"] = ("left_hand_C_MC", "left_pinky_MCP_VL", gid("left_hand_C_MC_e"), gid("left_pinky_MCP_VL_e"))
