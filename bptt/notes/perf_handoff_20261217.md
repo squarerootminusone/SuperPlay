@@ -151,3 +151,12 @@ utilization of the m17 default at 2,048 worlds".
   of it hot, above the ~128 KB instruction cache; the stalls are spread over the whole code (capacity, not one loop).
   k_pre 34% (242 KB), k_post 12% (384 KB). The lever is a smaller hot k_adjoint (rolled loops, `__noinline__` rare
   pair VJPs, a split by phase), checked with bitcheck.py and the parity chain. NablaEngine board: Open directions.
+
+## Results of 18 Dec, part 2: observation builder and k_adjoint code size (1,024 worlds, Clariden)
+
+- `task.obs_barrier=true` (optimization_barrier on the shared poses and on the observation pieces before the join) is bitwise equal to the default (deterministic XLA ops: observations, states, rewards, gradient). It gives no measurable gain at 1,024 worlds. The 141-entry concat fusion takes only 2.0 ms per update there (62 µs x 32). Total XLA fusion time fell by 1 ms of ~200 ms. Benches: 0.1644 / 0.1700 s per update with it, 0.1633 / 0.1645 without. Left off.
+- Code size per routine (`clariden/util/codesize.sbatch`: an engine build with `-lineinfo` whose build directory is kept, joined per instruction with Nsight Compute). The box-box dual derivative (`bb_box_box_t<D1>`, 64 KB) and the capsule-box candidate search (`cb_segs_t`, 49 KB) were fully unrolled. Together they took ~20% of k_adjoint's executed instructions and ~30% of its instruction-fetch stalls.
+- NablaEngine `feat/adj-code-size` (8e69b61), `DK_CONTACT_ROLL`, off by default; the default is bitwise equal to main:
+  - `=1` rolls those loops and keeps the box clip out of line in the adjoint's D1 copies only. k_adjoint 403 → 357 KB. Bitwise equal to the default. 0.1607 / 0.1622 s per update vs 0.1640 / 0.1646 (-1.8%).
+  - `=2` does the same for every copy (k_pre 242 → 203 KB too). 0.1585 / 0.1576 vs 0.1628 / 0.1649 (-3.6%). One k_adjoint launch takes 1.23 ms instead of 1.38, and fetch stalls drop from 62.5% to 54.2% of samples. But forward rounding changes from the first step (3 of 37,888 qpos entries, 4e-11). nvcc's default `-fmad=true` lets an inlining change move FMA fusion in plain-float code. Only the D1 / RF code, which rounds explicitly, can shrink without changing bits.
+- Parity chain (validate and gradcheck, w16) running for the default and for `=1`.
