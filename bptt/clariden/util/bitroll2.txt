@@ -1,0 +1,4 @@
+# DK_CONTACT_ROLL 1 (the adjoint's D1 copies only) and 2 (every copy) against the default of the same engine, deterministic XLA, 1,024 worlds; def is also compared by hand with main's build (bitroll/base.npz).
+0 def XLA_FLAGS=--xla_gpu_deterministic_ops=true
+1 d1 XLA_FLAGS=--xla_gpu_deterministic_ops=true DK_CONTACT_ROLL=1
+2 all XLA_FLAGS=--xla_gpu_deterministic_ops=true DK_CONTACT_ROLL=2
