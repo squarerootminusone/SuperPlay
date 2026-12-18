@@ -27,7 +27,7 @@ ARM_JOINTS = tuple(f"joint{i}" for i in range(1, 8))
 ARM_ACTS = tuple(f"actuator{i}" for i in range(1, 8))
 FLANGE = "0 0 0.045"                    # the arm's attachment site in link7; the hand's forearm starts there
 LYING = "0.70710678 0 0.70710678 0"     # geom frame with its z axis along the body's x axis
-SHAPES = ("box", "sphere", "capsule", "cylinder", "roll", "p2p")
+SHAPES = ("box", "sphere", "capsule", "cylinder", "roll", "p2p", "lpeg")
 BASE = (("x", "slide", "1 0 0"), ("y", "slide", "0 1 0"), ("z", "slide", "0 0 1"), ("rx", "hinge", "1 0 0"),
         ("ry", "hinge", "0 1 0"), ("rz", "hinge", "0 0 1"))
 TIPS = ("rh_ffdistal", "rh_mfdistal", "rh_rfdistal", "rh_lfdistal", "rh_thdistal")
@@ -113,6 +113,50 @@ def p2p_bounds(P):
 def p2p_geoms(bounds):
     """The object geom names of a scene built with these bounds, in the engine's per-world block order."""
     return tuple(g for g in P2P_GEOMS if g != "obj_hcyl" or bounds["cyl"] is not None)
+
+
+def lpeg_boxes(la, w, lb, h, grow=0.0):
+    """The L-peg's two boxes in its body frame: [(centre, half extents)], the long arm along x (full length la, width
+    w) centred on the origin and the short arm sticking out lb along +y at its +x end, both of height h. grow widens
+    every box by this much on each side in x and y (the socket's hole at clearance grow)."""
+    return [((0.0, 0.0, 0.0), (la / 2 + grow, w / 2 + grow, h / 2)),
+            ((la / 2 - w / 2, w / 2 + lb / 2, 0.0), (w / 2 + grow, lb / 2 + grow, h / 2))]
+
+
+def lpeg_body(lp, mass, mu, obj_solimp=""):
+    """The L-peg body (two boxes, lpeg_boxes; mass split by volume) standing on the table, as the cube's."""
+    att = f'condim="3" friction="{mu} 0.005 0.0001" contype="2" conaffinity="1"' + obj_contact(obj_solimp)
+    boxes = lpeg_boxes(lp["la"], lp["w"], lp["lb"], lp["h"])
+    vol = [8 * hx * hy * hz for _, (hx, hy, hz) in boxes]
+    g = "".join(f'<geom name="{n}" type="box" size="{hx} {hy} {hz}" pos="{cx} {cy} {cz}" mass="{mass * v / sum(vol)}" '
+                f'{att} rgba="0.2 0.5 0.85 1"/>'
+                for n, ((cx, cy, cz), (hx, hy, hz)), v in zip(("obj", "obj_b"), boxes, vol))
+    return f'<body name="obj" pos="0 0 {lp["h"] / 2}"><freejoint name="obj"/>{g}</body>'
+
+
+def socket_boxes(lp, clear, depth, wall):
+    """The socket for the L-peg standing at the origin (identity orientation): the solid around an L-shaped hole that is
+    the peg's footprint widened by clear on every side, depth high on the table, walls wall thick, as five boxes
+    [(centre, half extents)]: four walls round the hole's bounding box and the block in the L's notch."""
+    la, w, lb, c, t = lp["la"], lp["w"], lp["lb"], clear, wall
+    xlo, xhi, ylo, yhi = -la / 2 - c, la / 2 + c, -w / 2 - c, w / 2 + lb + c
+    rects = [(xlo - t, xhi + t, ylo - t, ylo), (xlo - t, xhi + t, yhi, yhi + t), (xlo - t, xlo, ylo, yhi),
+             (xhi, xhi + t, ylo, yhi), (xlo, la / 2 - w - c, w / 2 + c, yhi)]
+    return [(((x0 + x1) / 2, (y0 + y1) / 2, depth / 2), ((x1 - x0) / 2, (y1 - y0) / 2, depth / 2))
+            for x0, x1, y0, y1 in rects]
+
+
+def add_socket(xml, lp, clear, depth, wall, at, mu, arm_table=False):
+    """The scene's MJCF text with the socket (socket_boxes) at `at` (x, y) on the table: static boxes named socket0..4
+    that collide with the hand and the object as the table does."""
+    root = ET.fromstring(xml)
+    wb = root.find("worldbody")
+    i = list(wb).index(next(g for g in wb.iter("geom") if g.get("name") == "table"))
+    for k, ((cx, cy, cz), (hx, hy, hz)) in enumerate(socket_boxes(lp, clear, depth, wall)):
+        wb.insert(i + 1 + k, ET.fromstring(
+            f'<geom name="socket{k}" type="box" size="{hx} {hy} {hz}" pos="{cx + at[0]} {cy + at[1]} {cz}" '
+            f'friction="{mu} 0.005 0.0001" contype="0" conaffinity="{7 if arm_table else 3}" rgba="0.45 0.5 0.55 1"/>'))
+    return ET.tostring(root, encoding="unicode")
 
 
 def obj_contact(spec):
@@ -354,8 +398,8 @@ def p2p_table(xml):
 def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_collide=False, kp_lin=20000.0,
             kv_lin=800.0, kp_rot=400.0, kv_rot=20.0, lin_range=(0.35, 0.35, 0.5), rot_range=(0.8, 0.8, 1.6),
             obj_first=False, shape="box", half_y=0.0, half_z=0.0, arm="", arm_x=-1.1, arm_z=0.0, cone="elliptic",
-            obj_solimp="", hand="shadow", arm_table=False, visual=False, p2p=None, nativeccd=False):
-    """MJCF text of the scene. nativeccd: MuJoCo's native CCD on (box-box and the cylinder pairs by GJK/EPA in both
+            obj_solimp="", hand="shadow", arm_table=False, visual=False, p2p=None, nativeccd=False, lpeg=None):
+    """MJCF text of the scene. shape="lpeg" with lpeg=dict(la, w, lb, h): the L-peg (lpeg_body). nativeccd: MuJoCo's native CCD on (box-box and the cylinder pairs by GJK/EPA in both
     simulators); off (default): box-box by the separating-axis routine, but MuJoCo C then collides cylinder pairs
     with libccd while the engine always uses native CCD for them. shape="p2p" with p2p=p2p_bounds(pool): Play2Perfect's handle-and-head object body
     (p2p_body) at the pool's largest sizes, whose per-world sizes the engine sets. The base joints are named base_<x|y|z|rx|ry|rz>, their servos base_a<...>, the object
@@ -368,7 +412,7 @@ def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_col
     if hand == "sharpa":
         return _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, kv_lin, kp_rot, kv_rot,
                                lin_range, rot_range, obj_first, shape, half_y, half_z, arm, arm_x, arm_z, cone,
-                               obj_solimp, arm_table, visual, p2p, nativeccd)
+                               obj_solimp, arm_table, visual, p2p, nativeccd, lpeg)
     root = ET.parse(HAND_XML).getroot()
     comp = root.find("compiler")
     comp.attrib.pop("meshdir", None)
@@ -415,12 +459,12 @@ def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_col
     wb.remove(hand)
     return _finish(root, wb, hand, (FLANGE, "1 0 0 0"), MOUNT_QUAT, mu, kp_lin, kv_lin, kp_rot, kv_rot, lin_range,
                    rot_range, obj_first, shape, half, half_y, half_z, mass, arm, arm_x, arm_z, obj_solimp, arm_table,
-                   visual, p2p)
+                   visual, p2p, lpeg)
 
 
 def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, kv_lin, kp_rot, kv_rot, lin_range,
                     rot_range, obj_first, shape, half_y, half_z, arm, arm_x, arm_z, cone, obj_solimp, arm_table, visual,
-                    p2p=None, nativeccd=False):
+                    p2p=None, nativeccd=False, lpeg=None):
     meta = json.loads(SHARPA_META.read_text())
     root = ET.parse(SHARPA_XML).getroot()
     comp = root.find("compiler")
@@ -471,11 +515,11 @@ def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, 
         ET.SubElement(b, "inertial", pos="0 0 0", mass="0.01", diaginertia="1e-5 1e-5 1e-5")
     return _finish(root, wb, hand, (meta["mount_pos"], meta["mount_quat"]), meta["floating_quat"], mu, kp_lin, kv_lin,
                    kp_rot, kv_rot, lin_range, rot_range, obj_first, shape, half, half_y, half_z, mass, arm, arm_x,
-                   arm_z, obj_solimp, arm_table, visual, p2p)
+                   arm_z, obj_solimp, arm_table, visual, p2p, lpeg)
 
 
 def _finish(root, wb, hand, mount, floating_quat, mu, kp_lin, kv_lin, kp_rot, kv_rot, lin_range, rot_range, obj_first,
-            shape, half, half_y, half_z, mass, arm, arm_x, arm_z, obj_solimp, arm_table, visual, p2p=None):
+            shape, half, half_y, half_z, mass, arm, arm_x, arm_z, obj_solimp, arm_table, visual, p2p=None, lpeg=None):
     """The parts both hands share: the arm or the servo base, the table, the object and the base servos."""
     if arm:
         assert arm == "iiwa14", arm
@@ -504,6 +548,10 @@ def _finish(root, wb, hand, mount, floating_quat, mu, kp_lin, kv_lin, kp_rot, kv
     if shape == "p2p":
         assert p2p is not None and not obj_first, "shape p2p: needs p2p bounds, not with obj_first"
         wb.append(ET.fromstring(p2p_body(p2p, mu, obj_solimp)))
+        return _actuators(root, arm, kp_lin, kv_lin, kp_rot, kv_rot, lin_range, rot_range)
+    if shape == "lpeg":
+        assert lpeg is not None and not obj_first, "shape lpeg: needs the peg's sizes, not with obj_first"
+        wb.append(ET.fromstring(lpeg_body(lpeg, mass, mu, obj_solimp)))
         return _actuators(root, arm, kp_lin, kv_lin, kp_rot, kv_rot, lin_range, rot_range)
     geom, rest_z = obj_geom(shape, half, half_y, half_z)
     (wb.append if not obj_first else (lambda el: wb.insert(0, el)))(ET.fromstring(

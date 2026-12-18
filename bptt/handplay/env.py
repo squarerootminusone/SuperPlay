@@ -144,6 +144,14 @@ class HandPlay(Spec):
             # the scene's box: a cube (its inertial frame is then the body frame) of the largest half extent, or
             # with inertia=fixed of half cfg.half, whose inertia every world then has
             box = dict(half=float(cfg.half if cfg.inertia == "fixed" else self.sizes.max()), shape="box")
+        self.lpeg = None
+        if cfg.shape == "lpeg":                        # the L-peg (scene.lpeg_body) and, with goals=socket, its socket
+            v = [float(x) * 1e-3 for x in cfg.lpeg.split(",")]
+            assert len(v) == 4 and min(v) > 0, "task.lpeg: four positive sizes in mm"
+            assert not cfg.sizes and not cfg.objects, "task.shape=lpeg: not with task.sizes or task.objects"
+            self.lpeg = dict(la=v[0], w=v[1], lb=v[2], h=v[3])
+            box = {**box, "lpeg": self.lpeg}
+        assert (cfg.goals == "socket") == (cfg.shape == "lpeg"), "task.goals=socket and task.shape=lpeg go together"
         self.compose_kw = dict(timestep=cfg.timestep, mass=cfg.mass, mu=cfg.mu, self_collide=cfg.self_collide, obj_first=cfg.obj_first,
                                arm=cfg.arm, arm_x=cfg.arm_x, arm_z=cfg.arm_z, cone=cfg.cone,
                                obj_solimp=cfg.obj_solimp + (";" + cfg.obj_solref if cfg.obj_solref else ""), hand=cfg.hand, arm_table=cfg.arm_table,
@@ -200,7 +208,12 @@ class HandPlay(Spec):
         if self.cfg.mu_rest > 0:
             assert self.cfg.hand == "sharpa", "task.mu_rest: needs task.hand=sharpa"
             xml = scene.set_friction(xml, self.cfg.mu_rest, self.cfg.mu_tip)
-        return scene.p2p_table(xml) if self.cfg.table == "p2p" else xml
+        xml = scene.p2p_table(xml) if self.cfg.table == "p2p" else xml
+        if self.cfg.goals == "socket":
+            c = self.cfg
+            xml = scene.add_socket(xml, self.lpeg, c.socket_clear, c.socket_depth, c.socket_wall, (c.socket_x, c.socket_y),
+                                   c.mu_rest if c.mu_rest > 0 else c.mu, c.arm_table)
+        return xml
 
     def _out(self, p):
         """(B,) 1 where the object at p (B, 3) has left the workspace."""
@@ -297,8 +310,15 @@ class HandPlay(Spec):
         tips = np.zeros((1, 5), np.float32)            # filled at the first step (needs the engine's pair list)
         # rest_z: the object's centre height at rest (one size); with several sizes it is each world's aux["rest_z"]
         rest_z = (None if self.sizes is not None or self.pool is not None
+                  else self.lpeg["h"] / 2 if self.lpeg is not None
                   else float(scene.obj_geom(cfg.shape, cfg.half, cfg.half_y, cfg.half_z)[1]))
         kp = (cfg.kp_len or cfg.half * cfg.kp_scale) * KP
+        socket = None
+        if cfg.goals == "socket":                      # the inserted pose (upright, as the socket) and the one above it
+            ins = np.array([cfg.socket_x, cfg.socket_y, rest_z], np.float32)
+            pre = ins + np.array([0.0, 0.0, cfg.socket_pre], np.float32)
+            socket = dict(in_pos=ins, pre_pos=pre, in_kp=(ins[None] + kp).astype(np.float32),
+                          pre_kp=(pre[None] + kp).astype(np.float32))
         pool = None
         if self.pool is not None:                      # Play2Perfect: reward keypoints of a fixed size (its fixed_size
             from handplay import p2p_objects           # x keypoint_scale / 2), observed keypoints of the object's scale
@@ -313,7 +333,8 @@ class HandPlay(Spec):
         models = None if self.sizes is None else scene.sized_models(m, self.sizes, cfg.mass, cfg.inertia != "fixed")
         self._c = dict(L=L, site0=site0.astype(np.float32), palm_normal=site_mat, lo=lo, hi=hi, dscale=dscale, fabs=fabs, arm_v=arm_v, fing_v=fing_v,
                        pose0=pose0, qlo=qlo, qhi=qhi, fingers=fingers, kp=kp, tips=tips, rest_z=rest_z,
-                       home=home, read=L["read"], pair_tip=None, sizes=self.sizes, models=models, pool=pool)
+                       home=home, read=L["read"], pair_tip=None, sizes=self.sizes, models=models, pool=pool,
+                       socket=socket)
         return self._c
 
     def pair_tip(self, env):
@@ -374,8 +395,8 @@ class HandPlay(Spec):
         fm = np.zeros(env.nq, np.float32)
         fm[c["fingers"]] = 1.0
         q = jnp.clip(q + noise * jnp.asarray(fm), jnp.asarray(c["qlo"]), jnp.asarray(c["qhi"]))
-        oxy = rnd.uniform((B, 2), -cfg.obj_xy, cfg.obj_xy)
-        yaw = rnd.uniform((B,), -math.pi, math.pi)
+        oxy = rnd.uniform((B, 2), -cfg.obj_xy, cfg.obj_xy) + jnp.asarray([cfg.obj_x0, cfg.obj_y0], F32)
+        yaw = rnd.uniform((B,), -math.radians(cfg.start_yaw), math.radians(cfg.start_yaw))
         zero = jnp.zeros((B,), F32)
         extra = {}
         if c["pool"] is not None:                       # pool objects in turn along the batch, from a random first one
@@ -435,6 +456,11 @@ class HandPlay(Spec):
                 extra = {**extra, "push_p": jnp.exp(rnd.uniform((B,), lo, hi)), "plift": zero}
             if cfg.reward == "p2p":                    # the records of _p2p_records; -1: the next step's own distances
                 extra = {**extra, "rec_lift": zero, "rec_kp": zero - 1.0, "rec_tip": jnp.full((B, 5), -1.0, F32)}
+        if cfg.goals == "socket":                      # first stage: the peg upright socket_pre above the socket
+            gpos = jnp.broadcast_to(jnp.asarray(c["socket"]["pre_pos"]), (B, 3))
+            Rg = jnp.broadcast_to(jnp.eye(3, dtype=F32), (B, 3, 3))
+            ang = zero
+            extra = {**extra, "stage": zero}
         ko = self.kp_world(env, extra["oid"]) if "oid" in extra else None
         gkp = (gpos[:, None, :] + mv(Rg[:, None], ko) if ko is not None
                else gpos[:, None, :] + mv(Rg[:, None], jnp.asarray(c["kp"])[None]))
@@ -483,6 +509,14 @@ class HandPlay(Spec):
         tipc = sg(tipc)
         if cfg.goals == "p2p":
             return self._chain(env, s2, a, sg(dmax), sg(rot), sg(z), tgt, tipc, up)
+        if cfg.goals == "socket":                      # the second stage starts once the peg is above the socket
+            S = self.consts(env)["socket"]
+            done = a["stage"] > 0.5
+            switch = ~done & (sg(dmax) < cfg.socket_pre_tol)
+            hold = jnp.where(done & (sg(dmax) < cfg.tol), a["hold"] + 1.0, 0.0)
+            a = {**a, "stage": jnp.maximum(a["stage"], switch.astype(F32)),
+                 "goal_pos": jnp.where(switch[:, None], jnp.asarray(S["in_pos"])[None], a["goal_pos"]),
+                 "goal_kp": jnp.where(switch[:, None], jnp.asarray(S["in_kp"]).reshape(1, 12), a["goal_kp"])}
         return {**a, "tgt": tgt, "tipc": tipc, "hold": hold,
                 "succ": jnp.maximum(a["succ"], (hold >= cfg.hold_steps).astype(F32)),
                 "lifted": jnp.maximum(a["lifted"], (sg(z) > c_rest + 0.03).astype(F32)),
@@ -692,7 +726,10 @@ class HandPlay(Spec):
                 "obj_rel": op - palm, "obj_z": op[:, 2:3], "obj_R": oR[:, :, :2].reshape(-1, 6),
                 "obj_v": jnp.concatenate([s.qvel[:, ov:ov + 3], 0.1 * s.qvel[:, ov + 3:ov + 6]], -1),
                 "tips_rel": (self.tips(env, F) - op[:, None, :]).reshape(-1, 15),
-                "kp_err": (s.aux["goal_kp"].reshape(-1, 4, 3) - kp).reshape(-1, 12), **size}
+                "kp_err": (s.aux["goal_kp"].reshape(-1, 4, 3) - kp).reshape(-1, 12), **size,
+                **({"stage": s.aux["stage"][:, None],      # the stage, and the keypoints' way to the inserted pose
+                    "kp_err_in": (jnp.asarray(c["socket"]["in_kp"])[None] - kp).reshape(-1, 12)}
+                   if self.cfg.goals == "socket" else {})}
 
     def _progress(self, env, st, F, goal):
         """What task.reward = changes pays differences of, against the goal fields `goal`: minus the summed fingertip
@@ -785,18 +822,24 @@ class HandPlay(Spec):
         d_tips = norm(self.tips(env, F) - op[:, None, :])
         d_reach = (jnp.sum(d_tips, -1) + norm(palm - op)) / 6.0
         sg_ = s2
-        if cfg.goals == "p2p":                         # the goal in force during the step: s2 may hold the next one
+        if cfg.goals in ("p2p", "socket"):             # the goal in force during the step: s2 may hold the next one
             sg_ = s2._replace(aux={**s2.aux, **{k: s.aux[k] for k in ("goal_pos", "goal_R", "goal_kp")}})
         d_kp, d_max, _, rot = self.errors(env, sg_, F)
         d_r = d_kp if cfg.reward_kp == "goal" else self._sphere_dist(env, sg_, F)   # the reward's own keypoints
         gz, rest = sg_.aux["goal_pos"][:, 2], s2.aux["rest_z"]
-        lift = jnp.clip((op[:, 2] - rest) / (gz - rest), 0.0, 1.0)
+        if cfg.goals == "socket":                      # lifted to the first stage's height; full once past that stage
+            lift = jnp.where(s.aux["stage"] > 0.5, 1.0, jnp.clip((op[:, 2] - rest) / cfg.socket_pre, 0.0, 1.0)) \
+                if cfg.socket_pre > 0 else jnp.ones_like(rest)
+        else:
+            lift = jnp.clip((op[:, 2] - rest) / (gz - rest), 0.0, 1.0)
         terms = {"reach": cfg.w_reach * (1.0 - jnp.tanh(d_reach / 0.08)), "lift": cfg.w_lift * lift,
                  "goal": cfg.w_goal * (1.0 - jnp.tanh(d_r / 0.10)),
                  "bonus": cfg.w_bonus * jnp.exp(-(d_r / 0.02) ** 2),
                  "act": -cfg.w_act * self._act_cost(c, action) - self._speed_cost(c, s2)}
         if cfg.w_far > 0:
             terms["far"] = cfg.w_far * jnp.maximum(0.6 - d_r, 0.0)
+        if cfg.goals == "socket":
+            terms["stage"] = cfg.w_stage * s2.aux["stage"]
         if cfg.w_rot > 0:                              # the angle to the goal, smooth at zero: sin(angle / 2) from the matrices
             R, Rg = self.obj_pose(env, F)[1], sg_.aux["goal_R"].reshape(-1, 3, 3)
             sh = jnp.sqrt(jnp.maximum((3.0 - jnp.sum(R * Rg, (1, 2))) / 4.0, 0.0) + 1e-6)

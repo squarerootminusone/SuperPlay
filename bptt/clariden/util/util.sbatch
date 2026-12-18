@@ -13,6 +13,9 @@
 # ENGINE / ENGCACHE (optional): another engine checkout and its kernel cache in place of env-m17.sh's. A phase whose
 # file name starts with "bit" holds lines "<gpu> <name> [VAR=VALUE ...] [-- task.x=v ...]": tools/bitcheck.py runs per line (in parallel
 # per GPU, in order on one GPU), then every result is compared with the phase's first line.
+# A phase whose file name starts with "sock" holds lines "<gpu> <name> [socketcheck.py arguments]": tools/socketcheck.py
+# on the config CFG per line (the L-peg socket scene). CFG (optional): the config of every phase (default
+# configs/p2p_tools.toml).
 # After them: sqlite export + analyze.py + gaps.py of every nsys report, CSV export + ncu_sum.py of every ncu report.
 set -uo pipefail
 U=/iopsstor/scratch/cscs/paulmist/p2p-util-20261218; C=${CODE:?}; RUN=$U/runs/${OUT:?}; mkdir -p $RUN
@@ -31,19 +34,28 @@ srun --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "
   for ph in $PHASES; do
     f=\${ph%_bind}; b=0; [ \$f != \$ph ] && b=1
     echo \"phase \$ph start \$(date +%T)\"
+    if [ \${f#sock} != \$f ]; then
+      mkdir -p $RUN/\$ph; A=\$(grep -v '^#' $P/\$f.txt)
+      for g in \$(awk 'NF {print \$1}' <<< \"\$A\" | sort -u); do
+        ( awk -v g=\$g 'NF && \$1 == g' <<< \"\$A\" | while read -r gg nm rest; do
+            CUDA_VISIBLE_DEVICES=\$g python tools/socketcheck.py ${CFG:-configs/p2p_tools.toml} --out $RUN/\$ph/\$nm \$rest > $RUN/\$ph/\$nm.log 2>&1 < /dev/null
+            echo \"sock \$nm rc=\$? \$(date +%T)\"; grep -E '^\\{' $RUN/\$ph/\$nm.log | cut -c1-900; grep -m3 -E 'Traceback|Error' $RUN/\$ph/\$nm.log | cut -c1-300; done ) &
+      done; wait
+      continue
+    fi
     if [ \${f#bit} != \$f ]; then
       mkdir -p $RUN/\$ph; A=\$(grep -v '^#' $P/\$f.txt)
       for g in \$(awk 'NF {print \$1}' <<< \"\$A\" | sort -u); do
         ( awk -v g=\$g 'NF && \$1 == g' <<< \"\$A\" | while read -r gg nm rest; do
             rest=\" \$rest \"; envs=\${rest%% -- *}; sets=; [ \"\$envs\" != \"\$rest\" ] && sets=\"--set \${rest#* -- }\"
-            env CUDA_VISIBLE_DEVICES=\$g \$envs python tools/bitcheck.py configs/p2p_tools.toml --out $RUN/\$ph/\$nm.npz \$sets > $RUN/\$ph/\$nm.log 2>&1 < /dev/null
+            env CUDA_VISIBLE_DEVICES=\$g \$envs python tools/bitcheck.py ${CFG:-configs/p2p_tools.toml} --out $RUN/\$ph/\$nm.npz \$sets > $RUN/\$ph/\$nm.log 2>&1 < /dev/null
             echo \"bit \$nm rc=\$? \$(date +%T) \$(tail -1 $RUN/\$ph/\$nm.log | cut -c1-300)\"; done ) &
       done; wait
       first=\$(awk 'NF {print \$2; exit}' <<< \"\$A\")
       for nm in \$(awk 'NF {print \$2}' <<< \"\$A\" | tail -n +2); do echo \"== \$first vs \$nm\"; python tools/bitcheck.py --compare $RUN/\$ph/\$first.npz $RUN/\$ph/\$nm.npz; done
       continue
     fi
-    CONFIG=configs/p2p_tools.toml ARMS=\"\$(grep -v '^#' $P/\$f.txt)\" TASK_OVERRIDE=' ' PREBUILD_SCENES=none BIND_NUMA=\$b \
+    CONFIG=${CFG:-configs/p2p_tools.toml} ARMS=\"\$(grep -v '^#' $P/\$f.txt)\" TASK_OVERRIDE=' ' PREBUILD_SCENES=none BIND_NUMA=\$b \
       PROF_START=30 PROF_N=4 NSYS=$P/wrap.sh RUN=$RUN/\$ph bash $C/timing/nabla_runs.sh
   done
   for so in \$DK_CACHE_DIR/*.so; do echo \"== \$so\"; cuobjdump -res-usage \$so 2>&1 | grep -A1 -E 'k_(adjoint|post|pre|pre_a|ccd)[^a-z_]' ; done > $RUN/resusage_end.txt

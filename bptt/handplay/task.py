@@ -18,7 +18,9 @@ class HandplayConfig(BenchConfig):
     env: str = opt("cube", "object", choices=("cube",), bitwise=True)
     half: float = opt(0.03, "half edge of the cube, m (box: half extent along x; other shapes: radius)", bitwise=True)
     shape: str = opt("box", "object shape; capsule and roll lie along x, cylinder stands",
-                     choices=("box", "sphere", "capsule", "cylinder", "roll"), bitwise=True)
+                     choices=("box", "sphere", "capsule", "cylinder", "roll", "lpeg"), bitwise=True)
+    lpeg: str = opt("60,20,20,50", "shape=lpeg: the L-peg (two boxes, scene.lpeg_boxes): long-arm length, width, short-arm "
+                    "length beyond the long arm, height, mm", bitwise=True)
     half_y: float = opt(0.0, "box: half extent along y, m (0: as half)", bitwise=True)
     half_z: float = opt(0.0, "box: half extent along z; capsule, cylinder, roll: half length, m (0: as half)",
                         bitwise=True)
@@ -189,7 +191,27 @@ class HandplayConfig(BenchConfig):
                      "goal and ends at 50 goals (episode_s is then only a cap); a step is rewarded against the goal in "
                      "force during it, also the step that reaches it; the tolerance follows P2P's curriculum "
                      "(p2p_tol0 down to p2p_tol1, x 0.9 whenever finished episodes average p2p_cur_goals goals, at most "
-                     "once per p2p_cur_s of simulated time), shared by the batch", choices=("", "p2p"), bitwise=True)
+                     "once per p2p_cur_s of simulated time), shared by the batch. socket (needs shape=lpeg): insert the "
+                     "L-peg into a socket of boxes on the table (scene.socket_boxes), in two stages: first the peg "
+                     "socket_pre above its inserted pose, then, once every keypoint is within socket_pre_tol of that, "
+                     "the inserted pose itself; success as with no goals (tol, hold_steps) in the second stage",
+                     choices=("", "p2p", "socket"), bitwise=True)
+    socket_clear: float = opt(0.005, "goals=socket: the hole's clearance on every side of the peg, m", min=0.0, bitwise=True)
+    socket_depth: float = opt(0.025, "goals=socket: the socket's height on the table (the insertion depth), m", min=1e-3,
+                              bitwise=True)
+    socket_wall: float = opt(0.015, "goals=socket: the socket's wall thickness, m", min=1e-3, bitwise=True)
+    socket_x: float = opt(0.02, "goals=socket: the socket's position on the table (its hole's long-arm centre), m",
+                          bitwise=True)
+    socket_y: float = opt(0.09, "goals=socket: the same along y, m", bitwise=True)
+    socket_pre: float = opt(0.04, "goals=socket: height of the first stage's goal above the inserted pose, m", min=0.0,
+                            bitwise=True)
+    socket_pre_tol: float = opt(0.01, "goals=socket: the first stage is done when every keypoint is within this of its "
+                                "goal, m", min=1e-4, bitwise=True)
+    w_stage: float = opt(3.0, "goals=socket: reward of each step once the first stage is done (it outweighs the goal "
+                         "terms' drop when the goal moves into the socket)", min=0.0, bitwise=True)
+    obj_x0: float = opt(0.0, "start: centre of the object's position range on the table, m", bitwise=True)
+    obj_y0: float = opt(0.0, "start: the same along y, m", bitwise=True)
+    start_yaw: float = opt(180.0, "start: the object's yaw is uniform within +-this, deg", min=0.0, max=180.0, bitwise=True)
     goal_reach: float = opt(0.0, "goals=p2p: only goals at most this far from the arm's shoulder, m (0: any). With a straight "
                             "arm the centre of a held tool gets to about 1.10 m; 0.99 is 90% of that", min=0.0, bitwise=True)
     goal_clear: bool = opt(False, "goals=p2p: only goals whose tool, turned as the goal asks, is nowhere below the table's "
@@ -662,7 +684,8 @@ def summary(m, pool=None):
             # several sizes: success per size, in the order of task.sizes
             **({f"success_obj{k}": f(m["succ"][m["oid"] == k]) for k in np.unique(m["oid"]).astype(int)}
                if "oid" in m and pool is None else {}),
-            **(_pool_rows(m, pool) if pool is not None else {})}
+            **(_pool_rows(m, pool) if pool is not None else {}),
+            **({"above_socket": f(m["stage"])} if "stage" in m else {})}     # goals=socket: the first stage done
 
 
 def _pool_rows(m, pool):
@@ -716,7 +739,7 @@ class EngineEvaluator:
             return dict(succ=a["succ"], lifted=a["lifted"], regrasp=a["regrasp"], kp_end=kp, pos_end=pos, rot_end=rot,
                         z_end=sp.obj_pose(tk, F)[0][:, 2], z_lift=a["rest_z"] + 0.03, ret=ret,
                         alive=alive.astype(jnp.float32), tips_mean=tips / env.time_limit,
-                        **({"oid": a["oid"]} if "oid" in a else {}))
+                        **({"oid": a["oid"]} if "oid" in a else {}), **({"stage": a["stage"]} if "stage" in a else {}))
         self.fn = run
 
     def evaluate(self, actor):
