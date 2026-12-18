@@ -18,42 +18,44 @@ from pathlib import Path
 
 
 def sass_with_lines(obj, kernel):
+    """[(offset, chain, opcode)] of the kernel's instructions; chain: the source lines of the inline chain, innermost
+    first (nvdisasm -gi prints one '//## File ..., line A inlined at ..., line B' per level before an instruction)."""
     d = Path(tempfile.mkdtemp())
     subprocess.run(["cuobjdump", "-xelf", "all", str(obj)], cwd=d, check=True, stdout=subprocess.DEVNULL)
-    cub = sorted(d.glob("*.cubin")) or sorted(d.glob("*sm_90*"))
     out = []
-    for c in cub:
+    for c in sorted(d.glob("*.cubin")):
         txt = subprocess.run(["nvdisasm", "-gi", "-c", str(c)], stdout=subprocess.PIPE, universal_newlines=True).stdout
-        fn, line, chain = None, None, []
+        fn, chain, fresh = None, [], True
         for ln in txt.splitlines():
-            m = re.match(r"\s*\.text\.(\S+):", ln) or re.match(r"^(\S+):\s*$", ln)
-            if m and ("_Z" in m.group(1) or "k_" in m.group(1)):
+            m = re.match(r"^\.text\.(\S+):", ln.strip())
+            if m:
                 fn = m.group(1)
                 continue
-            m = re.search(r'//## File ".*?", line (\d+)(.*)', ln)
+            m = re.search(r'//## File ".*?", line (\d+)(?: inlined at ".*?", line (\d+))?', ln)
             if m:
-                line = int(m.group(1))
-                chain = [int(x) for x in re.findall(r"line (\d+)", m.group(2))]
+                if fresh:
+                    chain, fresh = [], False
+                if not chain:
+                    chain.append(int(m.group(1)))
+                if m.group(2):
+                    chain.append(int(m.group(2)))
                 continue
             m = re.match(r"\s*/\*([0-9a-f]{4,})\*/\s+(.*?);", ln)
             if m and fn and kernel in fn:
-                out.append((int(m.group(1), 16), line, chain, m.group(2).strip()))
+                out.append((int(m.group(1), 16), list(chain), m.group(2).strip()))
+                fresh = True
     return out
 
 
 def functions(cu):
-    """line -> name of the device function whose body holds it (a brace-depth scan of the unit)."""
-    names, depth, cur = {}, 0, None
-    pat = re.compile(r"(?:__device__|__global__)[^;{]*?\b(\w+)\s*\(")
+    """line -> the name of the nearest device function definition at or above it."""
+    pat = re.compile(r"^\s*(?:static\s+)?(?:__device__|__global__)\b[^;]*?\b(\w+)\s*\(")
+    names, cur = {}, None
     for i, ln in enumerate(Path(cu).read_text(errors="replace").splitlines(), 1):
-        if depth == 0:
-            m = pat.search(ln)
-            if m:
-                cur = m.group(1)
-        depth += ln.count("{") - ln.count("}")
-        names[i] = cur if depth > 0 or "{" in ln else None
-        if depth == 0 and "}" in ln:
-            cur = None
+        m = pat.search(ln)
+        if m and m.group(1) not in ("__launch_bounds__", "__maxnreg__"):
+            cur = m.group(1)
+        names[i] = cur
     return names
 
 
@@ -64,6 +66,7 @@ def main():
     ap.add_argument("kernel")
     ap.add_argument("--ncu")
     ap.add_argument("--top", type=int, default=40)
+    ap.add_argument("--dump", help="also write [offset, chain, opcode, executed, no_inst] per instruction (JSON)")
     a = ap.parse_args()
     W = Path(a.work)
     obj = next(p for p in (W / f"{a.unit}.o", W / f"{a.unit}.cu.o") if p.exists())
@@ -84,19 +87,24 @@ def main():
     # attribute to the outermost source line of the inline chain that lies in a named function (else the line itself)
     by_line, by_fn = collections.defaultdict(lambda: [0, 0.0, 0.0]), collections.defaultdict(lambda: [0, 0.0, 0.0])
     by_top = collections.defaultdict(lambda: [0, 0.0, 0.0])
-    for off, line, chain, op in ins:
+    for off, chain, op in ins:
         e, s = exe.get(off, 0.0), stall.get(off, 0.0)
-        for key, d in ((line, by_line), (fmap.get(line), by_fn)):
+        line = chain[0] if chain else None
+        fns = []  # the functions along the chain, innermost first, without repeats
+        for l in chain:
+            f = fmap.get(l)
+            if f and (not fns or fns[-1] != f):
+                fns.append(f)
+        for key, d in ((line, by_line), (fns[0] if fns else None, by_fn),
+                       (" < ".join(fns[-3:][::-1][:0] or fns[::-1][:3]) if fns else None, by_top)):
             d[key][0] += 1
             d[key][1] += e
             d[key][2] += s
-        # the call site inside adj_substep / the kernel: the last line of the inline chain
-        top = chain[-1] if chain else line
-        by_top[(top, fmap.get(top))][0] += 1
-        by_top[(top, fmap.get(top))][1] += e
-        by_top[(top, fmap.get(top))][2] += s
+    if a.dump:
+        import json
+        json.dump([[o, c, op, exe.get(o, 0.0), stall.get(o, 0.0)] for o, c, op in ins], open(a.dump, "w"))
     E, S = sum(exe.values()) or 1, sum(stall.values()) or 1
-    for title, d in (("by device function (innermost)", by_fn), ("by call site in the outermost function", by_top),
+    for title, d in (("by device function (innermost)", by_fn), ("by the outermost three functions of the chain", by_top),
                      ("by source line", by_line)):
         print(f"\n== {title}: instructions, KB, share of executed, share of no_inst stalls")
         for k, (n, e, s) in sorted(d.items(), key=lambda x: -x[1][0])[:a.top]:

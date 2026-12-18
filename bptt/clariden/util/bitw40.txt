@@ -1,0 +1,3 @@
+# DK_CONTACT_ROLL=1 vs base after 40 warm-up steps (horizon 2): where the builds first diverge.
+0 base_w40 XLA_FLAGS=--xla_gpu_deterministic_ops=true BITCHECK_ARGS=--warm=40,--horizon=2
+1 roll_w40 XLA_FLAGS=--xla_gpu_deterministic_ops=true DK_CONTACT_ROLL=1 BITCHECK_ARGS=--warm=40,--horizon=2

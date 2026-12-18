@@ -1,5 +1,5 @@
 # check of round sm: 2 minutes (CHECK=1), every speed setting, real masses on GPUs 1 and 3
-0 sm_fit_s0 nm run.seed=0|run.updates=9200|eval.every=200|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 240
+0 sm_fit_s0 nm run.seed=0|run.updates=9200|eval.every=200|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.arm_d=0.00421,0.00504,0.00587,0.00816,0.01394,0.00891,0.01346 bench 240
 1 sm_fit13_real_s0 nm run.seed=0|run.updates=9200|eval.every=200|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.arm_d=0.005473,0.006552,0.007631,0.010608,0.018122,0.011583,0.017498|task.obj_mass=real bench 240
 2 sm_half_s0 nm run.seed=0|run.updates=9200|eval.every=200|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.arm_d=0.01,0.01,0.01,0.01,0.01,0.01,0.01 bench 240
 3 sm_one_real_s0 nm run.seed=0|run.updates=9200|eval.every=200|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.arm_d=0.02,0.02,0.02,0.02,0.02,0.02,0.02|task.obj_mass=real bench 240
