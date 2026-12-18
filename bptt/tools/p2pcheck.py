@@ -80,6 +80,11 @@ def main():
     ap.add_argument("--tolfloor", action="store_true", help="also step MuJoCo C with a tight GJK/EPA (1e-12, 200 "
                     "iterations) from the same state: the floor of its own tolerance (tpos, thand)")
     ap.add_argument("--dists", default="", help="only these pool distributions, comma separated (default all)")
+    ap.add_argument("--lpeg", type=float, default=-1.0, help="with --cube: the L-peg and its socket (task.shape=lpeg, "
+                    "goals=socket) at this clearance, m; the peg is put into the hole every --reseat steps")
+    ap.add_argument("--reseat", type=int, default=10, help="with --lpeg: every this many steps the peg is put in the hole "
+                    "(offset up to 1.2 x the clearance, tilted up to 4 deg, up to 5 mm high; every other time 5 mm "
+                    "above the socket's top instead), at rest; MuJoCo drives it in between")
     ap.add_argument("--iters", type=int, default=50, help="solver iterations of both simulators (engine and MuJoCo)")
     ap.add_argument("--mjinvw", default="own", choices=("own", "build"),
                     help="MuJoCo copies' constraint inverse weights: their own (mj_setConst) or the build model's (as "
@@ -107,6 +112,9 @@ def main():
     kw.update(table=a.table, hand=a.hand)
     if a.cube and a.shape:
         kw.update(shape=a.shape)
+    if a.lpeg >= 0:
+        assert a.cube, "--lpeg: with --cube"
+        kw.update(shape="lpeg", goals="socket", socket_clear=a.lpeg)
     if a.cube and a.boxdims:
         hx, hy, hz = (float(x) for x in a.boxdims.split(","))
         kw.update(half=hx, half_y=hy, half_z=hz)
@@ -248,7 +256,20 @@ def main():
     hand_q = np.asarray(L["hand_q"])
     recs = []
     grad_states = []
+    rng_s = np.random.default_rng(a.seed + 7)
     for t in range(a.steps):
+        if a.lpeg >= 0 and t % a.reseat == 0:   # the peg into (or just above) the hole, at rest
+            S = c["socket"]
+            off = rng_s.uniform(-1.2, 1.2, (B, 2)) * a.lpeg
+            axl = rng_s.normal(size=(B, 2))
+            axl = np.c_[axl / np.linalg.norm(axl, axis=1, keepdims=True), np.zeros(B)]
+            th = np.radians(rng_s.uniform(0.0, 4.0, B))
+            up = cfg.socket_depth + 0.005 if (t // a.reseat) % 2 else 0.0
+            q = q.copy(); v = v.copy()
+            q[:, oq:oq + 3] = np.c_[S["in_pos"][0] + off[:, 0], S["in_pos"][1] + off[:, 1],
+                                    S["in_pos"][2] + up + rng_s.uniform(0.0, 0.005, B)]
+            q[:, oq + 3:oq + 7] = np.c_[np.cos(th / 2), axl * np.sin(th / 2)[:, None]]
+            v[:, ov:ov + 6] = 0.0
         act = rng.uniform(-1, 1, (B, tk.nu))
         if t < a.steps // 3 and bz is not None:
             act[:, bz] = -1.0

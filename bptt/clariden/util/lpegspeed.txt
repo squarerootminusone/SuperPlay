@@ -1,0 +1,6 @@
+# Training speed of the L-peg socket task (configs/p2p_lpeg.toml, 5 mm hole) at 1,024 worlds, 5 min each, four at once:
+# the default contact capacity (64 per world: 316 pairs) and DK_MAXCON=32 (the socket check's peak was 24).
+0 lp_a nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 5
+1 lp_b nm run.seed=1|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 5
+2 lp_m32_a nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%DK_MAXCON=32 bench 5
+3 lp_m32_b nm run.seed=1|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%DK_MAXCON=32 bench 5
