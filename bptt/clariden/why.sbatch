@@ -25,8 +25,8 @@ for d in $RUN/w_*/; do echo "$(basename $d) DONE=$(cat $d/DONE 2>/dev/null) $(ta
 echo "WHY_TRAIN_DONE $(date +%T)"
 # each arm's last checkpoint through tools/dropwhy.py (its own config), one per GPU
 srun --overlap --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "source $C/bptt/clariden/env-m17.sh && export DK_FP64=0 XLA_PYTHON_CLIENT_PREALLOCATE=false && cd \$HP_CODE
-  grep -v '^#' $C/bptt/clariden/$ARMSF | while read -r g n rest; do
+  grep -v '^#' $C/bptt/clariden/$ARMSF | { while read -r g n rest; do
     CUDA_VISIBLE_DEVICES=\$g python tools/dropwhy.py $RUN/\$n $RUN/\$n/dropwhy > $RUN/\$n/dropwhy.log 2>&1 < /dev/null &
-  done; wait" < /dev/null 2>&1 | grep -v skybox
+  done; wait; }" < /dev/null 2>&1 | grep -v skybox
 for d in $RUN/w_*/; do echo "== $(basename $d)"; grep -a '^DROPWHY' $d/dropwhy.log | cut -c1-3000; grep -a -A8 Traceback $d/dropwhy.log | tail -8; done
 echo "WHY_EVAL_DONE $(date +%T)"
