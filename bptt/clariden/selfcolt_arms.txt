@@ -1,0 +1,6 @@
+# Shorter physics steps (18 Dec, 20 min each, seed 0): the default (1/150 s, 3 per 0.02 s control step) and 1/200,
+# 1/250, 1/300 s (4, 5, 6 per control step), for stiffer contact (the time constant is at least 2 physics steps).
+0 t150 nm run.seed=0|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 20
+1 t200 nm run.seed=0|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.timestep=0.005 bench 20
+2 t250 nm run.seed=0|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.timestep=0.004 bench 20
+3 t300 nm run.seed=0|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.timestep=0.0033333333333333335 bench 20
