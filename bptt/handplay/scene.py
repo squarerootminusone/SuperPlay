@@ -333,7 +333,7 @@ def set_friction(xml, rest, tip):
     n = 0
     for b in root.find("worldbody").iter():
         for g in b.findall("geom"):
-            if g.get("class") in ("sharpa_slab", "sharpa_enclose") and g.get("contype") in (None, "0") or \
+            if g.get("class") in ("sharpa_self", "sharpa_enclose") and g.get("contype") in (None, "0") or \
                     g.get("contype") == "0" and g.get("name", "").endswith(("_c", "_e")):   # shapes only in explicit
                 continue                                                                  # (frictionless) self pairs
             on = b.get("name") in tips
@@ -457,7 +457,8 @@ def sharpa_enclosing():
 def sharpa_self_pairs(mode):
     """(geom1, geom2) names of the hand-hand pairs. p2p: the fitted collision shapes (<body>_c), ring against pinky and
     the thumb against the rest. env: side-by-side fingers (every phalanx against the neighbour's but the proximal pair)
-    by their side slabs (<body>_s), the thumb (with its knuckle link) against the fingers,
+    by their side slabs (<body>_s), the proximal pairs, the palm against the pinky's knuckle and the pinky's metacarpal
+    against the ring's knuckle by trimmed shapes (<body>_p, _k, _v, _c), the thumb (with its knuckle link) against the fingers,
     the palm and the pinky's metacarpal, and the fingers' MP and DP against the palm, by the shapes that enclose each
     link's visual meshes (<body>_e); both in sharpa_left_hand.xml."""
     assert mode in ("p2p", "env"), f"self_pairs={mode!r}: 'p2p' or 'env'"
@@ -471,6 +472,12 @@ def sharpa_self_pairs(mode):
         s_ = lambda b: f"{b}_s"
         out = [(s_(L(f1, a)), s_(L(f2, b))) for f1, f2 in (("index", "middle"), ("middle", "ring"), ("ring", "pinky"))
                for a in PH for b in PH if (a, b) != ("PP", "PP")]
+        # the pairs that sit within a millimetre or two in the open hand, by trimmed shapes (sharpa_mjcf.py): the
+        # proximal phalanges side by side, the palm against the pinky's knuckle, the pinky's metacarpal against the
+        # ring's knuckle
+        out += [(L("index", "PP") + "_p", L("middle", "PP") + "_p"), (L("middle", "PP") + "_p", L("ring", "PP") + "_p"),
+                (L("ring", "PP") + "_c", L("pinky", "PP") + "_c"), ("left_hand_C_MC_k", "left_pinky_MCP_VL_v"),
+                ("left_pinky_MC_c", "left_ring_MCP_VL_v")]
     else:
         out = [(c(L("ring", a)), c(L("pinky", b))) for a in PH for b in PH]
     out += [(e(L("thumb", t)), e(L(f, p))) for t in thumb for f in F for p in PH]
@@ -515,7 +522,7 @@ def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, 
                 if not visual:
                     body.remove(g)
                 continue
-            if g.get("class") in ("sharpa_enclose", "sharpa_slab"):   # in no contact (but the explicit pairs) unless
+            if g.get("class") in ("sharpa_enclose", "sharpa_self"):   # in no contact (but the explicit pairs) unless
                 continue                                               # hand_shapes=enclose (below: the enclosing ones)
             g.set("contype", "1")                     # hand: collides with the object and the table
             g.set("conaffinity", "1" if self_collide else "0")
@@ -544,14 +551,14 @@ def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, 
             for k in list(d):
                 if k.tag == "default" and k.get("class") == "sharpa_enclose":
                     d.remove(k)
-    if self_pairs != "env":     # the side slabs (<body>_s, class sharpa_slab) serve only the env pairs
+    if self_pairs != "env":     # the side slabs (<body>_s, class sharpa_self) serve only the env pairs
         for body in hand.iter("body"):
             for g in body.findall("geom"):
-                if g.get("class") == "sharpa_slab":
+                if g.get("class") == "sharpa_self":
                     body.remove(g)
         for d in root.iter("default"):
             for k in list(d):
-                if k.tag == "default" and k.get("class") == "sharpa_slab":
+                if k.tag == "default" and k.get("class") == "sharpa_self":
                     d.remove(k)
     if hand_contact:            # every contact of the hand (with the object and the table) takes the hand's solimp/solref
         si, _, sr = hand_contact.partition(";")
