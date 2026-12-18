@@ -28,9 +28,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 ROOT = "left_hand_C_MC"
 BOX = ("left_hand_C_MC", "left_pinky_MC")
-HULL = tuple(f"left_{f}_{p}" for f in ("index", "middle", "ring", "pinky") for p in ("PP", "MP", "DP")) + \
-    ("left_pinky_MCP_VL", "left_hand_C_MC")             # the links whose neighbours sit within 1-2 mm: convex hulls
-HULL_VERT = 64
+SLAB = {"PP": 0.5, "MP": 0.75, "DP": 0.75}              # the side slabs' share of the enclosing box's height, per phalanx
 ENCLOSE_ALSO = ("left_thumb_MCP_VL",)                 # a knuckle link without a collision shape that the thumb's pairs need
 NO_COLLIDE = ("left_thumb_CMC_VL", "left_thumb_MCP_VL", "left_index_MCP_VL", "left_middle_MCP_VL",
               "left_ring_MCP_VL", "left_pinky_MCP_VL")
@@ -300,48 +298,31 @@ def main():
         attrs.update(dict(pos=fmt(g["pos"]), quat=fmt(g["quat"])) if g["type"] == "box" else dict(fromto=fmt(g["fromto"])))
         last = max(i for i, c in enumerate(el) if c.tag == "geom")
         el.insert(last + 1, ET.Element("geom", **attrs))
-    # convex hulls of the links in HULL (their visual meshes, at most HULL_VERT points; <body>_h, class sharpa_hull: the
-    # self-contact pairs of side-by-side fingers and of the palm and the pinky's knuckle, where a box or capsule that
-    # encloses the meshes already touches its neighbour in the open hand): stored as their hull points
-    def body_verts(mm, name):
-        b = mujoco.mj_name2id(mm, mujoco.mjtObj.mjOBJ_BODY, name)
-        Vb = []
-        for g in range(mm.ngeom):
-            k = mm.geom_dataid[g]
-            if mm.geom_bodyid[g] != b or mm.geom_type[g] != mujoco.mjtGeom.mjGEOM_MESH or \
-                    mujoco.mj_id2name(mm, mujoco.mjtObj.mjOBJ_MESH, k) in ("sharpa_mount", f"{name}_hull"):
-                continue
-            R = np.zeros(9)
-            mujoco.mju_quat2Mat(R, mm.geom_quat[g])
-            Vb.append(mm.mesh_vert[mm.mesh_vertadr[k]:mm.mesh_vertadr[k] + mm.mesh_vertnum[k]] @ R.reshape(3, 3).T + mm.geom_pos[g])
-        return np.concatenate(Vb).astype(np.float64)
-    tmp = ET.fromstring(ET.tostring(root, encoding="unicode"))
-    for el in tmp.iter("body"):
-        if el.get("name") in HULL:
-            n = el.get("name")
-            ET.SubElement(tmp.find("asset"), "mesh", name=f"{n}_hull", vertex=fmt(body_verts(m, n)), maxhullvert=str(HULL_VERT))
-            ET.SubElement(el, "geom", name=f"{n}_h", type="mesh", mesh=f"{n}_hull", contype="0", conaffinity="0", group="5")
-    mt = mujoco.MjModel.from_xml_string(ET.tostring(tmp, encoding="unicode").replace('meshdir="sharpa"',
-                                                                                     f'meshdir="{mdir.resolve()}"'))
-    ET.SubElement(ET.SubElement(dft, "default", **{"class": "sharpa_hull"}), "geom", type="mesh", contype="0",
+    # side slabs (<body>_s, class sharpa_slab: the self-contact pairs of side-by-side fingers): each finger phalanx's
+    # enclosing box at a share of its height (SLAB), exact across the finger's width, so that neighbours that sit 1-2 mm
+    # apart in the open hand do not touch there (the full box's and an enclosing capsule's rims would)
+    ET.SubElement(ET.SubElement(dft, "default", **{"class": "sharpa_slab"}), "geom", type="box", contype="0",
                   conaffinity="0", group="4", condim="3", friction="1 0.005 0.0001", solimp="0.5 0.99 0.0001",
                   solref="0.005 1", rgba="0.3 0.5 0.9 0.3")
-    hull_meshes = []
-    for name in HULL:
-        k = mujoco.mj_name2id(mt, mujoco.mjtObj.mjOBJ_MESH, f"{name}_hull")
-        g = next(g for g in range(mt.ngeom) if mt.geom_dataid[g] == k and mt.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH)
-        ga = mt.mesh_graphadr[k]
-        nv = int(mt.mesh_graph[ga])
-        ids = mt.mesh_graph[ga + 2 + nv:ga + 2 + 2 * nv]          # the hull's vertices (vert_globalid)
-        R = np.zeros(9)
-        mujoco.mju_quat2Mat(R, mt.geom_quat[g])
-        H = mt.mesh_vert[mt.mesh_vertadr[k] + ids].astype(np.float64) @ R.reshape(3, 3).T + mt.geom_pos[g]
-        hull_meshes.append(ET.Element("mesh", name=f"{name}_hull", vertex=fmt(H)))
-        el = next(e for e in root.iter("body") if e.get("name") == name)
-        last = max(i for i, c in enumerate(el) if c.tag == "geom")
-        el.insert(last + 1, ET.Element("geom", **{"name": f"{name}_h", "class": "sharpa_hull", "mesh": f"{name}_hull"}))
-    for e in hull_meshes:
-        asset.append(e)
+    for f in ("index", "middle", "ring", "pinky"):
+        for p, share in SLAB.items():
+            name = f"left_{f}_{p}"
+            b = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, name)
+            Vb = []
+            for g in range(m.ngeom):
+                k = m.geom_dataid[g]
+                if m.geom_bodyid[g] != b or m.geom_type[g] != mujoco.mjtGeom.mjGEOM_MESH:
+                    continue
+                R = np.zeros(9)
+                mujoco.mju_quat2Mat(R, m.geom_quat[g])
+                Vb.append(m.mesh_vert[m.mesh_vertadr[k]:m.mesh_vertadr[k] + m.mesh_vertnum[k]] @ R.reshape(3, 3).T + m.geom_pos[g])
+            g = fit_enclose(np.concatenate(Vb).astype(np.float64), "box")
+            size = np.array(g["size"], float)
+            size[1 + int(np.argmax(size[1:]))] *= share          # the height: the larger of the two minor axes
+            el = next(e for e in root.iter("body") if e.get("name") == name)
+            last = max(i for i, c in enumerate(el) if c.tag == "geom")
+            el.insert(last + 1, ET.Element("geom", **{"name": f"{name}_s", "class": "sharpa_slab", "size": fmt(size),
+                                                      "pos": fmt(g["pos"]), "quat": fmt(g["quat"])}))
     xml_path.write_text(ET.tostring(root, encoding="unicode"))
     m = mujoco.MjModel.from_xml_path(str(xml_path))
     d = mujoco.MjData(m)
