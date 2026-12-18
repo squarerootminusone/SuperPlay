@@ -93,8 +93,9 @@ def run(kind, p, depth, speed, timestep=0.002, hold=1.0):
         i = np.argmin(np.abs(np.where(down, defl, 1e9) - b))
         j = np.argmin(np.abs(np.where(up, defl, 1e9) - b))
         curve.append(dict(defl_mm=round(1e3 * b, 2), f_down=round(float(f[i]), 3), f_up=round(float(f[j]), 3)))
-    pos = f > 0.0
-    loop = float(np.trapz(np.where(down & pos, f, 0.0), defl) + np.trapz(np.where(up & pos, f, 0.0), defl))
+    # hysteresis: the net work the plate puts in over the press-hold-release cycle (contact force only, f > 0)
+    fc = np.maximum(f, 0.0)
+    loop = float(np.sum(0.5 * (fc[1:] + fc[:-1]) * np.diff(defl)))
     return dict(kind=kind, params=p, depth_mm=1e3 * depth, speed_mm_s=1e3 * speed, curve=curve,
                 peak_N=round(float(f.max()), 3), loop_mJ=round(1e3 * abs(loop), 4),
                 set_mm=round(1e3 * (top0 - top1), 3), top0_mm=round(1e3 * top0, 2))
