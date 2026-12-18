@@ -14,91 +14,118 @@ import xml.etree.ElementTree as ET
 import numpy as np
 
 
-def squeeze_xml(kind, p, plate_z, timestep):
+LYING = "0.70710678 0 0.70710678 0"
+
+
+def squeeze_xml(kind, p, timestep):
+    """The rig: the object and a plate (or, for the spatula, a narrow probe over the blade's tip) on a vertical slide
+    servo, gravity-compensated. The toilet roll lies on its side (squeezed across, as a hand does), the stress ball sits
+    on the table, the spatula's handle is clamped in the air (no free joint) and the probe bends the blade."""
+    import re
     from handplay import soft_objects
     body, tendons = soft_objects.body_xml(kind, p)
-    return f"""<mujoco><option timestep="{timestep}" integrator="implicitfast" cone="pyramidal"/>
+    if kind == "tproll":
+        body = re.sub(r'<body name="obj" pos="[^"]*"', f'<body name="obj" pos="0 0 {p["r_out"]}" quat="{LYING}"', body, 1)
+        plate = dict(size="0.12 0.12 0.005", x=0.0, top=2 * p["r_out"])
+    elif kind == "stressball":
+        plate = dict(size="0.12 0.12 0.005", x=0.0, top=2 * p["radius"])
+    else:
+        body = body.replace('<freejoint name="obj"/>', "")
+        body = re.sub(r'<body name="obj" pos="[^"]*"', '<body name="obj" pos="0 0 0.1"', body, 1)
+        tip = p["handle_x"] + 2 * p["blade_x"] * p["n_blade"]
+        plate = dict(size=f"0.004 {p['blade_y'] + 0.01} 0.003", x=tip - 0.008, top=0.1 + p["blade_z"])
+    hz = float(plate["size"].split()[2])
+    zp = plate["top"] + 0.01 + hz
+    xml = f"""<mujoco><option timestep="{timestep}" integrator="implicitfast" cone="pyramidal"/>
 <worldbody><geom name="table" type="plane" size="1 1 0.05" friction="0.5 0.005 0.0001" contype="0" conaffinity="3"/>
 {body}
-<body name="plate" pos="0 0 {plate_z}"><joint name="plate" type="slide" axis="0 0 1" damping="50"/>
-<geom name="plate" type="box" size="0.12 0.12 0.005" mass="0.5" contype="1" conaffinity="2" friction="0.5 0.005 0.0001"/>
+<body name="plate" pos="{plate['x']} 0 {zp}" gravcomp="1"><joint name="plate" type="slide" axis="0 0 1" damping="20"/>
+<geom name="plate" type="box" size="{plate['size']}" mass="0.2" contype="1" conaffinity="2" friction="0.5 0.005 0.0001"/>
 </body></worldbody>
-<actuator><position name="plate" joint="plate" kp="20000" kv="400" ctrlrange="-1 1" forcerange="-500 500"/></actuator>
-<sensor><actuatorfrc name="f" actuator="plate"/></sensor>
+<actuator><position name="plate" joint="plate" kp="20000" kv="300" ctrlrange="-1 1" forcerange="-1000 1000"/></actuator>
 {f"<tendon>{tendons}</tendon>" if tendons else ""}</mujoco>"""
+    return xml, zp - hz
 
 
-def top_height(m, d):
-    """Highest point of the object's geoms (all but table and plate): each geom's extent along world z."""
+def plate_force(m, d, pg):
+    """Total normal force of the contacts on the plate geom pg, N."""
+    import mujoco
+    f6, tot = np.zeros(6), 0.0
+    for j in range(d.ncon):
+        c = d.contact[j]
+        if pg in (c.geom1, c.geom2):
+            mujoco.mj_contactForce(m, d, j, f6)
+            tot += f6[0]
+    return tot
+
+
+def object_top(m, d, pg, x=None):
+    """Highest point of the object's geoms (not the table or plate); with x, only geoms within 1 cm of x along x."""
     import mujoco
     G = mujoco.mjtGeom
     z = -1.0
     for g in range(m.ngeom):
-        if m.geom(g).name in ("table", "plate"):
+        if g == pg or m.geom(g).name == "table":
             continue
-        R, s, t = d.geom_xmat[g].reshape(3, 3), m.geom_size[g], int(m.geom_type[g])
+        if x is not None and abs(float(d.geom_xpos[g][0]) - x) > 0.01 + float(m.geom_size[g][0]):
+            continue
+        R, sz, t = d.geom_xmat[g].reshape(3, 3), m.geom_size[g], int(m.geom_type[g])
         if t == G.mjGEOM_SPHERE:
-            e = s[0]
+            e = sz[0]
         elif t == G.mjGEOM_BOX:
-            e = float(np.abs(R[2]) @ s)
+            e = float(np.abs(R[2]) @ sz)
         elif t == G.mjGEOM_CYLINDER:
-            e = abs(R[2, 2]) * s[1] + (1 - R[2, 2] ** 2) ** 0.5 * s[0]
+            e = abs(R[2, 2]) * sz[1] + max(0.0, 1 - R[2, 2] ** 2) ** 0.5 * sz[0]
         else:
             e = float(m.geom_rbound[g])
         z = max(z, float(d.geom_xpos[g][2]) + e)
     return z
 
 
-def run(kind, p, depth, speed, timestep=0.002, hold=1.0):
+def run(kind, p, depth, speed, timestep=0.002, hold=1.0, gap=0.003):
+    """Press to depth past first contact at speed, hold, release, rest. Deflection is plate travel past the point
+    where the contact force first exceeds 0.02 N."""
     import mujoco
-    from handplay import soft_objects
-    hx, hy, hz = soft_objects.half_sizes(kind, p)
-    gap = 0.004
-    z_top0 = 2 * hz if kind != "stressball" else 2 * p["radius"]
-    plate0 = z_top0 + gap + 0.005
-    m = mujoco.MjModel.from_xml_string(squeeze_xml(kind, p, plate0, timestep))
+    xml, bottom0 = squeeze_xml(kind, p, timestep)
+    m = mujoco.MjModel.from_xml_string(xml)
     d = mujoco.MjData(m)
+    pg = m.geom("plate").id
     mujoco.mj_forward(m, d)
-    for _ in range(int(1.0 / timestep)):                 # settle on the table, plate held up
-        d.ctrl[0] = 0.0
+    for _ in range(int(1.0 / timestep)):                 # settle, plate held up
         mujoco.mj_step(m, d)
-    top0 = top_height(m, d)
-    travel = gap + depth
-    t_ramp = travel / speed
+    xprobe = float(d.geom_xpos[pg][0]) if kind == "spatula" else None
+    top0 = object_top(m, d, pg, xprobe)
+    start = top0 + gap                                   # plate bottom heights: start, then down to top0 - depth
+    q_of = lambda b: b - bottom0                         # slide position for a plate bottom height
     rows, t = [], 0.0
-    phases = (("down", t_ramp), ("hold", hold), ("up", t_ramp + gap / speed), ("rest", hold))
-    for ph, dur in phases:
-        for _ in range(int(dur / timestep)):
-            if ph == "down":
-                c = -speed * t
-            elif ph == "hold":
-                c = -travel
-            elif ph == "up":
-                c = -travel + speed * (t - t_ramp - hold)
-            else:
-                c = gap
-            d.ctrl[0] = c
+    t_down = (gap + depth) / speed
+    for ph, dur in (("down", t_down), ("hold", hold), ("up", t_down), ("rest", hold)):
+        for k in range(int(round(dur / timestep))):
+            tt = k * timestep
+            b = {"down": start - speed * tt, "hold": top0 - depth, "up": top0 - depth + speed * tt, "rest": start}[ph]
+            d.ctrl[0] = q_of(b)
             mujoco.mj_step(m, d)
-            t += timestep
-            z = float(d.qpos[m.jnt_qposadr[m.joint("plate").id]])
-            rows.append((ph, t, -z - gap, -float(d.sensordata[0])))
-    top1 = top_height(m, d)
-    defl = np.array([r[2] for r in rows])
-    f = np.array([r[3] for r in rows])
-    down = np.array([r[0] == "down" for r in rows])
-    up = np.array([r[0] == "up" for r in rows])
+            bot = bottom0 + float(d.qpos[m.jnt_qposadr[m.joint("plate").id]])
+            rows.append((ph, bot, plate_force(m, d, pg)))
+    top1 = object_top(m, d, pg, xprobe)
+    ph = np.array([r[0] for r in rows])
+    bot = np.array([r[1] for r in rows])
+    f = np.array([r[2] for r in rows])
+    down, up = ph == "down", ph == "up"
+    on = np.nonzero(down & (f > 0.02))[0]
+    if not len(on):
+        return dict(kind=kind, params=p, error="no contact during the press", top0_mm=1e3 * top0)
+    z0 = bot[on[0]]
+    defl = z0 - bot
     bins = np.linspace(0.0, depth, 7)[1:]
-    curve = []
-    for b in bins:
-        i = np.argmin(np.abs(np.where(down, defl, 1e9) - b))
-        j = np.argmin(np.abs(np.where(up, defl, 1e9) - b))
-        curve.append(dict(defl_mm=round(1e3 * b, 2), f_down=round(float(f[i]), 3), f_up=round(float(f[j]), 3)))
-    # hysteresis: the net work the plate puts in over the press-hold-release cycle (contact force only, f > 0)
-    fc = np.maximum(f, 0.0)
-    loop = float(np.sum(0.5 * (fc[1:] + fc[:-1]) * np.diff(defl)))
+    dd, fd = defl[down], f[down]
+    du, fu = defl[up][::-1], f[up][::-1]
+    curve = [dict(defl_mm=round(1e3 * x, 2), f_down=round(float(np.interp(x, dd, fd)), 3),
+                  f_up=round(float(np.interp(x, du, fu)), 3)) for x in bins]
+    loop = float(np.sum(0.5 * (f[1:] + f[:-1]) * -np.diff(bot)))   # net work put in over the cycle
     return dict(kind=kind, params=p, depth_mm=1e3 * depth, speed_mm_s=1e3 * speed, curve=curve,
-                peak_N=round(float(f.max()), 3), loop_mJ=round(1e3 * abs(loop), 4),
-                set_mm=round(1e3 * (top0 - top1), 3), top0_mm=round(1e3 * top0, 2))
+                peak_N=round(float(f.max()), 3), loop_mJ=round(1e3 * loop, 4), set_mm=round(1e3 * (top0 - top1), 3),
+                contact_at_mm=round(1e3 * (z0 - top0), 3))
 
 
 def engine_check(kind, params_text):
@@ -135,11 +162,11 @@ def main():
     res = []
     for k in a.kinds:
         p = soft_objects.params(k, over.get(k, ""))
-        depth = min(a.depth, 0.006) if k == "spatula" else a.depth
+        depth = min(a.depth, 0.02) if k == "spatula" else min(a.depth, soft_objects.DEFAULTS[k]["travel"])
         for sp in (a.speed, a.speed / 4):
             r = run(k, p, depth, sp)
-            print("SQUEEZE", json.dumps({x: r[x] for x in ("kind", "speed_mm_s", "peak_N", "loop_mJ", "set_mm")}),
-                  json.dumps(r["curve"]))
+            print("SQUEEZE", json.dumps({x: r.get(x) for x in ("kind", "speed_mm_s", "peak_N", "loop_mJ", "set_mm",
+                                                                 "contact_at_mm", "error")}), json.dumps(r.get("curve")))
             res.append(r)
         if a.engine:
             e = engine_check(k, over.get(k, ""))
