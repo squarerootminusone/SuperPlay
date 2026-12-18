@@ -282,6 +282,11 @@ class HandplayConfig(BenchConfig):
                             "is lifted, so a held tool gives no pull of the fingertips towards its centre)", min=0.0, bitwise=True)
     w_grip: float = opt(0.0, "reward=levels: penalty weight on the finger servos' effort, the mean over finger actuators "
                         "of (kp (target - angle) / force limit)^2 (0: off)", min=0.0, bitwise=True)
+    obj_condim: int = opt(3, "the tool geoms' contact dimension; 4 adds torsional friction (a soft fingertip's contact patch "
+                          "resists the tool turning about the contact normal) to its contacts with hand and table", choices=(3, 4),
+                          bitwise=True)
+    obj_torsion: float = opt(0.005, "obj_condim=4: the tool geoms' torsional friction, m (about mu x 2/3 of a contact patch's "
+                             "radius)", min=0.0, bitwise=True)
     finger_cap_deg: float = opt(0.0, "> 0: every finger servo target stays within this many degrees of its joint's "
                                 "angle (a compliance cap: in steady contact a servo pushes at most kp x cap)", min=0.0,
                                 bitwise=True)

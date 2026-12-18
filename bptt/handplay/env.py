@@ -209,6 +209,8 @@ class HandPlay(Spec):
             assert self.cfg.hand == "sharpa", "task.mu_rest: needs task.hand=sharpa"
             xml = scene.set_friction(xml, self.cfg.mu_rest, self.cfg.mu_tip)
         xml = scene.p2p_table(xml) if self.cfg.table == "p2p" else xml
+        if self.cfg.obj_condim != 3:
+            xml = scene.set_obj_condim(xml, self.cfg.obj_condim, self.cfg.obj_torsion)
         if self.cfg.goals == "socket":
             c = self.cfg
             xml = scene.add_socket(xml, self.lpeg, c.socket_clear, c.socket_depth, c.socket_wall, (c.socket_x, c.socket_y),

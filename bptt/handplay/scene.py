@@ -384,6 +384,21 @@ def set_friction(xml, rest, tip):
     return ET.tostring(root, encoding="unicode")
 
 
+def set_obj_condim(xml, condim, torsion):
+    """The scene's MJCF text with the object geoms (obj_*) at this contact dimension and torsional friction (a contact
+    takes the larger of its two geoms' condim and friction values)."""
+    root = ET.fromstring(xml)
+    n = 0
+    for g in root.iter("geom"):
+        if (g.get("name") or "").startswith("obj_"):
+            g.set("condim", str(condim))
+            f = (g.get("friction") or "1 0.005 0.0001").split()
+            g.set("friction", f"{f[0]} {torsion} {f[2] if len(f) > 2 else 0.0001}")
+            n += 1
+    assert n > 0, "set_obj_condim: no obj_ geoms"
+    return ET.tostring(root, encoding="unicode")
+
+
 def p2p_table(xml):
     """The scene's MJCF text with Play2Perfect's table (a box, P2P_TABLE) in place of the endless plane."""
     root = ET.fromstring(xml)
