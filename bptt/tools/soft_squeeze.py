@@ -76,6 +76,8 @@ def object_top(m, d, pg, x=None):
             e = float(np.abs(R[2]) @ sz)
         elif t == G.mjGEOM_CYLINDER:
             e = abs(R[2, 2]) * sz[1] + max(0.0, 1 - R[2, 2] ** 2) ** 0.5 * sz[0]
+        elif t == G.mjGEOM_CAPSULE:
+            e = abs(R[2, 2]) * sz[1] + sz[0]
         else:
             e = float(m.geom_rbound[g])
         z = max(z, float(d.geom_xpos[g][2]) + e)
