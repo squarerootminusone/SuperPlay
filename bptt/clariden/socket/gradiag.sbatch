@@ -41,6 +41,11 @@ elif [ "${SET:-1}" = 4 ]; then   # SET=4: the same with the actuators at their f
   BOX="--cube --arm --table p2p --hand sharpa --per 8 --steps 60 --grad 32 --grad_free --grad_dirs acted"
   run 0 box_sat $BOX --boxdims 0.03,0.01,0.025 &
   run 1 lp05_sat $BOX --lpeg 0.0005 &
+elif [ "${SET:-1}" = 5 ]; then   # SET=5: the Sharpa hand without P2P's arm pose: floating (no arm), on the arm over a plane
+  G="--cube --hand sharpa --per 8 --steps 60 --grad 32 --grad_free --grad_dirs acted --boxdims 0.03,0.01,0.025"
+  run 0 sh_float $G &
+  run 1 sh_arm_plane $G --arm --table plane &
+  run 2 sh_arm_p2p $G --arm --table p2p &
 fi
 wait
 echo "GRADIAG_DONE $(date +%T)"
