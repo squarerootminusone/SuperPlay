@@ -452,16 +452,16 @@ class HandPlay(Spec):
         if L["arm"]:                                   # the arm near its start pose: the palm within a few cm of it
             an = rnd.uniform((B, len(L["base_q"])), -cfg.reset_arm_noise, cfg.reset_arm_noise)
             q = q.at[:, bq].set(jnp.clip(q[:, bq] + an, jnp.asarray(c["qlo"])[bq], jnp.asarray(c["qhi"])[bq]))
-        if KC:
-            oxy, yaw = self._clear_pick(env, c, q, oxy, yaw, rest, oid)
-            opos = jnp.concatenate([oxy, rest[:, None] + 1e-3], -1)
-            oquat = jnp.stack([jnp.cos(yaw / 2), zero, zero, jnp.sin(yaw / 2)], -1)
-            q = q.at[:, a:a + 3].set(opos).at[:, a + 3:a + 7].set(oquat)
         else:
             site = jnp.concatenate([oxy + rnd.uniform((B, 2), -cfg.hand_xy, cfg.hand_xy),
                                     rnd.uniform((B, 1), cfg.hand_z_lo, cfg.hand_z_hi)], -1)
             base = jnp.concatenate([site - jnp.asarray(c["site0"]), rnd.uniform((B, 3), -0.05, 0.05)], -1)
             q = q.at[:, bq].set(base)
+        if KC:                                         # task.reset_clear: the placement, now that the hand is placed
+            oxy, yaw = self._clear_pick(env, c, q, oxy, yaw, rest, oid)
+            opos = jnp.concatenate([oxy, rest[:, None] + 1e-3], -1)
+            oquat = jnp.stack([jnp.cos(yaw / 2), zero, zero, jnp.sin(yaw / 2)], -1)
+            q = q.at[:, a:a + 3].set(opos).at[:, a + 3:a + 7].set(oquat)
         tgt = jnp.clip(q @ jnp.asarray(c["read"]).T, jnp.asarray(c["lo"]), jnp.asarray(c["hi"]))
         # goal: a point above the table and the start orientation turned by the goal angle about a random axis
         gpos = jnp.concatenate([rnd.uniform((B, 2), -cfg.goal_xy, cfg.goal_xy),
