@@ -27,7 +27,8 @@ p.add_argument("--out", required=True)
 p.add_argument("--num-envs", type=int, default=2400)
 p.add_argument("--seconds", type=float, default=20.0)
 p.add_argument("--assets-per-type", type=int, default=200)
-p.add_argument("--checkpoint", default="pretrained_policy/model.pth")
+p.add_argument("--checkpoint", nargs="+", default=["pretrained_policy/model.pth"], help="one or more; each is scored "
+               "in turn in the same scene, from a fresh reset")
 p.add_argument("--tol", type=float, default=0.02, help="pin the goal tolerance (m); 0 keeps the config's")
 args = p.parse_args()
 sys.path.insert(0, str(Path.cwd()))
@@ -98,10 +99,7 @@ runner = Runner()
 runner.load(agent_cfg)
 runner.reset()
 player = runner.create_player()
-player.set_weights(_load_checkpoint_weights(player, args.checkpoint))
 player.has_batch_dimension = True
-player.reset()
-obs = player.env_reset(wrapped)
 dt = float(env.step_dt)
 T = int(round(args.seconds / dt))
 tool = [Path(env._object_urdf_paths[int(i)]).stem for i in env._object_asset_index_per_env]
@@ -141,58 +139,69 @@ def _hooked(*a_, **k_):
 
 
 env.sim.step = _hooked
-z0 = None
-up = torch.zeros(n, dtype=torch.bool, device="cuda:0")
-alive = torch.ones(n, dtype=torch.bool, device="cuda:0")
-drops = torch.zeros(n, device="cuda:0")
-fell = torch.zeros(n, dtype=torch.bool, device="cuda:0")
-tout = torch.zeros(n, dtype=torch.bool, device="cuda:0")
-touch = torch.zeros(n, device="cuda:0")
-tt = torch.as_tensor(np.maximum(typ, 0), device="cuda:0")
-edges = torch.as_tensor(EDGES, dtype=torch.float32, device="cuda:0")
-hist = torch.zeros(len(TYPES), len(EDGES) + 1, device="cuda:0")
-for k in range(T):
-    ACC["f"].zero_(); ACC["k"] = 0
-    action = player.get_action(obs, is_deterministic=True)
-    obs, _r, _d, _i = player.env_step(wrapped, action)
-    tr = env._termination_reasons
-    end_f, end_t = tr["fall"].bool() & alive, tr["timeout"].bool() & alive
-    z = env.object.data.root_pos_w[:, 2]
-    if k == 1:
-        z0 = z.clone()
-    fn = ACC["f"] / max(ACC["k"], 1)
-    if z0 is not None:
-        h = z - z0
-        up2 = torch.where(h > 0.03, True, torch.where(h < 0.01, False, up))
-        drops += (alive & up & ((~up2 & ~end_f & ~end_t) | end_f)).float()
-        up = up2 & alive
-    on = alive & (fn > 0)
-    touch += on.float()
-    b = torch.searchsorted(edges, fn.float().contiguous())
-    hist.index_put_((tt, b), on.float(), accumulate=True)
-    fell |= end_f; tout |= end_t
-    alive &= ~(end_f | end_t)
+def score(ck):
+    player.set_weights(_load_checkpoint_weights(player, ck))
+    player.reset()
+    obs = player.env_reset(wrapped)
+    z0 = None
+    up = torch.zeros(n, dtype=torch.bool, device="cuda:0")
+    alive = torch.ones(n, dtype=torch.bool, device="cuda:0")
+    drops = torch.zeros(n, device="cuda:0")
+    fell = torch.zeros(n, dtype=torch.bool, device="cuda:0")
+    tout = torch.zeros(n, dtype=torch.bool, device="cuda:0")
+    touch = torch.zeros(n, device="cuda:0")
+    tt = torch.as_tensor(np.maximum(typ, 0), device="cuda:0")
+    edges = torch.as_tensor(EDGES, dtype=torch.float32, device="cuda:0")
+    hist = torch.zeros(len(TYPES), len(EDGES) + 1, device="cuda:0")
+    for k in range(T):
+        ACC["f"].zero_(); ACC["k"] = 0
+        action = player.get_action(obs, is_deterministic=True)
+        obs, _r, _d, _i = player.env_step(wrapped, action)
+        tr = env._termination_reasons
+        end_f, end_t = tr["fall"].bool() & alive, tr["timeout"].bool() & alive
+        z = env.object.data.root_pos_w[:, 2]
+        if k == 1:
+            z0 = z.clone()
+        fn = ACC["f"] / max(ACC["k"], 1)
+        if z0 is not None:
+            h = z - z0
+            up2 = torch.where(h > 0.03, True, torch.where(h < 0.01, False, up))
+            drops += (alive & up & ((~up2 & ~end_f & ~end_t) | end_f)).float()
+            up = up2 & alive
+        on = alive & (fn > 0)
+        touch += on.float()
+        b = torch.searchsorted(edges, fn.float().contiguous())
+        hist.index_put_((tt, b), on.float(), accumulate=True)
+        fell |= end_f; tout |= end_t
+        alive &= ~(end_f | end_t)
 
 
-def pct(hh, q):
-    cs = np.cumsum(hh)
-    if cs[-1] == 0:
-        return None
-    i = int(np.searchsorted(cs, q * cs[-1]))
-    return float(np.sqrt(EDGES[max(i - 1, 0)] * EDGES[min(i, len(EDGES) - 1)]))
+    def pct(hh, q):
+        cs = np.cumsum(hh)
+        if cs[-1] == 0:
+            return None
+        i = int(np.searchsorted(cs, q * cs[-1]))
+        return float(np.sqrt(EDGES[max(i - 1, 0)] * EDGES[min(i, len(EDGES) - 1)]))
 
 
-H = hist.cpu().numpy()
-dr, fl, to, tc = (x.cpu().numpy() for x in (drops, fell, tout, touch))
-res = dict(policy=args.checkpoint, envs=n, seconds=args.seconds, control_dt=dt, hand_links=[lnames[i] for i in hand.tolist()],
-           by_type={})
-for j, name in [(j, x) for j, x in enumerate(TYPES)] + [(None, "all")]:
-    w = (typ >= 0) if j is None else (typ == j)
-    hh = H.sum(0) if j is None else H[j]
-    res["by_type"][name] = dict(n=int(w.sum()), drops=float(dr[w].mean()), ended_fall=float(fl[w].mean()),
-                                ended_timeout=float(to[w].mean()), touch_s=float(tc[w].mean() * dt),
-                                f5=pct(hh, 0.05), f50=pct(hh, 0.5), f95=pct(hh, 0.95))
-(out / "isaacdrops.json").write_text(json.dumps(res, indent=1))
-print("ISAACDROPS", json.dumps(res["by_type"]), flush=True)
+    H = hist.cpu().numpy()
+    dr, fl, to, tc = (x.cpu().numpy() for x in (drops, fell, tout, touch))
+    res = dict(policy=ck, envs=n, seconds=args.seconds, control_dt=dt, hand_links=[lnames[i] for i in hand.tolist()],
+               by_type={})
+    for j, name in [(j, x) for j, x in enumerate(TYPES)] + [(None, "all")]:
+        w = (typ >= 0) if j is None else (typ == j)
+        hh = H.sum(0) if j is None else H[j]
+        res["by_type"][name] = dict(n=int(w.sum()), drops=float(dr[w].mean()), ended_fall=float(fl[w].mean()),
+                                    ended_timeout=float(to[w].mean()), touch_s=float(tc[w].mean() * dt),
+                                    f5=pct(hh, 0.05), f50=pct(hh, 0.5), f95=pct(hh, 0.95))
+    return res
+
+
+RES = []
+for ck in args.checkpoint:
+    r = score(ck)
+    RES.append(r)
+    print("ISAACDROPS", json.dumps({"policy": ck, **r["by_type"]}), flush=True)
+    (out / "isaacdrops.json").write_text(json.dumps(RES[0] if len(RES) == 1 and len(args.checkpoint) == 1 else RES, indent=1))
 print(f"ALL_DONE {time.time() - t0:.0f} s", flush=True)
 app.close()
