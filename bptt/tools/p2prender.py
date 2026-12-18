@@ -20,26 +20,33 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 COL = dict(object=(0.15, 0.4, 0.85, 1.0), goal=(0.95, 0.95, 0.95, 0.35), table=(0.55, 0.45, 0.35, 1.0))
+G_ROBOT, G_OBJ, G_TABLE = -1, -5, -6                     # contact "geoms" of PhysX contacts (scene.json obj_geoms = [G_OBJ])
 
 
-def qmat(q):
-    w, x, y, z = q
-    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
-                     [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
-                     [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]])
+def physx_contacts(rows, Rt, pt):
+    """record.py's contact rows (N, 10: point, normal, world force, separation) and geom pairs (N, 2) of PhysX contact
+    rows (p2pclips.py --contacts: link (-1 the table), partner (0 a link on the object, 1 the object on the table), point
+    3, normal 3, normal force, separation, friction 3) in our frame. PhysX's normal points from the link or the table into
+    the object (the sensor), so the force on the object is fn x normal (checked: a resting tool's normals point up).
+    replay.js shows the force on the object: for g1 = object it flips the stored force, so that one is stored negated."""
+    C = np.zeros((len(rows), 10), np.float32)
+    G = np.zeros((len(rows), 2), np.int32)
+    for i, r in enumerate(rows):
+        partner, p_, n_, fn, sep = int(r[1]), r[2:5], r[5:8], float(r[8]), float(r[9])
+        n_w = Rt @ n_
+        if partner == 0:                                 # a link on the object
+            g, f = (G_ROBOT, G_OBJ), fn * n_w
+        else:                                            # the object on the table
+            g, f = (G_OBJ, G_TABLE), -fn * n_w
+        C[i, :3], C[i, 3:6], C[i, 6:9], C[i, 9] = Rt @ p_ + pt, n_w, f, sep
+        G[i] = g
+    return C, G
 
 
-def mquat(R):
-    import mujoco
-    q = np.zeros(4)
-    mujoco.mju_mat2Quat(q, R.reshape(-1))
-    return q
-
-
-def write_replay(rp, m, c, cl, poses, gpose, meta, goals=None):
+def write_replay(rp, m, c, cl, poses, gpose, meta, goals=None, cons=None):
     """One clip in record.py's replay layout: the robot as scene.json/scene.bin (the same for every clip), the clip's
     object, goal and table as extra_geoms of ep<c>.json, body poses per frame in ep<c>.bin, no contacts (PhysX did
-    not record them)."""
+    not record them), or PhysX's contacts (cons: per frame record.py's (contact rows, geom pairs))."""
     import mujoco
     sys.path.insert(0, str(Path(__file__).resolve().parent))
     from record import scene_geoms
@@ -50,7 +57,8 @@ def write_replay(rp, m, c, cl, poses, gpose, meta, goals=None):
         (rp / "scene.bin").write_bytes(blob)
         names = [mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, b) or "" for b in range(m.nbody)]
         (rp / "scene.json").write_text(json.dumps(dict(nbody=int(m.nbody), bodies=names, geoms=geoms, meshes=meshes,
-                                                       obj_size=None, kpts=[], geom_names=[], obj_body="p2p_object")))
+                                                       obj_size=None, kpts=[], geom_names=[], obj_body="p2p_object",
+                                                       obj_geoms=[G_OBJ])))
     extra, _, _, _ = scene_geoms(m, keep=lambda g: m.geom_bodyid[g] in moc)
     P = np.stack(poses)
     T = len(P)
@@ -59,15 +67,21 @@ def write_replay(rp, m, c, cl, poses, gpose, meta, goals=None):
         Rg, Ro = qmat(gq), qmat(oq)
         rot.append(float(np.degrees(np.arccos(np.clip((np.trace(Ro @ Rg.T) - 1) / 2, -1, 1)))))
         pos.append(float(100 * np.linalg.norm(op - gp)))
-    parts = [P.tobytes(), b"", b"", np.zeros(T + 1, np.int32).tobytes()]
+    if cons is not None:
+        CC = np.concatenate([x[0] for x in cons]) if cons else np.zeros((0, 10), np.float32)
+        GG = np.concatenate([x[1] for x in cons]) if cons else np.zeros((0, 2), np.int32)
+        S = np.cumsum([0] + [len(x[0]) for x in cons]).astype(np.int32)
+    else:
+        CC, GG, S = np.zeros((0, 10), np.float32), np.zeros((0, 2), np.int32), np.zeros(T + 1, np.int32)
+    parts = [P.tobytes(), CC.astype(np.float32).tobytes(), GG.astype(np.int32).tobytes(), S.tobytes()]
     offs = np.cumsum([0] + [len(x) for x in parts]).tolist()
     (rp / f"ep{c}.bin").write_bytes(b"".join(parts))
     dt = float(meta["control_dt"]) * 2                    # the clips keep every other control step
     nul = [None] * T
     g = [int(x) for x in goals[:T]] if goals is not None else None
-    info = dict(k=c, env=cl["env"], success=bool(g and g[-1] > 0), positions_only=True, frames=T, every=2, dt=dt,
+    info = dict(k=c, env=cl["env"], success=bool(g and g[-1] > 0), positions_only=cons is None, frames=T, every=2, dt=dt,
                 goals=g, kind=cl.get("kind"), tool=cl.get("tool"),
-                offsets=dict(poses=offs[0], contacts=offs[1], cgeoms=offs[2], cstart=offs[3]), ncontacts=0,
+                offsets=dict(poses=offs[0], contacts=offs[1], cgeoms=offs[2], cstart=offs[3]), ncontacts=int(len(CC)),
                 rot_deg=[round(x, 2) for x in rot], kp_cm=nul, pos_cm=[round(x, 2) for x in pos], succ=[0] * T,
                 goal_pos=[[round(float(x), 5) for x in g[0]] for g in gpose],
                 goal_R=[[round(float(x), 5) for x in qmat(g[1]).reshape(-1)] for g in gpose],
@@ -222,8 +236,13 @@ def main():
         R0_, p0_ = align(0)
         cam.lookat[:] = R0_ @ z[f"c{c}_op"][:, :3].astype(np.float64).mean(0) + p0_
         frames, poses, gpose = [], [], []
+        con_rows = z[f"c{c}_con"] if f"c{c}_con" in z.files else None
+        cons = [] if con_rows is not None else None
         for t in range(T_):
             Rt, pt = align(t)
+            if con_rows is not None:
+                cs = z[f"c{c}_cstart"]
+                cons.append(physx_contacts(con_rows[cs[t]:cs[t + 1]].astype(np.float64), Rt, pt))
             pose_at(t)
             for part, k_ in key.items():
                 x = z[f"c{c}_{k_}"][t].astype(np.float64)
@@ -244,7 +263,13 @@ def main():
             rd.close()
         if a.replay:
             write_replay(Path(a.replay), m, c, cl, poses, gpose, meta,
-                         z[f"c{c}_succ"] if f"c{c}_succ" in z.files else None)
+                         z[f"c{c}_succ"] if f"c{c}_succ" in z.files else None, cons)
+            if cons is not None:
+                ob = [x[0][x[1][:, 1] == G_OBJ] for x in cons]
+                fnv = [float(np.abs((x[:, 6:9] * x[:, 3:6]).sum(-1)).sum()) for x in ob]
+                print(f"CONTACTS clip {c}: {sum(len(x[0]) for x in cons)} rows, on the object per frame median "
+                      f"{np.median([len(x) for x in ob]):.0f}, normal force on the object per frame median {np.median(fnv):.2f} N "
+                      f"max {max(fnv):.2f} N", flush=True)
         if frames:
             imageio.mimwrite(out / f"p2p_{c}.mp4", frames, fps=cl["fps"], quality=8, macro_block_size=1)
             idx = np.linspace(0, len(frames) - 1, 6).astype(int)

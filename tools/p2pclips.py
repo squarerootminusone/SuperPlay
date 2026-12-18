@@ -20,11 +20,13 @@ episode ends, and per step the goals reached, the goal pose, how far the goal's 
 high the tool's lowest point is above the table top in the goal pose. --tol pins the goal tolerance (success_tolerance = target_success_tolerance), so the
 curriculum cannot move it. The goals reached so far are exported per frame (c<k>_succ).
 --contacts N also records PhysX's contacts of envs 0..N-1 at every exported frame (contact reporting switched on for the
-robot's links and the object at spawn; PhysX tensors RigidContactView): every link of the arm and hand against the object
-and the table, and the object against the table, per contact its point, normal, normal force (impulse / physics dt),
+robot's links and the object at spawn; PhysX tensors RigidContactView): every link of the arm and hand against the object,
+and the object against the table, per contact its point, normal, normal force (impulse / physics dt),
 separation, friction force where PhysX gives one per contact, the link and the partner. Exported per clip as c<k>_con
-(rows: link index (-1: the object), partner (0 object, 1 table), point 3, normal 3, normal force, separation, friction 3)
-and c<k>_cstart (first row of each frame). The normal is PhysX's as reported for the pair (see clips.json contact_note).
+(rows: link index, or -1 for the table, partner (0 a link on the object, 1 the object on the table), point 3, normal 3,
+normal force, separation, friction 3) and c<k>_cstart (first row of each frame). The object is PhysX's sensor body and
+the links and the table its filters (the robot asset is instanced and takes no contact report); the normal points from
+the filter body into the object, so the force on the object is normal force x normal.
 """
 import argparse
 import json
@@ -144,21 +146,14 @@ if args.contacts:
     LP = env.robot.root_physx_view.link_paths
     link_p = [x for x in LP if "/env_0/" in x] if isinstance(LP[0], str) else list(LP[0])
     lnames = [lp.rsplit("/", 1)[1] for lp in link_p]
-    MAXC = 64 * n * len(lnames)
-    rob_glob = glob(link_p[0].rsplit("/", 1)[0]) + "/(" + "|".join(lnames) + ")"
-    try:
-        v_rob = sv.create_rigid_contact_view(rob_glob, filter_patterns=[obj_p, tab_p], max_contact_data_count=MAXC)
-        assert v_rob is not None and v_rob.sensor_count == n * len(lnames), "alternation glob"
-    except Exception as ex_:                           # one view per link instead
-        print(f"CONTACT_VIEW alternation failed ({ex_}); a pattern per link", flush=True)
-        rob_glob = glob(link_p[0].rsplit("/", 1)[0]) + "/*"
-        v_rob = sv.create_rigid_contact_view(rob_glob, filter_patterns=[obj_p, tab_p], max_contact_data_count=MAXC)
-    v_obj = sv.create_rigid_contact_view(obj_p, filter_patterns=[tab_p], max_contact_data_count=64 * n)
-    env_of = lambda paths: [int(re.search(r"env_([0-9]+)", x).group(1)) for x in paths]
-    r_env, r_link = env_of(v_rob.sensor_paths), [lnames.index(x.rsplit("/", 1)[1]) for x in v_rob.sensor_paths]
+    # the robot asset is instanced, so its links take no contact report: the object is the sensor, every link (one pattern
+    # each) and the table its filters
+    lglob = glob(link_p[0].rsplit("/", 1)[0])
+    v_obj = sv.create_rigid_contact_view(obj_p, filter_patterns=[f"{lglob}/{x}" for x in lnames] + [tab_p],
+                                         max_contact_data_count=64 * n * (len(lnames) + 1))
     o_env = env_of(v_obj.sensor_paths)
-    print(f"CONTACT_VIEWS robot {rob_glob} sensors {v_rob.sensor_count} filters {v_rob.filter_count}; object {obj_p} "
-          f"sensors {v_obj.sensor_count}; table {tab_p}; first sensors {list(v_rob.sensor_paths[:3])}", flush=True)
+    print(f"CONTACT_VIEWS object {obj_p} sensors {v_obj.sensor_count} filters {v_obj.filter_count} (links {len(lnames)} "
+          f"+ table {tab_p}); first sensors {list(v_obj.sensor_paths[:2])}", flush=True)
     pdt = float(env.physics_dt)
     CON = []
 
@@ -172,7 +167,7 @@ if args.contacts:
         f, pt, nrm, sep, cnt, st = (x.cpu().numpy() for x in (f, pt, nrm, sep, cnt, st))
         if ff is not None:
             ff, fcnt, fst = ff.cpu().numpy(), fcnt.cpu().numpy(), fst.cpu().numpy()
-        rows = []
+        rows, nl = [], len(lnames)
         for si, e_ in enumerate(senv):
             if e_ >= args.contacts:
                 continue
@@ -184,7 +179,7 @@ if args.contacts:
                 if ff is not None and int(fcnt[si, fi]) == c_:
                     fr_ = ff[int(fst[si, fi]):int(fst[si, fi]) + c_].reshape(c_, 3)
                 R = np.zeros((c_, 16), np.float32)
-                R[:, 0], R[:, 1], R[:, 2] = e_, slink[si], partner0 + fi
+                R[:, 0], R[:, 1], R[:, 2] = e_, (fi if fi < nl else -1), (0 if fi < nl else 1)
                 R[:, 3:6], R[:, 6:9] = pt[s_:s_ + c_].reshape(c_, 3), nrm[s_:s_ + c_].reshape(c_, 3)
                 R[:, 9], R[:, 10] = f[s_:s_ + c_].reshape(c_), sep[s_:s_ + c_].reshape(c_)
                 R[:, 11:14] = fr_
@@ -206,12 +201,12 @@ for k in range(args.steps):
     rec["succ"].append(env._successes.clone())
     rec["bp"].append(torch.cat([env.robot.data.body_pos_w[:, BL], env.robot.data.body_quat_w[:, BL]], -1).clone())
     if CON is not None:
-        CON.append(np.concatenate([grab(v_rob, r_env, r_link, 0), grab(v_obj, o_env, [-1] * len(o_env), 1)]))
+        CON.append(grab(v_obj, o_env, None, None))
         if args.probe and k < 400 and k % 40 == 39:
             R_ = CON[-1]
             ob = rec["op"][-1][:, :3].cpu().numpy()
             for part in (0, 1):
-                sel = R_[R_[:, 2] == part]
+                sel = R_[R_[:, 2] == part]                  # partner 0: a link on the object, 1: the object on the table
                 if len(sel):
                     e0 = sel[:, 0].astype(int)
                     away = ((ob[e0] - sel[:, 3:6]) * sel[:, 6:9]).sum(-1)       # normal along (object centre - point)
@@ -367,8 +362,8 @@ np.savez_compressed(out / "clips.npz", **arrays)
                                                 tol=args.tol, checkpoint=args.checkpoint,
                                                 joint_names=names, body_names=bnames,
                                                 contact_links=lnames if args.contacts else None,
-                                                contact_note="c<k>_con rows: link (index in contact_links, -1 the object), partner (0 object, 1 table), "
-                                                "point 3, normal 3, normal force N, separation m, friction 3 (zeros if PhysX gave none per contact)" if args.contacts else None, aligned_bodies=[bnames[i] for i in BL], clips=meta), indent=1))
+                                                contact_note="c<k>_con rows: link (index in contact_links, -1 the table), partner (0 a link on the object, 1 the object on the table), "
+                                                "point 3, normal 3 (from the link or table into the object), normal force N, separation m, friction 3 (zeros if PhysX gave none per contact)" if args.contacts else None, aligned_bodies=[bnames[i] for i in BL], clips=meta), indent=1))
 print(f"ALL_DONE {time.time() - t0:.0f} s", flush=True)
 sys.stdout.flush()
 os._exit(0)
