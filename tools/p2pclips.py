@@ -210,8 +210,26 @@ if args.contacts:
         return np.array(rows, np.float32).reshape(-1, 15)
     _step = env.sim.step
 
+    PM = []
+
+    def _pointcheck(tag, full):
+        """Share of sensors (envs < contacts) whose mean contact point lies within 0.3 m of their own object."""
+        f_, pt_, n_, sep_, cnt_, st_ = v_obj.get_contact_data(pdt)
+        cnt_, st_ = cnt_[:SMAX].cpu().numpy(), st_[:SMAX].cpu().numpy()
+        e1 = int((st_ + cnt_).max())
+        pt_ = (pt_ if full else pt_[:e1]).cpu().numpy().reshape(-1, 3)
+        wpos = env.object.data.root_pos_w.cpu().numpy()
+        ok = []
+        for si in np.nonzero(cmask)[0]:
+            idx = np.concatenate([np.arange(st_[si, fi], st_[si, fi] + cnt_[si, fi]) for fi in range(NL + 1)]).astype(int)
+            if len(idx):
+                ok.append(np.linalg.norm(pt_[idx].mean(0) - wpos[o_env[si]]) < 0.3)
+        PM.append((tag, float(np.mean(ok)) if ok else float("nan"), len(ok)))
+
     def _hooked(*a_, **k_):
         r_ = _step(*a_, **k_)
+        if args.probe_map:
+            _pointcheck("hook full", True); _pointcheck("hook prefix", False)
         grab()
         return r_
     env.sim.step = _hooked
@@ -233,6 +251,9 @@ for k in range(args.steps):
     rec["far"].append((g[:, :3] - env.robot.data.body_pos_w[:, J2]).norm(dim=-1))
     rec["succ"].append(env._successes.clone())
     rec["bp"].append(torch.cat([env.robot.data.body_pos_w[:, BL], env.robot.data.body_quat_w[:, BL]], -1).clone())
+    if CON is not None and args.probe_map and k < 5:
+        _pointcheck("after step full", True)
+        print("PROBE_PTS step", k, PM, flush=True); PM.clear()
     if CON is not None and args.probe_map and k == 5:
         f_, pt_, n_, sep_, cnt_, st_ = (x.cpu().numpy() for x in v_obj.get_contact_data(pdt))
         wpos = env.object.data.root_pos_w.cpu().numpy(); og = orig.cpu().numpy()
