@@ -1,0 +1,170 @@
+"""Friction anchors on MuJoCo's pyramidal cone: a MuJoCo C prototype (step split with mj_step1 / mj_step2, as
+tools/anchormj.py does for the elliptic cone), on a pinch toy: a box held between two fingers that press with a set
+force, under gravity, then pulled down by a slowly growing force until it slips.
+
+A pyramidal contact of condim 3 has four rows, one pair per tangent direction j: J = J_n +- mu_j J_tj. Their reference
+acceleration is aref = -b J v - K I d (d the contact distance). Integrating J v of an edge gives d +- mu_j s_tj, with s_t
+the contact's tangential offset, so the anchor is the position term of that "edge distance":
+
+    aref(j, +) -= k K I mu_j s_tj        aref(j, -) += k K I mu_j s_tj
+
+(k the scale, K I the normal row's stiffness and impedance). The offset advances with the contact point's slip from
+the new velocity, v_tj = (J_+ v - J_- v) / (2 mu_j), and is capped where its spring alone reaches the cone:
+the pair's force difference from the term is about 2 k K I mu_j s_tj / R (R the edge rows' regularisation), the
+tangential force mu_j (f_+ - f_-), so |s| <= f_n R / (2 k K I mu) with f_n the sum of the four edge forces.
+
+    python tools/anchorpyr.py OUT.json [--k 0 0.1 1 10] [--press 2] [--mu 1] [--seconds 3]
+
+Prints per variant: creep (box speed in the last half of the hold, mm/s), the pull at which the box slips (speed above
+1 mm/s) over the friction limit 2 mu F_n - m g, and the anchor offsets. Variants: pyramidal with anchor k, pyramidal
+plain (k 0), pyramidal with noslip (10 sweeps), elliptic plain.
+"""
+import argparse
+import json
+
+import numpy as np
+
+MATCH = 0.003
+
+
+def toy_xml(cone, mu, noslip=0, timestep=1 / 450):
+    ns = f' noslip_iterations="{noslip}"' if noslip else ""
+    return f"""<mujoco><compiler angle="radian"/>
+<option timestep="{timestep}" integrator="implicitfast" cone="{cone}"{ns}/>
+<worldbody>
+<body name="box" pos="0 0 0.3"><freejoint/><geom name="box" type="box" size="0.025 0.025 0.025" mass="0.1"
+  friction="{mu} 0.005 0.0001" condim="3"/></body>
+<body name="fl" pos="-0.035 0 0.3"><joint name="fl" type="slide" axis="1 0 0" damping="2"/>
+  <geom name="fl" type="sphere" size="0.01" mass="0.02" friction="{mu} 0.005 0.0001" condim="3"/></body>
+<body name="fr" pos="0.035 0 0.3"><joint name="fr" type="slide" axis="-1 0 0" damping="2"/>
+  <geom name="fr" type="sphere" size="0.01" mass="0.02" friction="{mu} 0.005 0.0001" condim="3"/></body>
+</worldbody>
+<actuator><motor joint="fl" ctrlrange="0 50"/><motor joint="fr" ctrlrange="0 50"/></actuator>
+</mujoco>"""
+
+
+class PyrAnchors:
+    """Per-contact tangential offsets for the pyramidal cone (or the elliptic, as anchormj), matched across steps by
+    geom pair and the nearest contact point in body 1's frame."""
+
+    def __init__(self, k, cap=True):
+        self.k, self.cap, self.prev, self.cur = k, cap, [], []
+
+    def before(self, m, d):
+        import mujoco
+        pyr = int(m.opt.cone) == int(mujoco.mjtCone.mjCONE_PYRAMIDAL)
+        self.cur = []
+        for i in range(d.ncon):
+            c = d.contact[i]
+            a = c.efc_address
+            if a < 0 or c.dim != 3:
+                continue
+            b1 = m.geom_bodyid[c.geom1]
+            q1 = d.xmat[b1].reshape(3, 3).T @ (c.pos - d.xpos[b1])
+            best, bd = None, MATCH
+            for j, p in enumerate(self.prev):
+                if p[0] == c.geom1 and p[1] == c.geom2 and np.linalg.norm(p[3] - q1) < bd:
+                    best, bd = j, np.linalg.norm(p[3] - q1)
+            s = np.zeros(3) if best is None else self.prev[best][2]
+            if best is not None:
+                self.prev[best] = (-1, -1, s, q1)
+            fr = c.frame.reshape(3, 3)
+            n, t = fr[0], fr[1:]
+            s = s - n * (s @ n)
+            K, I = d.efc_KBIP[a][0], d.efc_KBIP[a][2]
+            kk = self.k * K * I
+            mu = c.friction[:2]
+            st = t @ s
+            if pyr:
+                for j in range(2):
+                    d.efc_aref[a + 2 * j] -= kk * mu[j] * st[j]
+                    d.efc_aref[a + 2 * j + 1] += kk * mu[j] * st[j]
+            else:
+                d.efc_aref[a + 1] -= kk * st[0]
+                d.efc_aref[a + 2] -= kk * st[1]
+            self.cur.append((c.geom1, c.geom2, s, q1, a, kk, t, mu, pyr))
+
+    def after(self, m, d):
+        import mujoco
+        h = m.opt.timestep
+        jv = np.zeros(d.nefc)
+        if self.cur:
+            mujoco.mj_mulJacVec(m, d, jv, d.qvel)
+        nxt, offs = [], []
+        for g1, g2, s, q1, a, kk, t, mu, pyr in self.cur:
+            if pyr:
+                vt = np.array([(jv[a + 2 * j] - jv[a + 2 * j + 1]) / (2 * mu[j]) for j in range(2)])
+                fn = float(d.efc_force[a:a + 4].sum())
+                smax = fn * d.efc_R[a] / (2 * kk * mu[0]) if kk > 0 else 0.0
+            else:
+                vt = jv[a + 1:a + 3]
+                fn = float(d.efc_force[a])
+                smax = mu[0] * max(fn, 0.0) * d.efc_R[a + 1] / kk if kk > 0 else 0.0
+            s = s + h * (vt @ t)
+            ns = np.linalg.norm(s)
+            if self.cap and ns > smax:
+                s = s * (smax / ns) if ns > 0 else s
+            offs.append(float(np.linalg.norm(s)))
+            nxt.append((g1, g2, s, q1))
+        self.prev = nxt
+        return offs
+
+
+def run(cone, k, press, mu, seconds, noslip=0, ramp=0.5):
+    import mujoco
+    m = mujoco.MjModel.from_xml_string(toy_xml(cone, mu, noslip))
+    d = mujoco.MjData(m)
+    anc = PyrAnchors(k) if k > 0 else None
+    box = m.body("box").id
+    zq = m.jnt_qposadr[m.body_jntadr[box]] + 2
+    zv = m.jnt_dofadr[m.body_jntadr[box]] + 2
+    h = m.opt.timestep
+    mg = float(m.body_subtreemass[box]) * 9.81
+    limit = 2 * mu * press - mg
+    zs, offs, slip_pull = [], [], None
+    n_hold = int(seconds / h)
+    n_pull = int((limit * 2.0 / ramp) / h) if limit > 0 else int(2 / h)
+    for i in range(n_hold + n_pull):
+        d.ctrl[:] = press
+        pull = 0.0 if i < n_hold else ramp * (i - n_hold) * h
+        d.xfrc_applied[box, 2] = -pull
+        mujoco.mj_step1(m, d)
+        if anc is not None:
+            anc.before(m, d)
+        mujoco.mj_step2(m, d)
+        o = anc.after(m, d) if anc is not None else []
+        if i < n_hold:
+            zs.append(float(d.qpos[zq]))
+            offs.append(max(o) if o else 0.0)
+        elif slip_pull is None and -float(d.qvel[zv]) > 1e-3:
+            slip_pull = pull
+    zs = np.array(zs)
+    half = len(zs) // 2
+    creep = (zs[half] - zs[-1]) / ((len(zs) - half) * h)
+    return dict(cone=cone, k=k, noslip=noslip, press_N=press, mu=mu, creep_mm_s=round(1e3 * creep, 5),
+                drop_mm=round(1e3 * (zs[0] - zs[-1]), 4), slip_pull_N=slip_pull,
+                slip_over_limit=round((slip_pull + 0.0) / limit, 3) if slip_pull is not None and limit > 0 else None,
+                limit_N=round(limit, 4), offset_mm_end=round(1e3 * offs[-1], 4) if offs else 0.0)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("out")
+    ap.add_argument("--k", type=float, nargs="+", default=[0.1, 1.0, 10.0])
+    ap.add_argument("--press", type=float, nargs="+", default=[1.0, 4.0])
+    ap.add_argument("--mu", type=float, default=1.0)
+    ap.add_argument("--seconds", type=float, default=3.0)
+    a = ap.parse_args()
+    res = []
+    for press in a.press:
+        variants = [("pyramidal", 0.0, 0), ("pyramidal", 0.0, 10), ("elliptic", 0.0, 0)]
+        variants += [("pyramidal", k, 0) for k in a.k] + [("elliptic", k, 0) for k in a.k]
+        for cone, k, ns in variants:
+            r = run(cone, k, press, a.mu, a.seconds, ns)
+            print("ANCHOR", json.dumps(r))
+            res.append(r)
+    json.dump(res, open(a.out, "w"), indent=1)
+
+
+if __name__ == "__main__":
+    main()
