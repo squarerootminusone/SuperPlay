@@ -65,6 +65,7 @@ arm_damping_joints = 4
 arm_torque = "real"
 w_vel_arm = 0.03
 w_vel_hand = 0.003
+w_grip = 4.0  # since 19 Dec: finger effort cost (mean of (kp x target error / force limit)^2 over the finger servos); before 0
 quat_sign = "continuous"
 value_grad = 0.2
 goals = "p2p"
