@@ -68,6 +68,8 @@ def main():
                     "their range (the random walk leaves some at the range's ends, where the clamp is a kink)")
     ap.add_argument("--ccd_tol", type=float, default=0.0, help="task.ccd_tol (GJK/EPA tolerance, both simulators)")
     ap.add_argument("--ccd_iters", type=int, default=0, help="task.ccd_iters (GJK/EPA iterations, both simulators)")
+    ap.add_argument("--cone", default="pyramidal", choices=("pyramidal", "elliptic"), help="task.cone (elliptic with "
+                    "per-world parameters: an engine with feat/elliptic-world-params and $P2P_ELLIPTIC_PARAMS=1)")
     ap.add_argument("--soft", default="", choices=("", "tproll", "stressball", "spatula"), help="with --cube: "
                     "task.soft, the deformable object (handplay.soft_objects) in place of the box")
     ap.add_argument("--soft_params", default="", help="with --soft: task.soft_params")
@@ -112,7 +114,7 @@ def main():
 
     if not a.invweight:
         a.invweight = "model" if (a.cube or a.sizes) else "per_world"
-    kw = dict(ccd_tol=a.ccd_tol, ccd_iters=a.ccd_iters, nativeccd=bool(a.nativeccd), cone="pyramidal", timestep=a.timestep, control_dt=a.control_dt, goal_angle_min=0.0, goal_angle_max=180.0, invweight=a.invweight, noslip=a.noslip, noslip_tol=a.noslip_tol, noslip_pairs=a.noslip_pairs)
+    kw = dict(ccd_tol=a.ccd_tol, ccd_iters=a.ccd_iters, nativeccd=bool(a.nativeccd), cone=a.cone, timestep=a.timestep, control_dt=a.control_dt, goal_angle_min=0.0, goal_angle_max=180.0, invweight=a.invweight, noslip=a.noslip, noslip_tol=a.noslip_tol, noslip_pairs=a.noslip_pairs)
     if a.tight_worker:
         kw.update(ccd_tol=1e-12, ccd_iters=200)
     if a.arm:
