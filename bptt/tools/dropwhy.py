@@ -94,6 +94,27 @@ def main(a):
             q = state.qpos @ READ.T
             return jnp.where(FM, jnp.clip(t, q - cap, q + cap), t)
         tk.targets = targets
+    if a.relax < 1.0:
+        # each finger actuator's finger: the tip body whose chain (tip up to the palm) holds the actuator's joint
+        tb = list(c["L"]["tip_bodies"])
+        fof = np.full(tk.nu, -1)
+        for fi, t0 in enumerate(tb):
+            bs, b = set(), t0
+            while b > 0 and names[b] != "left_hand_C_MC":
+                bs.add(b); b = int(m.body_parentid[b])
+            for i in np.nonzero(fing)[0]:
+                if int(m.jnt_bodyid[m.actuator_trnid[i, 0]]) in bs:
+                    fof[i] = fi
+        print("relax", a.relax, "finger of each finger actuator", fof[fing].tolist(), flush=True)
+        FOF = jnp.asarray(np.maximum(fof, 0)); FOK = jnp.asarray(fof >= 0)
+        orig_r = tk.targets
+
+        def targets_r(state, action):
+            t = orig_r(state, action)
+            q = state.qpos @ READ.T
+            on = (state.aux["tipc"][:, FOF] > 0) & FOK[None]          # the actuator's finger touches the tool
+            return jnp.where(on, q + a.relax * (t - q), t)
+        tk.targets = targets_r
     box = {}
     orig = tk.tip_contacts
 
@@ -268,7 +289,7 @@ def main(a):
         i = int(np.searchsorted(cs, q * cs[-1]))
         return float(np.sqrt(EDGES[max(i - 1, 0)] * EDGES[min(i, len(EDGES) - 1)]))
     H = np.asarray(cc["hist"]).sum(0)
-    res = dict(run=str(run), update=int(u), sets=list(a.set), cap_deg=a.cap_deg, episodes=n, seconds=a.seconds,
+    res = dict(run=str(run), update=int(u), sets=list(a.set), cap_deg=a.cap_deg, relax=a.relax, episodes=n, seconds=a.seconds,
                goals=float(np.mean(goals)), share_1_goal=float(np.mean(goals > 0)),
                ended_fall=float(R["end"].any(0).mean()), f50=pct(H, 0.5), f5=pct(H, 0.05), f95=pct(H, 0.95),
                touch_s=float(tch.sum(0).mean() * dt), finger_sat_touch=float(R["sat"][tch].mean()),
@@ -289,5 +310,7 @@ if __name__ == "__main__":
     p.add_argument("--seconds", type=float, default=20.0)
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--cap-deg", type=float, default=0.0)
+    p.add_argument("--relax", type=float, default=1.0, help="< 1: a touching finger's servo targets moved to angle + "
+                   "relax x (target - angle): its push scaled by relax, free motion unchanged")
     p.add_argument("--set", nargs="*", default=[])
     main(p.parse_args())
