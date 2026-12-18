@@ -239,6 +239,8 @@ class HandPlay(Spec):
         return (self.arm_set("arm_kp") or list(scene.P2P_ARM_KP)), (self._kd or list(scene.P2P_ARM_KD))
 
     def _servo(self, xml):
+        if self.cfg.finger_kp_scale != 1.0:
+            xml = scene.scale_finger_servo(xml, self.cfg.finger_kp_scale)
         ratio = self.cfg.arm_damping_ratio
         if self.cfg.arm_servo == "menagerie":
             assert ratio == 0 and self.cfg.arm_torque == "p2p", "task.arm_damping_ratio, arm_torque: need task.arm_servo=p2p"

@@ -287,6 +287,8 @@ class HandplayConfig(BenchConfig):
                           bitwise=True)
     obj_torsion: float = opt(0.005, "obj_condim=4: the tool geoms' torsional friction, m (about mu x 2/3 of a contact patch's "
                              "radius)", min=0.0, bitwise=True)
+    finger_kp_scale: float = opt(1.0, "the finger servos' gains kp times this, their kv times its square root (the same "
+                                 "damping ratio); force limits unchanged", min=0.0, bitwise=True)
     finger_cap_deg: float = opt(0.0, "> 0: every finger servo target stays within this many degrees of its joint's "
                                 "angle (a compliance cap: in steady contact a servo pushes at most kp x cap)", min=0.0,
                                 bitwise=True)

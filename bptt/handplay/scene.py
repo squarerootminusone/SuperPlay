@@ -369,6 +369,20 @@ def p2p_arm_servo(xml, kd_set=None, effort=None, kp_set=None):
     return ET.tostring(root, encoding="unicode")
 
 
+def scale_finger_servo(xml, scale):
+    """The scene's MJCF text with every hand position servo (a_left_*) at kp x scale and kv x sqrt(scale)."""
+    root = ET.fromstring(xml)
+    n = 0
+    for a in root.find("actuator"):
+        if (a.get("name") or "").startswith("a_left_") and a.tag == "position":
+            a.set("kp", f"{float(a.get('kp')) * scale:.6g}")
+            if a.get("kv") is not None:
+                a.set("kv", f"{float(a.get('kv')) * scale ** 0.5:.6g}")
+            n += 1
+    assert n == 22, f"scale_finger_servo: {n} hand servos"
+    return ET.tostring(root, encoding="unicode")
+
+
 def set_friction(xml, rest, tip):
     """The scene's MJCF text with sliding friction tip on the five fingertip bodies' geoms and rest on all others (MuJoCo
     gives a contact the larger value of its two geoms)."""
