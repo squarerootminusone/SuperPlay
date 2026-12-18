@@ -36,6 +36,7 @@ family = "handplay"
 self_pairs = "env"
 hand_shapes = "enclose"
 reset_clear = 0.002
+hand_pad = 0.001
 env = "cube"
 squash = "clip"
 clamp_grad = "ste"
