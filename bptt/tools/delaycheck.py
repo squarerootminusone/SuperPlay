@@ -99,7 +99,7 @@ def main():
                 e_h = max(e_h, float(np.abs(ex[t][:, :K * tk.nu] - want.reshape(N, -1)).max()))
         res["extras"] = dict(hist_err=e_h, extra_critic_equal=float(np.abs(r["extra"] - r["cextra"]).max()), n_lag=nl)
         if nl:                                                              # recompute the lags the way the step finds them
-            L0, L1, L2 = [], [], []
+            L0, L1, L2, OKP = [], [], [], []
             for t in range(T):
                 e = np.stack([np.abs(r["seen"][t] - r["true"][max(t - l, 0)])[:, robot].max(-1) for l in range(cfg.delay_obs + 1)])
                 l1 = e.argmin(0); t1 = np.maximum(t - l1, 0)
@@ -111,10 +111,14 @@ def main():
                 l0 = np.abs(r["cand"][t] - r["tgt"][t]).max(-1).argmin(0)
                 moved = np.abs(quat[t1, W] - quat[np.maximum(t1 - cfg.delay_obj, 0), W]).max(-1) > 1e-3
                 L0.append(l0); L1.append(l1); L2.append(np.where(moved & (t >= 12), e2.argmin(0), -1))
+                claim = np.rint(ex[t][:, K * tk.nu + nl - 1] * (cfg.delay_obs + cfg.delay_obj)).astype(int) - l1
+                inr = (claim >= 0) & (claim <= cfg.delay_obj)                 # the pose shown is the true one of the claimed age
+                OKP.append(np.where(inr, e2[np.clip(claim, 0, cfg.delay_obj), W] < 1e-5, False)[None] if t >= 12 else np.ones((1, N), bool))
             L0, L1, L2 = np.array(L0), np.array(L1), np.array(L2)
             age = ex[:, :, K * tk.nu + nl - 1] * (cfg.delay_obs + cfg.delay_obj)
             ok_p = L2 >= 0
-            res["extras"].update(pose_age_match=float((np.abs(age - (L1 + L2))[ok_p] < 1e-3).mean()), pose_rows=int(ok_p.sum()))
+            res["extras"].update(pose_age_argmin_match=float((np.abs(age - (L1 + L2))[ok_p] < 1e-3).mean()), pose_rows=int(ok_p.sum()),
+                                 pose_age_match=float(np.concatenate(OKP).mean()))
             if nl == 3:
                 res["extras"].update(act_lag_match=float((np.abs(ex[:, :, K * tk.nu] * cfg.delay_act - L0)[12:] < 1e-3).mean()),
                                      obs_lag_match=float((np.abs(ex[:, :, K * tk.nu + 1] * cfg.delay_obs - L1)[12:] < 1e-3).mean()))
