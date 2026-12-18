@@ -23,7 +23,8 @@ import selfgeom  # noqa: E402
 F = ("index", "middle", "ring", "pinky")
 PH = ("PP", "MP", "DP")
 L = lambda f, p: f"left_{f}_{p}"
-HULLS = (0, 64, 32)                                    # maxhullvert of the hull candidates (0: the full hull)
+HULLS = ()                                             # maxhullvert of hull candidates (measured 18 Dec: too slow)
+SLABS = (0.5, 0.75)                                    # slab boxes: the enclosing box at this share of its height
 
 
 def fm(x):
@@ -42,7 +43,34 @@ def main():
     for f in F:
         for p in PH:
             fits[(L(f, p), "b")] = selfgeom.fit(selfgeom.body_verts(m0, bid(L(f, p))), "box", 102)
+    for f in F:
+        for p in PH:
+            bx = fits[(L(f, p), "b")]
+            R = np.zeros(9)
+            mujoco.mju_quat2Mat(R, np.asarray(bx["quat"], float))
+            R = R.reshape(3, 3)
+            h = np.asarray(bx["size"], float)
+            # the finger's width: the box axis most nearly along the joint axis of its MCP abduction is not known here;
+            # the narrower of the two minor axes is the width (fingers are taller than wide), the other the height
+            k = 1 + int(np.argmax(h[1:]))              # the height axis
+            for sf in SLABS:
+                hs = h.copy()
+                hs[k] *= sf
+                fits[(L(f, p), f"s{int(sf * 100)}")] = dict(type="box", size=hs, pos=bx["pos"], quat=bx["quat"])
     fits[("left_pinky_MCP_VL", "e")] = selfgeom.fit(selfgeom.body_verts(m0, bid("left_pinky_MCP_VL")), "capsule", 102)
+    fits[("left_pinky_MCP_VL", "b")] = selfgeom.fit(selfgeom.body_verts(m0, bid("left_pinky_MCP_VL")), "box", 102)
+    d0 = mujoco.MjData(m0)
+    mujoco.mj_forward(m0, d0)
+    bk, bp = bid("left_pinky_MCP_VL"), bid("left_hand_C_MC")
+    Vk = selfgeom.body_verts(m0, bk) @ d0.xmat[bk].reshape(3, 3).T + d0.xpos[bk]
+    Vp = selfgeom.body_verts(m0, bp)
+    Vpw = Vp @ d0.xmat[bp].reshape(3, 3).T + d0.xpos[bp]
+    from numpy.linalg import norm
+    dk = np.array([norm(Vk - v, axis=1).min() for v in Vpw])
+    for R_ in (8, 12, 18):                             # the palm's surface next to the knuckle: its vertices within R_ mm
+        sel = dk < R_ * 1e-3
+        if sel.sum() >= 8:
+            fits[("left_hand_C_MC", f"k{R_}")] = selfgeom.fit(Vp[sel], "box", 102)
     HB = [L(f, p) for f in F for p in PH] + ["left_pinky_MCP_VL", "left_hand_C_MC"]
     root = ET.fromstring(xml)
     asset = root.find("asset")
@@ -72,7 +100,7 @@ def main():
         if m.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH:
             b = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, m.geom_bodyid[g])
             mn = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_MESH, m.geom_dataid[g])
-            if mn != "sharpa_mount" and "_hm" not in mn:
+            if mn != "sharpa_mount" and "_hm" not in mn and not mn.endswith("_hull"):
                 meshes.setdefault(b, []).append(g)
     cands = {}                                         # name: (body1, body2, geom1, geom2)
     for f1, f2 in (("index", "middle"), ("middle", "ring"), ("ring", "pinky")):
@@ -80,9 +108,18 @@ def main():
             b1, b2 = L(f1, p1), L(f2, p2)
             cands[f"{f1}_{p1}/{f2}_{p2} box"] = (b1, b2, gid(b1 + "_b"), gid(b2 + "_b"))
             cands[f"{f1}_{p1}/{f2}_{p2} cur"] = (b1, b2, gid(b1 + "_c"), gid(b2 + "_c"))
+            for sf in SLABS:
+                t = f"s{int(sf * 100)}"
+                cands[f"{f1}_{p1}/{f2}_{p2} {t}"] = (b1, b2, gid(b1 + "_" + t), gid(b2 + "_" + t))
+            cands[f"{f1}_{p1}/{f2}_{p2} enc"] = (b1, b2, gid(b1 + "_e"), gid(b2 + "_e"))
             for nv in HULLS:
                 cands[f"{f1}_{p1}/{f2}_{p2} hull{nv}"] = (b1, b2, gid(b1 + f"_h{nv}"), gid(b2 + f"_h{nv}"))
-    cands["palm/pinky_MCP_VL enc"] = ("left_hand_C_MC", "left_pinky_MCP_VL", gid("left_hand_C_MC_e"), gid("left_pinky_MCP_VL_e"))
+    cands["palm/pinky_MCP_VL penc"] = ("left_hand_C_MC", "left_pinky_MCP_VL", gid("left_hand_C_MC_e"), gid("left_pinky_MCP_VL_e"))
+    for R_ in (8, 12, 18):
+        if gid(f"left_hand_C_MC_k{R_}") >= 0:
+            for kk in ("e", "b"):
+                cands[f"palmk{R_}/pinky_MCP_VL{kk} pk{R_}{kk}"] = ("left_hand_C_MC", "left_pinky_MCP_VL",
+                                                                gid(f"left_hand_C_MC_k{R_}"), gid(f"left_pinky_MCP_VL_{kk}"))
     for nv in HULLS:
         cands[f"palm/pinky_MCP_VL hull{nv}"] = ("left_hand_C_MC", "left_pinky_MCP_VL", gid(f"left_hand_C_MC_h{nv}"),
                                                gid(f"left_pinky_MCP_VL_h{nv}"))

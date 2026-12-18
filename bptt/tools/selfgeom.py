@@ -40,7 +40,8 @@ def body_verts(m, b):
         if m.geom_bodyid[g] != b or m.geom_type[g] != mujoco.mjtGeom.mjGEOM_MESH:
             continue
         k = m.geom_dataid[g]
-        if mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_MESH, k) == "sharpa_mount":   # the wrist adapter: fingers never get there
+        mn = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_MESH, k)
+        if mn == "sharpa_mount" or mn.endswith("_hull"):   # the wrist adapter (fingers never get there); convex hulls
             continue
         V = m.mesh_vert[m.mesh_vertadr[k]:m.mesh_vertadr[k] + m.mesh_vertnum[k]]
         R = np.zeros(9)
