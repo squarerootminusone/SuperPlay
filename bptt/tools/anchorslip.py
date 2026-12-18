@@ -1,11 +1,12 @@
-"""Slip onset in the engine: a box pinched between two fingers on a common base; the base holds, then accelerates
-upward with a growing acceleration a(t), so the box's tangential load m (g + a) grows until the pinch lets go. Reports
-the load at slip over the friction limit 2 mu F (F each finger's press) and the creep during the hold, for the engine
-(nablaengine.jax_ffi, $DK_ANCHOR as set) and MuJoCo C on the same model, per cone.
+"""Slip onset in the engine: a box pinched between two fingers that press with a set force F; a light puller joined to
+the box by a connect equality pulls it down with a force growing at --rate N/s after a hold, so the tangential load
+m g + pull grows until the pinch lets go. Reports the load at slip over the friction limit 2 mu F and the creep during
+the hold, for the engine (nablaengine.jax_ffi, $DK_ANCHOR as set) and MuJoCo C on the same model (with --mj_anchor,
+tools/anchorpyr.py's prototype anchors).
 
-    DK_FP64=0 [DK_ANCHOR=1] python tools/anchorslip.py OUT.json [--cone elliptic] [--press 1 4] [--mu 1]
+    DK_FP64=0 [DK_ANCHOR=1 DK_FFI_CMDBUF=0] python tools/anchorslip.py OUT.json [--cone elliptic] [--press 1 4]
 
-The box slips when its speed relative to the base passes 1 mm/s.
+The box slips when it moves down faster than 1 mm/s.
 """
 import argparse
 import json
@@ -16,28 +17,29 @@ H = 1 / 450
 
 
 def toy_xml(cone, mu):
+    """Two fingers on horizontal slides (world-fixed otherwise) press a box; a light puller on a vertical slide, joined to
+    the box's centre by a connect equality, pulls it down with a motor (ctrl 0: no pull)."""
     return f"""<mujoco><compiler angle="radian"/>
 <option timestep="{H}" integrator="implicitfast" cone="{cone}"/>
 <worldbody>
-<body name="base" pos="0 0 0.3"><joint name="base" type="slide" axis="0 0 1" damping="0"/>
-  <geom name="base" type="box" size="0.06 0.01 0.005" pos="0 0 0.05" mass="1" contype="0" conaffinity="0"/>
-  <body name="fl" pos="-0.035 0 0"><joint name="fl" type="slide" axis="1 0 0" damping="2"/>
-    <geom name="fl" type="sphere" size="0.01" mass="0.02" friction="{mu} 0.005 0.0001" condim="3" contype="1" conaffinity="2"/></body>
-  <body name="fr" pos="0.035 0 0"><joint name="fr" type="slide" axis="-1 0 0" damping="2"/>
-    <geom name="fr" type="sphere" size="0.01" mass="0.02" friction="{mu} 0.005 0.0001" condim="3" contype="1" conaffinity="2"/></body>
-</body>
+<body name="fl" pos="-0.035 0 0.3"><joint name="fl" type="slide" axis="1 0 0" damping="2"/>
+  <geom name="fl" type="sphere" size="0.01" mass="0.02" friction="{mu} 0.005 0.0001" condim="3" contype="1" conaffinity="2"/></body>
+<body name="fr" pos="0.035 0 0.3"><joint name="fr" type="slide" axis="-1 0 0" damping="2"/>
+  <geom name="fr" type="sphere" size="0.01" mass="0.02" friction="{mu} 0.005 0.0001" condim="3" contype="1" conaffinity="2"/></body>
 <body name="box" pos="0 0 0.3"><freejoint name="box"/><geom name="box" type="box" size="0.025 0.025 0.025" mass="0.1"
   friction="{mu} 0.005 0.0001" condim="3" contype="2" conaffinity="1"/></body>
+<body name="pull" pos="0 0 0.3"><joint name="pull" type="slide" axis="0 0 1"/>
+  <geom name="pull" type="sphere" size="0.002" mass="0.001" contype="0" conaffinity="0"/></body>
 </worldbody>
-<actuator><position name="base" joint="base" kp="200000" kv="4000" ctrlrange="-10 10" forcerange="-100000 100000"/>
-<motor name="fl" joint="fl" ctrlrange="0 50"/><motor name="fr" joint="fr" ctrlrange="0 50"/></actuator>
+<equality><connect body1="box" body2="pull" anchor="0 0 0"/></equality>
+<actuator><motor name="fl" joint="fl" ctrlrange="0 50"/><motor name="fr" joint="fr" ctrlrange="0 50"/>
+<motor name="pull" joint="pull" ctrlrange="-100 0"/></actuator>
 </mujoco>"""
 
 
-def schedule(t, hold, jerk):
-    """The base's target height and its acceleration at time t: still for hold seconds, then a = jerk (t - hold)."""
-    u = max(t - hold, 0.0)
-    return jerk * u ** 3 / 6.0, jerk * u
+def schedule(t, hold, rate):
+    """The puller's force at time t (negative: down): none for hold seconds, then rate (t - hold) newtons."""
+    return -rate * max(t - hold, 0.0)
 
 
 def analyse(ts, zb, zx, acc, press, mu, m_box, hold, trace=None):
@@ -54,9 +56,9 @@ def analyse(ts, zb, zx, acc, press, mu, m_box, hold, trace=None):
     limit = 2 * mu * press
     if not len(after):
         return dict(creep_mm_s=round(1e3 * creep, 5), slip_over_limit=None)
-    a = acc[after[0]]
-    return dict(creep_mm_s=round(1e3 * creep, 5), slip_over_limit=round(m_box * (9.81 + a) / limit, 4),
-                slip_accel=round(float(a), 3), **({"trace": trace} if trace is not None else {}))
+    pull = -acc[after[0]]
+    return dict(creep_mm_s=round(1e3 * creep, 5), slip_over_limit=round((m_box * 9.81 + pull) / limit, 4),
+                slip_pull_N=round(float(pull), 4), **({"trace": trace} if trace is not None else {}))
 
 
 def run_mujoco(cone, presses, mu, hold, jerk, seconds, anchor=0.0):
@@ -70,12 +72,12 @@ def run_mujoco(cone, presses, mu, hold, jerk, seconds, anchor=0.0):
         if anchor > 0:
             from anchorpyr import PyrAnchors   # (tools/ is the script's directory)
             anc = PyrAnchors(anchor)
-        jb, jx = m.jnt_qposadr[m.joint("base").id], m.jnt_qposadr[m.joint("box").id] + 2
+        jx = m.jnt_qposadr[m.joint("box").id] + 2
         ts, zb, zx, acc = [], [], [], []
         for i in range(int(seconds / H)):
             t = i * H
-            z, a = schedule(t, hold, jerk)
-            d.ctrl[:] = [z, press, press]
+            a = schedule(t, hold, jerk)
+            d.ctrl[:] = [press, press, a]
             if anc is None:
                 mujoco.mj_step(m, d)
             else:
@@ -83,7 +85,7 @@ def run_mujoco(cone, presses, mu, hold, jerk, seconds, anchor=0.0):
                 anc.before(m, d)
                 mujoco.mj_step2(m, d)
                 anc.after(m, d)
-            ts.append(t + H); zb.append(float(d.qpos[jb])); zx.append(float(d.qpos[jx])); acc.append(a)
+            ts.append(t + H); zb.append(0.0); zx.append(float(d.qpos[jx])); acc.append(a)
         out.append(dict(sim="mujoco", anchor=anchor, cone=cone, press=press,
                         **analyse(ts, zb, zx, acc, press, mu, 0.1, hold, trace={})))
     return out
@@ -108,17 +110,16 @@ def run_engine(cone, presses, mu, hold, jerk, seconds):
     fr = jnp.ones((B,), RD)
     com = jnp.zeros((B, jax_ffi._com_words()), RD)
     step = jax.jit(lambda q, v, w, c: jax_ffi.step(q, v, w, c, fr, com, iterations=50, substeps=1))
-    jb = int(m.jnt_qposadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, "base")])
     jx = int(m.jnt_qposadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, "box")]) + 2
     ts, zb, zx, acc = [], [], [], []
     P = np.asarray(presses, np.float64)
     for i in range(int(seconds / H)):
         t = i * H
-        z, a = schedule(t, hold, jerk)
-        c = jnp.asarray(np.c_[np.full(B, z), P, P], RD)
+        a = schedule(t, hold, jerk)
+        c = jnp.asarray(np.c_[P, P, np.full(B, a)], RD)
         q, v, w = step(q, v, w, c)
         qq = np.asarray(q, np.float64)
-        ts.append(t + H); zb.append(qq[:, jb]); zx.append(qq[:, jx]); acc.append(a)
+        ts.append(t + H); zb.append(np.zeros(B)); zx.append(qq[:, jx]); acc.append(a)
     zb, zx = np.array(zb), np.array(zx)
     anc = os.environ.get("DK_ANCHOR", "")
     return [dict(sim="engine", anchor=anc, cone=cone, press=float(p),
@@ -133,17 +134,14 @@ def main():
     ap.add_argument("--press", type=float, nargs="+", default=[1.0, 4.0])
     ap.add_argument("--mu", type=float, default=1.0)
     ap.add_argument("--hold", type=float, default=2.0)
-    ap.add_argument("--jerk", type=float, default=200.0, help="m/s^3: the load grows at 0.1 kg x jerk per second "
-                    "(200: 20 N/s, a 0.044 N step per 1/450 s; the base travels a few metres, fine in float32 for the "
-                    "box's height relative to it)")
+    ap.add_argument("--rate", dest="jerk", type=float, default=2.0, help="N/s: the pull's growth (2: 0.0044 N per step)")
     ap.add_argument("--seconds", type=float, default=0.0, help="0: long enough to pass 1.5x the largest limit")
     ap.add_argument("--no_mujoco", action="store_true")
     ap.add_argument("--no_engine", action="store_true")
     ap.add_argument("--mj_anchor", type=float, default=0.0, help="MuJoCo C with the prototype anchors at this k")
     a = ap.parse_args()
     if not a.seconds:
-        amax = 1.5 * 2 * a.mu * max(a.press) / 0.1
-        a.seconds = a.hold + amax / a.jerk
+        a.seconds = a.hold + 1.5 * 2 * a.mu * max(a.press) / a.jerk
     res = [] if a.no_engine else run_engine(a.cone, a.press, a.mu, a.hold, a.jerk, a.seconds)
     if not a.no_mujoco:
         res += run_mujoco(a.cone, a.press, a.mu, a.hold, a.jerk, a.seconds, a.mj_anchor)
