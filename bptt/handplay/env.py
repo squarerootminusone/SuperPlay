@@ -345,12 +345,11 @@ class HandPlay(Spec):
 
     # ------------------------------------------------------------------ Spec interface
     def _clear_geometry(self, m):
-        """task.reset_clear: the hand's enclosing shapes as points with radii in their bodies' frames (capsules: 7 points
+        """task.reset_clear: the hand's enclosing shapes (scene.sharpa_enclosing) as points with radii in their bodies' frames (capsules: 7 points
         along the axis; boxes: a 3x3x3 grid of radius 0, and the box itself for the object's corners), and per pool
         object its handle and head as boxes in the object's frame (a lying cylinder or capsule by its bounding box)."""
-        import json
         import mujoco
-        sh = json.loads(scene.SHARPA_SELF_SHAPES.read_text())["shapes"]
+        sh = scene.sharpa_enclosing()
         pts, pb, pr, boxes = [], [], [], []
         for name, s in sh.items():
             b = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, name)

@@ -1,5 +1,6 @@
 """How far each hand link's visual mesh vertices lie outside its enclosing shape: the shapes in
-assets/sharpa_self_shapes.json against fresh fits (selfgeom.fit, q 101 and 102). --write Q: write that fit to the json."""
+the <body>_e geoms of sharpa_left_hand.xml against fresh fits (selfgeom.fit, q 101 and 102). --write Q: write that
+fit into the <body>_e geoms (tools/sharpa_mjcf.py writes q 102 when it converts the URDF)."""
 import argparse
 import json
 import sys
@@ -31,7 +32,7 @@ def outside(V, s):
 ap = argparse.ArgumentParser()
 ap.add_argument("--write", type=int)
 a = ap.parse_args()
-cur = json.loads(scene.SHARPA_SELF_SHAPES.read_text())
+cur = {"shapes": scene.sharpa_enclosing()}
 m0 = mujoco.MjModel.from_xml_string(scene.compose(hand="sharpa", arm="iiwa14", arm_table=True, visual=True))
 new = {101: {}, 102: {}}
 print(f"{'link':16s} {'cur: out max/p99.9 mm':>22s} {'r/len':>10s} | {'101 out max':>11s} {'r/len':>10s} | {'102 out max':>11s} {'r/len':>10s}")
@@ -52,7 +53,16 @@ for b in selfgeom.hand_bodies(m0):
         row += f" | {outside(V, f).max()*1e3:11.2f} {size(f):>10s}"
     print(row)
 if a.write:
-    cur["shapes"] = new[a.write]
-    cur["note"] += f"; refit: tools/selfgeom.fit q{a.write}: enclosing, exact end caps"
-    scene.SHARPA_SELF_SHAPES.write_text(json.dumps(cur, indent=1))
-    print("wrote", scene.SHARPA_SELF_SHAPES)
+    import xml.etree.ElementTree as ET
+    fm = lambda x: " ".join(f"{v:.6g}" for v in np.ravel(x))
+    r = ET.parse(scene.SHARPA_XML).getroot()
+    for b in r.iter("body"):
+        for g in b.findall("geom"):
+            if g.get("class") == "sharpa_enclose":
+                f = new[a.write][b.get("name")]
+                g.set("size", fm(f["size"]))
+                for k in ("pos", "quat", "fromto"):
+                    if k in f:
+                        g.set(k, fm(f[k]))
+    scene.SHARPA_XML.write_text(ET.tostring(r, encoding="unicode"))
+    print("wrote", scene.SHARPA_XML)

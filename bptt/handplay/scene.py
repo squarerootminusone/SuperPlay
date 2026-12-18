@@ -436,13 +436,27 @@ def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_col
 SELF_PAIR_ATTR = dict(condim="1", solref="0.005 1", solimp="0.5 0.99 0.0001", margin="0", gap="0")
 
 
-SHARPA_SELF_SHAPES = Path(__file__).parent / "assets" / "sharpa_self_shapes.json"
+
+
+def sharpa_enclosing():
+    """The shapes that enclose each Sharpa link's visual meshes: the <body>_e geoms of sharpa_left_hand.xml (class
+    sharpa_enclose, fitted by tools/sharpa_mjcf.py), {body: dict(type, size, pos and quat | fromto)} in the body frame."""
+    import xml.etree.ElementTree as ET
+    out = {}
+    for b in ET.parse(SHARPA_XML).getroot().iter("body"):
+        for g in b.findall("geom"):
+            if g.get("class") == "sharpa_enclose":
+                v = lambda k: [float(x) for x in g.get(k).split()]
+                out[b.get("name")] = dict(type=g.get("type"), size=v("size"),
+                                          **(dict(pos=v("pos"), quat=v("quat")) if g.get("type") == "box"
+                                             else dict(fromto=v("fromto"))))
+    return out
 
 
 def sharpa_self_pairs(mode):
     """(geom1, geom2) names of the hand-hand pairs. p2p: the collision shapes (<body>_c) throughout. env: the side-by-side
     pairs (ring-pinky; with env also index-middle and middle-ring, but not their proximal phalanges) keep those
-    (shapes that enclose the meshes overlap there in the open hand: fingers are taller than wide), every other pair uses shapes that enclose each link's visual meshes (<body>_e, sharpa_self_shapes.json),
+    (shapes that enclose the meshes overlap there in the open hand: fingers are taller than wide), every other pair uses shapes that enclose each link's visual meshes (<body>_e in sharpa_left_hand.xml),
     and the thumb's knuckle link (thumb_MCP_VL) joins the thumb's pairs."""
     assert mode in ("p2p", "env"), f"self_pairs={mode!r}: 'p2p' or 'env'"
     L = lambda f, p: f"left_{f}_{p}"
@@ -492,37 +506,35 @@ def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, 
                 if not visual:
                     body.remove(g)
                 continue
+            if g.get("class") == "sharpa_enclose":       # in no contact unless hand_shapes=enclose (below)
+                continue
             g.set("contype", "1")                     # hand: collides with the object and the table
             g.set("conaffinity", "1" if self_collide else "0")
             g.set("rgba", "0.85 0.6 0.35 1")
             g.set("group", "3" if visual else "0")
     assert hand_shapes in ("fit", "enclose"), f"hand_shapes={hand_shapes!r}: 'fit' or 'enclose'"
-    if self_pairs == "env" or hand_shapes == "enclose":
-        # shapes that enclose each link's visual meshes (<body>_e, sharpa_self_shapes.json). hand_shapes=enclose: they
-        # are the hand's contact shapes with the object and the table (the fitted <body>_c then touch nothing but the
-        # explicit ring-pinky pairs); fit: they serve only the self pairs
-        sh = json.loads(SHARPA_SELF_SHAPES.read_text())["shapes"]
-        enc = hand_shapes == "enclose"
+    # shapes that enclose each link's visual meshes (<body>_e, class sharpa_enclose: in no contact). Unused (no env
+    # pairs, hand_shapes=fit), they and their class leave the model, so it stays the model without them. hand_shapes=
+    # enclose: they are the hand's contact shapes with the object and the table (the fitted <body>_c then touch nothing
+    # but the explicit side-by-side pairs); fit: they serve only the self pairs
+    enc = hand_shapes == "enclose"
+    if self_pairs == "env" or enc:
         for body in hand.iter("body"):
-            s = sh.get(body.get("name"))
-            if s is None:
-                continue
-            at = dict(name=f"{body.get('name')}_e", type=s["type"], size=" ".join(f"{x:.6g}" for x in s["size"]),
-                      contype="0", conaffinity="0", group="4", rgba="0.9 0.3 0.3 0.3")
-            if enc:
-                at.update({"class": "sharpa_collision", "contype": "1", "conaffinity": "1" if self_collide else "0",
-                           "group": "3" if visual else "0", "rgba": "0.85 0.6 0.35 1"})
-            if s["type"] == "box":
-                at.update(pos=" ".join(f"{x:.6g}" for x in s["pos"]), quat=" ".join(f"{x:.6g}" for x in s["quat"]))
-            else:
-                at.update(fromto=" ".join(f"{x:.6g}" for x in s["fromto"]))
-            ET.SubElement(body, "geom", **at)
-            if enc:
-                for g in body.findall("geom"):
-                    if g.get("name") == f"{body.get('name')}_c":
-                        g.set("contype", "0")
-                        g.set("conaffinity", "0")
-                        g.set("group", "4")
+            for g in body.findall("geom"):
+                if g.get("class") == "sharpa_enclose" and enc:
+                    g.attrib.update({"contype": "1", "conaffinity": "1" if self_collide else "0",
+                                     "group": "3" if visual else "0", "rgba": "0.85 0.6 0.35 1"})
+                elif g.get("name") == f"{body.get('name')}_c" and enc:
+                    g.attrib.update(contype="0", conaffinity="0", group="4")
+    else:
+        for body in hand.iter("body"):
+            for g in body.findall("geom"):
+                if g.get("class") == "sharpa_enclose":
+                    body.remove(g)
+        for d in root.iter("default"):
+            for k in list(d):
+                if k.tag == "default" and k.get("class") == "sharpa_enclose":
+                    d.remove(k)
     if hand_contact:            # every contact of the hand (with the object and the table) takes the hand's solimp/solref
         si, _, sr = hand_contact.partition(";")
         for g in hand.iter("geom"):

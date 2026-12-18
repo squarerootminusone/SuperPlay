@@ -28,6 +28,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 ROOT = "left_hand_C_MC"
 BOX = ("left_hand_C_MC", "left_pinky_MC")
+ENCLOSE_ALSO = ("left_thumb_MCP_VL",)                 # a knuckle link without a collision shape that the thumb's pairs need
 NO_COLLIDE = ("left_thumb_CMC_VL", "left_thumb_MCP_VL", "left_index_MCP_VL", "left_middle_MCP_VL",
               "left_ring_MCP_VL", "left_pinky_MCP_VL")
 # robots.KUKA_SHARPA: stiffness (Nm/rad), damping (Nm s/rad), armature (kg m^2)
@@ -106,6 +107,33 @@ def fit(V, kind):
     return dict(type="capsule", size=np.array([r]), fromto=np.concatenate([ctr - U[:, 0] * hl, ctr + U[:, 0] * hl]))
 
 
+def fit_enclose(V, kind):
+    """A box or capsule that encloses every point of V (N, 3) (the visual meshes): principal axes; a capsule's radius is
+    the largest distance from the axis line through the cross-sections' centres, its ends where the hemispheres just
+    reach every point (an end at the extreme point minus the radius would leave a blunt link's rim outside)."""
+    c0 = V.mean(0)
+    _, _, Wt = np.linalg.svd(V - c0, full_matrices=False)
+    U = Wt.T
+    if np.linalg.det(U) < 0:
+        U[:, 2] *= -1
+    P = (V - c0) @ U
+    if kind == "box":
+        lo, hi = P.min(0), P.max(0)
+        return dict(type="box", size=0.5 * (hi - lo), pos=c0 + U @ (0.5 * (hi + lo)), quat=mat_quat(U))
+    t = P[:, 0]
+    A = np.stack([t, np.ones_like(t)], 1)
+    cy, cz = (np.linalg.lstsq(A, P[:, k], rcond=None)[0] for k in (1, 2))
+    rho = np.hypot(P[:, 1] - (cy[0] * t + cy[1]), P[:, 2] - (cz[0] * t + cz[1]))
+    r = float(rho.max())
+    h = np.sqrt(np.maximum(r * r - rho ** 2, 0.0))
+    t0, t1 = float((t + h).min()), float((t - h).max())
+    if t1 < t0:                                         # one point reaches them all
+        c = 0.5 * (t0 + t1)
+        t0, t1 = c - 1e-4, c + 1e-4
+    ends = [c0 + U @ np.array([x, cy[0] * x + cy[1], cz[0] * x + cz[1]]) for x in (t0, t1)]
+    return dict(type="capsule", size=np.array([r]), fromto=np.concatenate(ends))
+
+
 def fmt(x):
     return " ".join(f"{v:.6g}" for v in np.ravel(x))
 
@@ -180,12 +208,13 @@ def main():
         ET.SubElement(el, "inertial", pos=fmt(c), mass=f"{M:.6g}",
                       fullinertia=fmt([I[0, 0], I[1, 1], I[2, 2], I[0, 1], I[0, 2], I[1, 2]]))
         # visual meshes (group 2, no contacts); collision: one primitive per moving body
-        V = []
+        V, Vv = [], []
         for ln, T in group:
             for v in links[ln].findall("visual"):
                 f = v.find("geometry/mesh").get("filename").split("/")[-1]
                 meshes.add(f)
                 Tv = T @ origin(v)
+                Vv.append(read_stl(src / "left_sharpa_meshes" / f) @ Tv[:3, :3].T + Tv[:3, 3])
                 ET.SubElement(el, "geom", **{"class": "sharpa_visual"}, mesh=Path(f).stem,
                               pos=fmt(Tv[:3, 3]), quat=fmt(mat_quat(Tv[:3, :3])))
             for cl in links[ln].findall("collision"):
@@ -202,6 +231,12 @@ def main():
                 attrs.update(fromto=fmt(g["fromto"]))
             ET.SubElement(el, "geom", **attrs)
             report[name] = {k: np.round(v, 4).tolist() for k, v in g.items() if k != "type"} | {"type": g["type"]}
+        if Vv and (name not in NO_COLLIDE or name in ENCLOSE_ALSO):
+            # the shape that encloses the visual meshes (self-contact pairs, task.hand_shapes=enclose): in no contact here
+            g = fit_enclose(np.concatenate(Vv), "box" if name in BOX else "capsule")
+            attrs = {"name": f"{name}_e", "class": "sharpa_enclose", "type": g["type"], "size": fmt(g["size"])}
+            attrs.update(dict(pos=fmt(g["pos"]), quat=fmt(g["quat"])) if g["type"] == "box" else dict(fromto=fmt(g["fromto"])))
+            ET.SubElement(el, "geom", **attrs)
         for c in kids.get(name, []):
             jc = joints[c]
             if jc.get("type") == "revolute":
@@ -221,6 +256,9 @@ def main():
                   conaffinity="0", group="2", rgba="0.82 0.82 0.85 1")
     ET.SubElement(ET.SubElement(dft, "default", **{"class": "sharpa_collision"}), "geom", group="3", condim="3",
                   friction="1 0.005 0.0001", solimp="0.5 0.99 0.0001", solref="0.005 1")
+    ET.SubElement(ET.SubElement(dft, "default", **{"class": "sharpa_enclose"}), "geom", contype="0", conaffinity="0",
+                  group="4", condim="3", friction="1 0.005 0.0001", solimp="0.5 0.99 0.0001", solref="0.005 1",
+                  rgba="0.9 0.3 0.3 0.3")
     asset = ET.SubElement(root, "asset")
     wb = ET.SubElement(root, "worldbody")
     act = ET.Element("actuator")

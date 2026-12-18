@@ -87,7 +87,7 @@ class HandplayConfig(BenchConfig):
                         "at arm_x = -0.8, arm_z = -0.53)", choices=("free", "p2p"), bitwise=True)
     reset_arm_noise: float = opt(0.05, "start: arm joint noise, rad", bitwise=True)
     reset_clear: float = opt(0.0, "start: > 0, the object's placement is redrawn (up to 8 draws, the first clear one) "
-                             "until the hand's mesh-enclosing shapes (sharpa_self_shapes.json, after the finger and arm "
+                             "until the hand's mesh-enclosing shapes (<body>_e in sharpa_left_hand.xml, after the finger and arm "
                              "noise) are this far (m) from its handle and head; 0: one draw, which can start the hand inside "
                              "the object (about 2% of the starts)", min=0, bitwise=True)
     arm_servo: str = opt("menagerie", "the arm's position servos. menagerie: the published iiwa 14 model's (gain 2000 "
@@ -134,7 +134,7 @@ class HandplayConfig(BenchConfig):
                              min=0.0, bitwise=True)
     hand_shapes: str = opt("fit", "Sharpa: the hand's contact shapes with object and table. fit: a box or capsule fitted to each "
                            "link's collision mesh (tools/sharpa_mjcf.py; the visual mesh sticks out by up to 4 mm). enclose: "
-                           "shapes that enclose each link's visual mesh (sharpa_self_shapes.json)", choices=("fit", "enclose"),
+                           "shapes that enclose each link's visual mesh (<body>_e in sharpa_left_hand.xml)", choices=("fit", "enclose"),
                            bitwise=True)
     nativeccd: bool = opt(False, "MuJoCo's native CCD on in the scene (box-box by GJK/EPA); off: box-box by the "
                           "separating-axis routine, and MuJoCo C (the evaluator, the checks) collides cylinder pairs "
