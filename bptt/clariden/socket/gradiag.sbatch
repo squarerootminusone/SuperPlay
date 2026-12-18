@@ -37,6 +37,10 @@ elif [ "${SET:-1}" = 3 ]; then   # SET=3: the Sharpa's failures split by directi
   run 0 box_acted $BOX --boxdims 0.03,0.01,0.025 --grad_dirs acted &
   run 1 box_unacted $BOX --boxdims 0.03,0.01,0.025 --grad_dirs unacted &
   run 2 lp05_acted $BOX --lpeg 0.0005 --grad_dirs acted &
+elif [ "${SET:-1}" = 4 ]; then   # SET=4: the same with the actuators at their force limit listed per state
+  BOX="--cube --arm --table p2p --hand sharpa --per 8 --steps 60 --grad 32 --grad_free --grad_dirs acted"
+  run 0 box_sat $BOX --boxdims 0.03,0.01,0.025 &
+  run 1 lp05_sat $BOX --lpeg 0.0005 &
 fi
 wait
 echo "GRADIAG_DONE $(date +%T)"

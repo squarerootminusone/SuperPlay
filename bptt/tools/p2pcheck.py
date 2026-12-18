@@ -430,6 +430,14 @@ def main():
             cp_, cd_ = np.asarray(cp_)[i], np.asarray(cd_)[i]
             pairs = sorted(("/".join(sorted(pnames[int(cp_[k])])), round(float(cd_[k]) * 1e3, 4))
                            for k in range(len(cp_)) if cp_[k] >= 0)
+            dsat = mujoco.MjData(ms[i])      # actuators at their force limit in MuJoCo at this state (first substep)
+            dsat.qpos[:], dsat.qvel[:], dsat.ctrl[:] = np.asarray(qq), np.asarray(vv), np.asarray(uu)
+            mujoco.mj_forward(ms[i], dsat)
+            mi_ = ms[i]
+            sat = [mi_.actuator(k).name for k in range(mi_.nu) if mi_.actuator_forcelimited[k]
+                   and min(abs(dsat.actuator_force[k] - mi_.actuator_forcerange[k][0]),
+                           abs(dsat.actuator_force[k] - mi_.actuator_forcerange[k][1])) < 1e-9]
+            sat_dir = [bool(np.any(np.abs(dvecs[si, di][[mi_.actuator(nm).id for nm in sat]]) > 0)) for di in range(4)]
             fj = jax.jit(f)
             errs, side, kink, status, tight = [], [], [], [], []
             free_u = (np.asarray(uu) > np.asarray(lo) + 1e-9) & (np.asarray(uu) < np.asarray(hi) - 1e-9)
@@ -523,7 +531,8 @@ def main():
             gres.append({"world": int(i), "dist": None if dists is None else int(dists[i]), "clamped": int((~free_u).sum()),
                          "rel_err": [float(x) for x in errs], "kink": kink, "status": status,
                          "rel_err_vs_tight": [float(x) for x in tight], "rel_err_one_sided": [float(x) for x in side],
-                         "gnorm": float(np.linalg.norm(g)), "pairs": pairs})
+                         "gnorm": float(np.linalg.norm(g)), "pairs": pairs, "saturated": sat,
+                         "dir_moves_saturated": sat_dir})
         summ["grad"] = {"states": len(gres), "rel_err_median": float(np.median([e for r in gres for e in r["rel_err"]])),
                         "rel_err_max": float(np.max([e for r in gres for e in r["rel_err"]])),
                         "pass_1e-3": int(sum(max(r["rel_err"]) < 1e-3 for r in gres)),
