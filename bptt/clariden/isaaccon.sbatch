@@ -10,7 +10,7 @@ O=$R2/runs/isaaccon${PROBE:+_probe}; mkdir -p $O
 UE="uenv --repo /iopsstor/scratch/cscs/wkim/.uenv-images run pytorch/v2.9.1:v2 --view=default --"
 if [ -n "${PROBE:-}" ]; then ARGS="--num-envs 8 --steps 420 --clips 2 --contacts 4 --probe"; else ARGS="--num-envs 256 --steps 1300 --clips 20 --contacts 20"; fi
 srun --overlap --ntasks=1 --cpus-per-task=72 --cpu-bind=none --environment=$R/env.toml taskset -c 0-71 \
-  env CUDA_VISIBLE_DEVICES=0 timeout -s KILL 900 /isaac-sim/python.sh -u $C/tools/p2pclips.py \
+  env CUDA_VISIBLE_DEVICES=0 timeout -s KILL 1300 /isaac-sim/python.sh -u $C/tools/p2pclips.py \
   --out $O --mode first --tol 0.02 --seconds 20 --assets-per-type 100 --checkpoint $R/upstream/pretrained_policy/model.pth $ARGS \
   > $O/clips.log 2>&1 < /dev/null
 echo "ISAAC rc=$? $(grep -a '^EPISODES\|^ROLLOUT\|^ALL_DONE\|^CONTACT_VIEW\|^PROBE' $O/clips.log | cut -c1-400)"

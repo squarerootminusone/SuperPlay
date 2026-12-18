@@ -241,10 +241,10 @@ for k in range(args.steps):
                     continue
                 need = masses[si] * ((vel[e_] - PV[e_]) / dt - np.array([0, 0, -9.81]))
                 sel = R_[R_[:, 0] == e_]
-                tot = (sel[:, 8:9] * sel[:, 6:9]).sum(0) + sel[:, 11:14].sum(0)
+                tot = (sel[:, 9:10] * sel[:, 6:9]).sum(0) + sel[:, 11:14].sum(0)
                 held = not (sel[:, 2] == 1).any()
                 ERR.append((k, e_, held, np.linalg.norm(need), np.linalg.norm(tot - need), np.linalg.norm(nets[si] - need),
-                            np.linalg.norm((sel[:, 8:9] * sel[:, 6:9]).sum(0) - need)))
+                            np.linalg.norm((sel[:, 9:10] * sel[:, 6:9]).sum(0) - need)))
                 if k % 50 == 49 and si < 3:
                     print(f"PROBE_F step {k} env {e_} held {held} m(a-g) {np.round(need, 2)} normal+friction {np.round(tot, 2)} "
                           f"net {np.round(nets[si], 2)} pairs {len(sel)}", flush=True)
