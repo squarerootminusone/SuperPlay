@@ -23,6 +23,20 @@ COL = dict(object=(0.15, 0.4, 0.85, 1.0), goal=(0.95, 0.95, 0.95, 0.35), table=(
 G_ROBOT, G_OBJ, G_TABLE = -1, -5, -6                     # contact "geoms" of PhysX contacts (scene.json obj_geoms = [G_OBJ])
 
 
+def qmat(q):
+    w, x, y, z = q
+    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+                     [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+                     [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]])
+
+
+def mquat(R):
+    import mujoco
+    q = np.zeros(4)
+    mujoco.mju_mat2Quat(q, R.reshape(-1))
+    return q
+
+
 def physx_contacts(rows, Rt, pt):
     """record.py's contact rows (N, 10: point, normal, world force, separation) and geom pairs (N, 2) of PhysX contact
     rows (p2pclips.py --contacts: link (-1 the table), partner (0 a link on the object, 1 the object on the table), point
