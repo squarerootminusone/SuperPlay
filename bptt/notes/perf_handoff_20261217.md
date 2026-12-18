@@ -120,3 +120,32 @@ What these numbers say:
   9,200 updates on m17. Check job 4216442 passed, trainings 4216520 (P2P masses) and 4216521 (real, `configs/p2p_tools_realmass.toml`), outputs
   `/iopsstor/scratch/cscs/paulmist/p2p-damp-20261217/runs/sm`. Its `log.jsonl` files give clean seconds per update on
   m17 for both mass settings.
+
+## Results of 18 Dec (GPU utilization thread)
+
+Clariden, one GH200 per run, m17, root `/iopsstor/scratch/cscs/paulmist/p2p-util-20261218`, scripts
+`bptt/clariden/util/` (util.sbatch with phase files; speed.py, gaps.py, analyze.py, ncu_sum.py), Cockpit "GPU
+utilization of the m17 default at 2,048 worlds".
+
+- Trainings launched through `timing/nabla_runs.sh` (learner `nm`) run **2,048 worlds**: its NM preset sets
+  `learner.num_envs=2048`, which overrides `p2p_tools.toml`'s 1,024. Profile 2 (prof17) forced 1,024. Profile 1's
+  launches (grid 2,048) were actor launches.
+- At 2,048 worlds the update is GPU-bound: without stage timers, GPU work fills ~96% of a clean update (0.25-0.26 s).
+  The stage timers of nsys mode (`NABLAPO_STAGE_TIMERS=1`) add the idle that profile 2 showed.
+- Per update (2,048 worlds): engine 162 ms (k_adjoint 94, k_post 37, k_pre 31), XLA fusions 60 ms (~14,000 kernels,
+  12.5 ms of them under 2 us each), matmuls 27 ms (fp32 SIMT; Muon's Newton-Schulz at precision "highest" is the
+  likely owner: the actor and critic layers already run bf16x).
+- Seconds per update (5 min each): four runs per node 0.260-0.263, alone 0.251; NUMA binding (`BIND_NUMA=1` in
+  nabla_runs.sh) 0.257; host one update ahead (`NABLAPO_HOST_AHEAD=1`, learner patch
+  `bptt/nablapo_patches/host_ahead.patch`, copy `NablaPO-util`) 0.258. Together worth 1-4%.
+- XLA: the default (remat with named residuals) 0.253 s beats no remat (0.271 s, 13.6 GB) and remat without named
+  residuals (0.316 s). The largest per-step fusions are the observation builder (`loop_concatenate_fusion.5`, 141 dims
+  in bf16 and f32, 287 us per step for 289k numbers: recomputed shared terms) and two qpos transposes (94 us each).
+- Register caps (NablaEngine `feat/sm90-forest-adj-cap` 0edde97: `DK_SM90_FOREST_ADJ_N=N`; existing
+  `DK_FOREST_POST_CAP=1`): bitwise equal to the uncapped build on the tool scene (`bptt/tools/bitcheck.py`, with
+  `XLA_FLAGS=--xla_gpu_deterministic_ops=true`; without it two plain runs already differ) but at most 4% faster
+  (k_adjoint 168: 0.252, 128: 0.256, k_adjoint+k_post 128: 0.247, against 0.257).
+- Why: k_adjoint (4.1 ms per launch, 1.94 waves) waits for instructions 71-78% of the time. Its SASS is 403 KB, 139 KB
+  of it hot, above the ~128 KB instruction cache; the stalls are spread over the whole code (capacity, not one loop).
+  k_pre 34% (242 KB), k_post 12% (384 KB). The lever is a smaller hot k_adjoint (rolled loops, `__noinline__` rare
+  pair VJPs, a split by phase), checked with bitcheck.py and the parity chain. NablaEngine board: Open directions.
