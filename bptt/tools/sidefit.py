@@ -1,0 +1,135 @@
+"""Candidate shapes for the hand-hand overlaps left with self_pairs=env: side-by-side fingers (their pairs use the fitted
+<body>_c capsules, which the meshes overhang) and the palm against the pinky's knuckle link (no shape at all). For each
+candidate pair: its distance in the open hand (all hand joints 0, and the task's start pose), and over a recording's
+frames whether it catches the mesh overlaps (mesh deeper than 0.5 mm) and how often it touches with the meshes apart.
+
+    python sidefit.py REC_DIR [--every 3]
+"""
+import argparse
+import itertools
+import json
+import sys
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+import mujoco
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from handplay import scene  # noqa: E402
+import selfgeom  # noqa: E402
+
+F = ("index", "middle", "ring", "pinky")
+PH = ("PP", "MP", "DP")
+L = lambda f, p: f"left_{f}_{p}"
+
+
+def fm(x):
+    return " ".join(f"{v:.6g}" for v in np.ravel(x))
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("rec")
+    ap.add_argument("--every", type=int, default=3)
+    a = ap.parse_args()
+    xml = scene.compose(hand="sharpa", arm="iiwa14", arm_table=True, visual=True, self_pairs="env", hand_shapes="enclose")
+    m0 = mujoco.MjModel.from_xml_string(xml)
+    bid = lambda n: mujoco.mj_name2id(m0, mujoco.mjtObj.mjOBJ_BODY, n)
+    fits = {}
+    for f in F:
+        for p in PH:
+            fits[(L(f, p), "b")] = selfgeom.fit(selfgeom.body_verts(m0, bid(L(f, p))), "box", 102)
+    fits[("left_pinky_MCP_VL", "e")] = selfgeom.fit(selfgeom.body_verts(m0, bid("left_pinky_MCP_VL")), "capsule", 102)
+    root = ET.fromstring(xml)
+    for el in root.iter("body"):
+        for (b, k), s in fits.items():
+            if el.get("name") == b:
+                at = dict(name=f"{b}_{k}", type=s["type"], size=fm(s["size"]), contype="0", conaffinity="0", group="5",
+                          mass="0")
+                at.update(dict(pos=fm(s["pos"]), quat=fm(s["quat"])) if s["type"] == "box" else dict(fromto=fm(s["fromto"])))
+                ET.SubElement(el, "geom", **at)
+    m = mujoco.MjModel.from_xml_string(ET.tostring(root, encoding="unicode"))
+    d = mujoco.MjData(m)
+    gid = lambda n: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, n)
+    meshes = {}
+    for g in range(m.ngeom):
+        if m.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH:
+            b = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, m.geom_bodyid[g])
+            if mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_MESH, m.geom_dataid[g]) != "sharpa_mount":
+                meshes.setdefault(b, []).append(g)
+    cands = {}                                         # name: (body1, body2, geom1, geom2)
+    for f1, f2 in (("index", "middle"), ("middle", "ring"), ("ring", "pinky")):
+        for p1, p2 in itertools.product(PH, PH):
+            b1, b2 = L(f1, p1), L(f2, p2)
+            cands[f"{f1}_{p1}/{f2}_{p2} box"] = (b1, b2, gid(b1 + "_b"), gid(b2 + "_b"))
+            cands[f"{f1}_{p1}/{f2}_{p2} cur"] = (b1, b2, gid(b1 + "_c"), gid(b2 + "_c"))
+    cands["palm/pinky_MCP_VL enc"] = ("left_hand_C_MC", "left_pinky_MCP_VL", gid("left_hand_C_MC_e"), gid("left_pinky_MCP_VL_e"))
+    cands["pinky_MC/pinky_MCP_VL"] = None                # parent and child: never a pair
+    del cands["pinky_MC/pinky_MCP_VL"]
+    fr = np.zeros(6)
+    gd = lambda g1, g2: mujoco.mj_geomDistance(m, d, g1, g2, 0.05, fr)
+    md = lambda b1, b2: min(mujoco.mj_geomDistance(m, d, x, y, 0.05, fr) for x in meshes[b1] for y in meshes[b2])
+    hand_j = [j for j in range(m.njnt) if mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_JOINT, j).startswith("left_")]
+    rest = {}
+    for pose in ("zero", "start"):
+        d.qpos[:] = m.qpos0
+        for j in hand_j:
+            n = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_JOINT, j)
+            v = 0.0
+            if pose == "start" and n.endswith("_MCP_FE") and "thumb" not in n:
+                v = 0.3
+            if pose == "start" and n == "left_1_thumb_CMC_FE":
+                v = 0.6
+            d.qpos[m.jnt_qposadr[j]] = np.clip(v, *m.jnt_range[j]) if m.jnt_limited[j] else v
+        mujoco.mj_forward(m, d)
+        for k, (b1, b2, g1, g2) in cands.items():
+            rest.setdefault(k, {})[pose] = round(gd(g1, g2) * 1e3, 2)
+            rest[k][pose + "_mesh"] = round(md(b1, b2) * 1e3, 2)
+    # the recording
+    rec = Path(a.rec)
+    Q = np.load(rec / "record.npz")["qpos"]
+    rj = json.loads((rec / "record.json").read_text())
+    mr = mujoco.MjModel.from_xml_string(Path(rec / "model_e0.mjb").read_bytes()) if False else None
+    from nablapo.config import resolve
+    from handplay.env import HandPlay
+    cfg = resolve(Path(rj["run"]) / "config.resolved.toml").config
+    mt = mujoco.MjModel.from_xml_string(HandPlay(cfg.task).source()[0])
+    jm = [(mt.jnt_qposadr[j], m.jnt_qposadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n)]) for j in range(mt.njnt)
+          if (n := mujoco.mj_id2name(mt, mujoco.mjtObj.mjOBJ_JOINT, j)).startswith(("left_", "iiwa14"))]
+    src, dst = map(list, zip(*jm))
+    st = {k: dict(mesh_ov=0, caught=0, false_touch=0, depth_when_ov=[]) for k in cands}
+    nfr = 0
+    for k_ in range(Q.shape[1]):
+        for f in range(0, Q.shape[0], a.every):
+            d.qpos[:] = m.qpos0
+            d.qpos[dst] = Q[f, k_, src]
+            mujoco.mj_kinematics(m, d)
+            mujoco.mj_comPos(m, d)
+            nfr += 1
+            for k, (b1, b2, g1, g2) in cands.items():
+                s_ = gd(g1, g2)
+                if s_ > 0.02:
+                    continue
+                mdist = md(b1, b2)
+                if mdist < -5e-4:
+                    st[k]["mesh_ov"] += 1
+                    st[k]["caught"] += s_ < 0
+                    st[k]["depth_when_ov"].append(-mdist * 1e3)
+                elif s_ < 0 and mdist > 1e-3:
+                    st[k]["false_touch"] += 1
+    rows = []
+    for k, v in st.items():
+        if v["mesh_ov"] or v["false_touch"] or rest[k]["zero"] <= 0 or rest[k]["start"] <= 0:
+            rows.append((k, rest[k], v["mesh_ov"], v["caught"], v["false_touch"],
+                         round(max(v["depth_when_ov"]), 2) if v["depth_when_ov"] else 0))
+    rows.sort(key=lambda r: -r[2])
+    print("frames", nfr)
+    for r in rows:
+        print(f"{r[0]:28s} rest(zero/start; mesh) {r[1]['zero']:6.2f}/{r[1]['start']:6.2f}; {r[1]['zero_mesh']:6.2f}/{r[1]['start_mesh']:6.2f} "
+              f"| mesh overlap {r[2]:5d}  caught {r[3]:5d}  touch with meshes >1mm apart {r[4]:5d}  max {r[5]} mm")
+
+
+if __name__ == "__main__":
+    main()
