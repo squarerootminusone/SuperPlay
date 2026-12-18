@@ -22,6 +22,12 @@
 # 16.4 and 18.6 at the old friction; policies trained at the old one 16.9 and 16.8 there, 13.3 and 13.5 here.
 # Engine since the evening of 17 Dec: NablaEngine m17 (b964795) with its speed switches, bptt/clariden/env-m17.sh, whose
 # arms also set learner.window.remat=true|task.remat_names=true|%XLA=cbw (before: m15 f158abe, m13 6111678).
+# Since the night of 17 Dec: the goal, bonus and far terms measure the tool on 12 keypoints on two spheres around it (radius
+# half the handle's length, and half that; reward_kp = "sphere12"); the goal test, near payment and observations keep
+# Play2Perfect's keypoint box. 1 h on Clariden, 2 seeds: 20.8 and 21.9 goals per episode against 17.7 and 17.0 with the box.
+# Since 18 Dec (Paul): arm targets move at up to 0.5 rad/s on every joint (d_arm 0.01; before the fitted arm_d above).
+# Round smn on p2p_tools_noisy.toml, m17, seed 0, goals per episode after update 8,000: 0.5 rad/s 12.9, 1.0 rad/s 11.5,
+# fitted x 1.3 10.8, fitted 10.2 (real tool masses: 10.1, 9.7, 9.8, 7.7). Without the noise 1.0 rad/s led (round sm).
 # bptt.toml plus timing/nabla_runs.sh's settings. Before: delta, 0.02, menagerie, 0, 0, positive, 1.0.
 techniques = []
 
@@ -48,7 +54,7 @@ objects = "p2p"
 invweight = "per_world_mass"
 obj_capsule = true  # round handles as capsules, as Play2Perfect imports them (replace_cylinders_with_capsules)
 finger_action = "absolute"
-arm_d = "0.00421,0.00504,0.00587,0.00816,0.01394,0.00891,0.01346"
+d_arm = 0.01  # 0.5 rad/s on every arm joint (18 Dec); before: arm_d = "0.00421,0.00504,0.00587,0.00816,0.01394,0.00891,0.01346"
 arm_ff = 0.8
 arm_servo = "p2p"
 arm_damping_ratio = 0.8
@@ -63,6 +69,7 @@ goal_reach = 0.99
 goal_clear = true
 p2p_rot_tol = 15.0
 obj_kp_reward = "fixed"
+reward_kp = "sphere12"
 episode_s = 120.0
 w_far = 2.0
 w_near = 30.0

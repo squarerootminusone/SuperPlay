@@ -62,6 +62,9 @@ class HandplayConfig(BenchConfig):
                             "30-80 mm, no head, 0.1 kg each, obj_per_type of them", bitwise=True)
     obj_mass_scale: float = opt(1.0, "objects: every object's mass and moments of inertia times this", min=1e-3,
                                 bitwise=True)
+    obj_mass: str = opt("", "objects: 'real' gives each tool a real tool's mass (p2p_objects.REAL_MASS, by type, the heaviest "
+                        "of a type the heaviest real one), mass and moments of inertia scaled together, so the centre of "
+                        "mass stays; '': Play2Perfect's densities", choices=("", "real"), bitwise=True)
     kp_len: float = opt(0.0, "keypoint distance from the object centre along each axis, m (0: half * kp_scale)",
                         bitwise=True)
     arm: str = opt("", "arm under the hand in place of the six-joint servo base", choices=("", "iiwa14"),
@@ -229,6 +232,17 @@ class HandplayConfig(BenchConfig):
                             "distance so far (Play2Perfect). step: they pay each step's change of distance, so backing off costs "
                             "what coming back pays, and the observed records are last step's distances", choices=("record", "step"),
                             bitwise=True)
+    w_rot: float = opt(0.0, "reward=levels: w_rot x (1 - tanh(sin(angle / 2) / sin(rot_scale / 2))), the angle between the tool's "
+                       "and the goal's orientation (about 0.023 per degree near zero with rot_scale 45)", min=0.0, bitwise=True)
+    rot_scale: float = opt(45.0, "w_rot's angle scale, deg", min=1.0, bitwise=True)
+    near_rot: float = opt(0.0, "goals=p2p: if > 0, a term rotin = w_near x the step's change of g, g = 1 within p2p_rot_tol and "
+                          "exp(-((angle - p2p_rot_tol) / near_rot)^2) beyond it while the farthest keypoint is in the zone, else 0; "
+                          "deg. Closing the angle towards the limit pays up to w_near in all, holding still pays nothing",
+                          min=0.0, bitwise=True)
+    reward_kp: str = opt("goal", "reward=levels: the keypoints of the goal, bonus and far terms. goal: the goal test's own. sphere6: "
+                         "+-r on the tool's three axes, r half the handle's length; sphere12: those and the same at r / 2. "
+                         "The goal test, the near payment and the observations keep the goal test's keypoints",
+                         choices=("goal", "sphere6", "sphere12"), bitwise=True)
     near: str = opt("flat", "reward=levels: flat: each step that counts towards a goal pays w_near. curve: it pays w_near x "
                     "c(mean keypoint distance), and every step near_steps x w_near x the change of c, so that coming closer "
                     "pays, backing off costs as much and waiting pays nothing. c rises from 0 at near_from to 1 at near_full, "
@@ -288,6 +302,9 @@ class HandplayConfig(BenchConfig):
                           "model's, 0.02 and 1)", bitwise=True)
     memory: int = opt(0, "> 0: an LSTM of this many units in front of the actor's MLP (Play2Perfect: 1024); needs the "
                          "learner copy with bptt/nablapo_patches/memory.patch", min=0, bitwise=True)
+    obs_barrier: bool = opt(False, "compute the policy's and critic's observation pieces (and the poses they share) once "
+                                    "before joining them (jax.lax.optimization_barrier): XLA otherwise fuses the join "
+                                    "with everything before it and recomputes shared terms per entry (speed only)")
     obs_objvel: bool = opt(False, "obs_set=p2p: the object's linear and angular velocity at the end of the observation "
                                   "(actor and critic)", bitwise=True)
     delay_act: int = opt(0, "the simulator gets the policy's action 0 to this many control steps late, drawn anew for every "
@@ -298,8 +315,25 @@ class HandplayConfig(BenchConfig):
                             "delay_obs (Play2Perfect: 9)", min=0, bitwise=True)
     noise_obj_pos: float = opt(0.0, "the object position in the policy's observation: normal noise of this standard "
                                     "deviation per axis, m, new at every step (Play2Perfect: 0.01)", min=0.0, bitwise=True)
+    push_force: float = opt(0.0, "pushes on a lifted tool (Play2Perfect's force DR): in a step where a push fires, a force "
+                                 "drawn per axis as normal x this x the tool's mass (N per kg) acts on its centre of mass "
+                                 "for the whole control step. Play2Perfect: 20 for 1/60 s, i.e. 16.7 at our 20 ms for the "
+                                 "same impulse. Needs task.objects=p2p and goals=p2p", min=0.0, bitwise=True)
+    push_torque: float = opt(0.0, "pushes on a lifted tool: torque drawn as push_force's, N m per kg (Play2Perfect: 2, i.e. "
+                                  "1.67 at 20 ms)", min=0.0, bitwise=True)
+    push_p_lo: float = opt(0.0012, "pushes: each world's chance of a push per control step is log-uniform between push_p_lo "
+                                   "and push_p_hi, drawn at reset; force and torque fire independently (Play2Perfect: "
+                                   "0.001 to 0.1 per 1/60 s step, i.e. 0.0012 to 0.12 per 20 ms)", min=1e-6, bitwise=True)
+    push_p_hi: float = opt(0.12, "pushes: see push_p_lo", min=1e-6, bitwise=True)
     noise_obj_rot: float = opt(0.0, "the object rotation in the policy's observation: turned about a random axis by an angle "
                                     "uniform within +- this, degrees, new at every step (Play2Perfect: 5)", min=0.0, bitwise=True)
+    act_hist: int = opt(0, "> 0: the actor's input also holds its last this many actions as sent, newest first, before "
+                           "any delay (task.delay_act); the critic gets the same. Zero at an episode's start", min=0,
+                        bitwise=True)
+    obs_lag: str = opt("none", "the delays the policy is under, as inputs (actor and critic alike), each over its maximum: "
+                               "all: the action's delay, the observation's and the object pose's age (observation plus "
+                               "object delay); pose: the pose's age only (what a real robot knows from timestamps); "
+                               "none. Needs the task.delay_* settings", choices=("none", "all", "pose"), bitwise=True)
     calls: bool = opt(False, "one engine call per substep (as adapt and jump do), for their overhead", bitwise=True)
 
 
@@ -332,6 +366,20 @@ class HandEnv(BenchEnv):
             self.obs = lstm_obs(self.obs, cfg.memory)
         self.late = any((cfg.delay_act, cfg.delay_obs, cfg.delay_obj, cfg.noise_obj_pos, cfg.noise_obj_rot))
         assert not self.late or cfg.goals == "p2p", "task.delay_*, noise_obj_*: need task.goals=p2p (the world's seed)"
+        # task.act_hist, obs_lag: inputs appended to the one observation segment that actor and critic share (the mlp
+        # actor reads the critic normaliser's statistics, so both keep one layout)
+        self.n_lag = {"none": 0, "all": 3, "pose": 1}[cfg.obs_lag]
+        self.extra_dim = cfg.act_hist * self.action_dim + self.n_lag
+        assert not self.n_lag or self.late, "task.obs_lag: needs task.delay_*"
+        if self.extra_dim:
+            assert not cfg.memory and cfg.critic_extra == "none", "task.act_hist, obs_lag: not with task.memory or critic_extra"
+            o = self.obs
+            assert o.history_len == 1 and not o.goal and not o.current and len(o.history) == 1 and o.critic == o.history, (
+                "task.act_hist, obs_lag: written for the bench layout of one shared observation segment", o)
+            seg = (Segment("obs", self.obs_dim + self.extra_dim, 1.0, 0.0,
+                           "the task's observation, then the last actions (act_hist) and the delays (obs_lag)"),)
+            self.obs = ObsLayout(seg, 1, (), 0, seg, actor_norm=self.obs.actor_norm)
+            self.obs_dim = self.obs_dim + self.extra_dim
 
     # ---- task.memory: the actor's LSTM state travels with the environment's state (aux["mem"], zero at an episode's
     # start), so windows, replay and evaluators carry it like any other state; the policy's action is [command, new
@@ -340,6 +388,8 @@ class HandEnv(BenchEnv):
         s = super().batch_reset(key, n)
         if self.late:
             s = self._late_reset(s)
+        if self.cfg.act_hist:
+            s = self._with_aux(s, {"ah": jnp.zeros((n, self.cfg.act_hist, self.action_dim))})
         return self._with_mem(s, jnp.zeros((n, self.mem_dim))) if self.mem_dim else s
 
     def _with_mem(self, s, mem):
@@ -404,6 +454,21 @@ class HandEnv(BenchEnv):
         return self._with_aux(s, {"lq_pose": pq, "lq_obs": jnp.concatenate([o[:, None], aux["lq_obs"][:, :-1]], 1),
                                   "lq_act": aq, "lq_n": n})
 
+    def _extra(self, state):
+        """(B, extra_dim): the last actions (task.act_hist) and the delays now (task.obs_lag), each over its maximum."""
+        aux, c, parts = state.ts.aux, self.cfg, []
+        if c.act_hist:
+            parts.append(aux["ah"].reshape(aux["ah"].shape[0], -1))
+        if self.n_lag:
+            import jax
+            dr = self._late_draws(aux)
+            lag_a, lag_o = dr[0], dr[1]
+            lag_p = lag_o + self._late_draws({**aux, "lq_n": jnp.maximum(aux["lq_n"] - lag_o, 0.0)})[2]   # when that observation was made
+            f = lambda x, m: jax.lax.stop_gradient(x.astype(jnp.float32) / max(m, 1))[:, None]
+            age = f(lag_p, c.delay_obs + c.delay_obj)
+            parts += [age] if self.n_lag == 1 else [f(lag_a, c.delay_act), f(lag_o, c.delay_obs), age]
+        return jnp.concatenate(parts, -1)
+
     def policy_obs(self, state, key=None):
         if self.late:
             aux = state.ts.aux
@@ -411,12 +476,22 @@ class HandEnv(BenchEnv):
             g = jnp.zeros((o.shape[0], 0), o.dtype)
         else:
             o, g = super().policy_obs(state, key)
+        if self.extra_dim:
+            o = jnp.concatenate([o, self._extra(state)], -1)
         return (o, state.ts.aux["mem"]) if self.mem_dim else (o, g)
 
     def applied(self, action):
         return super().applied(action[..., :self.action_dim])
 
     def batch_step(self, state, action):
+        if self.cfg.act_hist:                          # the action as sent joins the history, newest first
+            a = jnp.clip(action[..., :self.action_dim], -1.0, 1.0)
+            ah = jnp.concatenate([a[:, None], state.ts.aux["ah"][:, :-1]], 1)
+            bare = state._replace(ts=state.ts._replace(aux={k: v for k, v in state.ts.aux.items() if k != "ah"}))
+            return self._with_aux(self._batch_step(bare, action), {"ah": ah})
+        return self._batch_step(state, action)
+
+    def _batch_step(self, state, action):
         if not self.mem_dim and not self.late:
             return super().batch_step(state, action)
         aux, own = state.ts.aux, ("mem",) + self.LATE
@@ -445,6 +520,8 @@ class HandEnv(BenchEnv):
     def critic_obs(self, state):
         import jax.numpy as jnp
         o = self.task.obs(state.ts)
+        if self.extra_dim:
+            o = jnp.concatenate([o, self._extra(state)], -1)
         if self.cfg.critic_extra == "none":
             return o
         ov, v = self.task.spec.consts(self.task)["L"]["obj_v"], state.ts.qvel
@@ -483,6 +560,7 @@ class HandEnv(BenchEnv):
         return (self._targets(state, action) - 0.5 * (lo + hi)) / (0.5 * (hi - lo))
 
     def wm_next(self, state, x, action=None):
+        assert not self.extra_dim, "world-model imagination does not carry task.act_hist or obs_lag"
         from nablaengine.envs.env import TaskState
         ts, tk = state.ts, self.task
         nq, nv = ts.qpos.shape[1], ts.qvel.shape[1]
@@ -540,7 +618,8 @@ class HandplayTask(BenchTask):
         if str(protocol.get("scenario", "")).startswith("p2p_chain"):
             return ChainEvaluator(self, env, protocol, ctx["actor_spec"])
         if protocol.get("physics", "engine") == "mujoco":
-            assert not self.cfg.memory and not env.late, "the MuJoCo evaluator carries neither the LSTM's memory nor delays"
+            assert not self.cfg.memory and not env.late and not env.extra_dim, (
+                "the MuJoCo evaluator carries neither the LSTM's memory, delays nor task.act_hist / obs_lag")
             return MujocoEvaluator(self, env, protocol, ctx["actor_spec"])
         return EngineEvaluator(self, env, protocol, ctx["actor_spec"])
 

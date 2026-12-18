@@ -130,6 +130,8 @@ class HandPlay(Spec):
                 "weights come from the build body's placeholder inertial")
             self.pool = p2p_objects.pool(per_type=cfg.obj_per_type, cylinders=cfg.obj_cyl,
                                          types=p2p_objects.TYPES if cfg.obj_cuboids else p2p_objects.P2P_TYPES)
+            if cfg.obj_mass == "real":
+                p2p_objects.real_mass(self.pool)
             if cfg.obj_mass_scale != 1.0:
                 for k in ("mass", "inertia"):
                     self.pool[k] = self.pool[k] * cfg.obj_mass_scale
@@ -163,10 +165,12 @@ class HandPlay(Spec):
             b = self.p2p_b
             mx = {"obj_handle": b["box"], "obj_hcyl": (b["cyl"] or (0, 0)) + (0.0,), "obj_head": b["head"]}
             pm = {"obj_handle": 0.0, "obj_hcyl": 0.0, "obj_head": b["head_x"]}
-            return PhysicsParams(("object_size", "body_inertial"), size_geom=self.p2p_g,
+            push = self.cfg.push_force > 0 or self.cfg.push_torque > 0
+            return PhysicsParams(("object_size", "body_inertial") + (("xfrc",) if push else ()), size_geom=self.p2p_g,
                                  object_size_max=tuple(tuple(mx[g][:3]) for g in self.p2p_g),
                                  object_pos_max=tuple(pm[g] for g in self.p2p_g), inertial_bodies=("obj",),
-                                 invweight0=self.cfg.invweight)
+                                 xfrc_bodies=("obj",) if push else (), invweight0=self.cfg.invweight)
+        assert not (self.cfg.push_force or self.cfg.push_torque), "task.push_*: needs task.objects=p2p"
         if self.sizes is None:
             return None
         mode = self.cfg.inertia                        # how each world gets its box's inertia (HandplayConfig.inertia)
@@ -426,6 +430,9 @@ class HandPlay(Spec):
                 gpos, Rg = self.bank_goal(extra["gseed"], zero)
             if self._clear_margin() is not None:
                 gpos = self.clear_table(env, extra, gpos, Rg)
+            if cfg.push_force > 0 or cfg.push_torque > 0:   # each world's chance of a push per step (task.push_p_*)
+                lo, hi = math.log(cfg.push_p_lo), math.log(cfg.push_p_hi)
+                extra = {**extra, "push_p": jnp.exp(rnd.uniform((B,), lo, hi)), "plift": zero}
             if cfg.reward == "p2p":                    # the records of _p2p_records; -1: the next step's own distances
                 extra = {**extra, "rec_lift": zero, "rec_kp": zero - 1.0, "rec_tip": jnp.full((B, 5), -1.0, F32)}
         ko = self.kp_world(env, extra["oid"]) if "oid" in extra else None
@@ -615,6 +622,7 @@ class HandPlay(Spec):
                 "goal_pos": gpos, "goal_R": Rg.reshape(B, 9), "goal_kp": gkp.reshape(B, 12),
                 "succ": jnp.maximum(a["succ"], hit.astype(F32)),
                 "lifted": jnp.maximum(a["lifted"], (z > a["rest_z"] + 0.03).astype(F32)),
+                **({"plift": jnp.maximum(a["plift"], (z > a["rest_z"] + 0.15).astype(F32))} if "plift" in a else {}),
                 "regrasp": a["regrasp"] + up * jnp.sum(jnp.maximum(tipc - a["tipc"], 0.0), -1)}
 
     def _palm_quat(self, c, R):
@@ -645,6 +653,8 @@ class HandPlay(Spec):
             assert self.cfg.obs_set == "p2p" and not self.cfg.obs_objvel and not self.cfg.obj_kp_reward == "scaled"
             op, oR = seen[:, :3], quat_mat(seen[:, 3:])
         palm = F.site_xpos(L["palm_site"])
+        if self.cfg.obs_barrier:  # the shared poses once, not per observation entry
+            op, oR, palm = jax.lax.optimization_barrier((op, oR, palm))
         ov = L["obj_v"]
         kp = self.obj_kp(env, F, s)
         held = s.qpos @ jnp.asarray(c["read"]).T
@@ -670,11 +680,14 @@ class HandPlay(Spec):
             if self.cfg.reward == "p2p":               # what this reward depends on (there only the critic sees it)
                 _, up, rk, rt = self._p2p_records(env, s, s.aux)
                 vel = {**vel, "closest_keypoint_max_dist": rk[:, None], "closest_fingertip_dist": rt, "lifted_object": up[:, None]}
-            return {"joint_pos": s.qpos[:, hq], "joint_vel": s.qvel[:, hv], "prev_action_targets": size["p2p_targets"],
-                    "palm_pos": size["p2p_palm_pos"], "palm_rot": size["p2p_palm_rot"],
-                    "object_rot": size["p2p_obj_rot"], "fingertip_pos_rel_palm": size["p2p_tips_palm"],
-                    "keypoints_rel_palm": size["kp_obs_rel"], "keypoints_rel_goal": -size["kp_obs_err"],
-                    "object_scales": size["obj_scale"], **vel}
+            d = {"joint_pos": s.qpos[:, hq], "joint_vel": s.qvel[:, hv], "prev_action_targets": size["p2p_targets"],
+                 "palm_pos": size["p2p_palm_pos"], "palm_rot": size["p2p_palm_rot"],
+                 "object_rot": size["p2p_obj_rot"], "fingertip_pos_rel_palm": size["p2p_tips_palm"],
+                 "keypoints_rel_palm": size["kp_obs_rel"], "keypoints_rel_goal": -size["kp_obs_err"],
+                 "object_scales": size["obj_scale"], **vel}
+            if self.cfg.obs_barrier:  # each piece once, then a plain join
+                d = dict(zip(d, jax.lax.optimization_barrier(tuple(d.values()))))
+            return d
         return {"hand_q": s.qpos[:, hq], "hand_v": 0.1 * s.qvel[:, hv], "tgt_err": s.aux["tgt"] - held,
                 "obj_rel": op - palm, "obj_z": op[:, 2:3], "obj_R": oR[:, :, :2].reshape(-1, 6),
                 "obj_v": jnp.concatenate([s.qvel[:, ov:ov + 3], 0.1 * s.qvel[:, ov + 3:ov + 6]], -1),
@@ -737,6 +750,23 @@ class HandPlay(Spec):
                  "near": k * 100.0 * near.astype(F32), "act": -k * self._speed_cost(self.consts(env), s2)}
         return sum(terms.values()), terms
 
+    def _sphere_dist(self, env, s, F):
+        """task.reward_kp = sphere6 / sphere12: mean distance of keypoints at +-r on the tool's three axes (and, for
+        sphere12, the same at r / 2) to their goal places; r is half the handle's length (pool objects) or cfg.half."""
+        p, R = self.obj_pose(env, F)
+        pool = self.consts(env)["pool"]
+        if pool is not None:
+            r = 0.5 * 0.04 * jnp.asarray(pool["scale"])[jax.lax.stop_gradient(s.aux["oid"]).astype(jnp.int32), 0]
+        else:
+            r = jnp.full(p.shape[:1], self.cfg.half, F32)
+        K = np.concatenate([np.eye(3), -np.eye(3)]).astype(np.float32)
+        if self.cfg.reward_kp == "sphere12":
+            K = np.concatenate([K, 0.5 * K])
+        k = r[:, None, None] * jnp.asarray(K)[None]                                  # (B, n, 3)
+        Rg = s.aux["goal_R"].reshape(-1, 3, 3)
+        d = (p - s.aux["goal_pos"])[:, None, :] + mv(R[:, None], k) - mv(Rg[:, None], k)
+        return jnp.mean(norm(d), -1)
+
     def _near_curve(self, d):
         """task.near = curve at the mean keypoint distance d (m): ln(near_from / d) / ln(near_from / near_full) to the power
         near_pow, 0 beyond near_from and 1 within near_full."""
@@ -758,17 +788,28 @@ class HandPlay(Spec):
         if cfg.goals == "p2p":                         # the goal in force during the step: s2 may hold the next one
             sg_ = s2._replace(aux={**s2.aux, **{k: s.aux[k] for k in ("goal_pos", "goal_R", "goal_kp")}})
         d_kp, d_max, _, rot = self.errors(env, sg_, F)
+        d_r = d_kp if cfg.reward_kp == "goal" else self._sphere_dist(env, sg_, F)   # the reward's own keypoints
         gz, rest = sg_.aux["goal_pos"][:, 2], s2.aux["rest_z"]
         lift = jnp.clip((op[:, 2] - rest) / (gz - rest), 0.0, 1.0)
         terms = {"reach": cfg.w_reach * (1.0 - jnp.tanh(d_reach / 0.08)), "lift": cfg.w_lift * lift,
-                 "goal": cfg.w_goal * (1.0 - jnp.tanh(d_kp / 0.10)),
-                 "bonus": cfg.w_bonus * jnp.exp(-(d_kp / 0.02) ** 2),
+                 "goal": cfg.w_goal * (1.0 - jnp.tanh(d_r / 0.10)),
+                 "bonus": cfg.w_bonus * jnp.exp(-(d_r / 0.02) ** 2),
                  "act": -cfg.w_act * self._act_cost(c, action) - self._speed_cost(c, s2)}
         if cfg.w_far > 0:
-            terms["far"] = cfg.w_far * jnp.maximum(0.6 - d_kp, 0.0)
+            terms["far"] = cfg.w_far * jnp.maximum(0.6 - d_r, 0.0)
+        if cfg.w_rot > 0:                              # the angle to the goal, smooth at zero: sin(angle / 2) from the matrices
+            R, Rg = self.obj_pose(env, F)[1], sg_.aux["goal_R"].reshape(-1, 3, 3)
+            sh = jnp.sqrt(jnp.maximum((3.0 - jnp.sum(R * Rg, (1, 2))) / 4.0, 0.0) + 1e-6)
+            terms["rot"] = cfg.w_rot * (1.0 - jnp.tanh(sh / math.sin(math.radians(cfg.rot_scale) / 2)))
         if cfg.goals == "p2p" and cfg.w_near > 0:
             near = self._near_goal(*(jax.lax.stop_gradient(x) for x in (d_max, rot, s2.aux["tol"])))
             terms["near"] = cfg.w_near * near.astype(F32)
+            if cfg.near_rot > 0:                       # pays the change of g: holding still earns nothing, closing the angle does
+                def g(dm, ang):                        # 1 inside the angle limit, falling smoothly beyond; 0 off the keypoint zone
+                    over = jnp.maximum(ang - math.radians(cfg.p2p_rot_tol), 0.0) / math.radians(cfg.near_rot)
+                    return (jax.lax.stop_gradient(dm) <= 1.5 * s2.aux["tol"]).astype(F32) * jnp.exp(-over ** 2)
+                _, dm0, _, rot0 = self.errors(env, s, env.frames(s))
+                terms["rotin"] = cfg.w_near * (g(d_max, rot) - g(dm0, rot0))
             if cfg.near == "curve":                    # a counted step pays the curve; every step pays near_steps x its change
                 y, y0 = self._near_curve(d_kp), self._near_curve(self.errors(env, s, env.frames(s))[0])
                 terms["near"] = terms["near"] * y
@@ -809,6 +850,7 @@ class HandTask(EngineTask):
             assert lay["params.object_size"][1] == w_size and (inert is None or lay[inert[0]][1] == inert[1]), lay
             self._com = (int(self.info["com_words"]), lay["params.object_size"][0],
                          None if inert is None else (lay[inert[0]][0], inert[2]))
+            self._xfrc = lay["params.xfrc"][0] if "params.xfrc" in lay else None
         self.ctrl_lo, self.ctrl_hi = self.action_low, self.action_high
         self.action_low = -np.ones(self.nu, np.float32)
         self.action_high = np.ones(self.nu, np.float32)
@@ -939,7 +981,12 @@ class HandTask(EngineTask):
             oid = jax.lax.stop_gradient(state.aux["oid"]).astype(jnp.int32)
             blk, inert = jnp.asarray(pool["blk"])[oid], jnp.asarray(pool["inert"])[oid]
             com = jnp.zeros((oid.shape[0], W), F32).at[:, o_size:o_size + blk.shape[1]].set(blk)
-            return com.at[:, o_inert[0]:o_inert[0] + 7].set(inert)
+            com = com.at[:, o_inert[0]:o_inert[0] + 7].set(inert)
+            if self._xfrc is not None:                 # this step's push: force, torque (world), at the centre of mass
+                f, t = self.push(state, inert[:, 0])
+                c0 = inert[:, 4:7] + jnp.asarray([scene.P2P_IPOS0, 0.0, 0.0], F32)   # the inertial row's offset is from P2P_IPOS0
+                com = com.at[:, self._xfrc:self._xfrc + 9].set(jnp.concatenate([f, t, c0], -1))
+            return com
         size = jax.lax.stop_gradient(state.aux["osize"])
         B, mass = size.shape[0], float(self.spec.cfg.mass)
         com = jnp.zeros((B, W), F32).at[:, o_size:o_size + 3].set(size)
@@ -949,6 +996,27 @@ class HandTask(EngineTask):
         inert = jnp.stack([jnp.full((B,), mass, F32), mass / 3.0 * (y + z), mass / 3.0 * (x + z),
                            mass / 3.0 * (x + y)], -1)[:, o_inert[1]:]
         return com.at[:, o_inert[0]:o_inert[0] + inert.shape[1]].set(inert)
+
+    def push(self, state, mass):
+        """(force, torque) (B, 3) on the tool in this control step (task.push_*): each fires with the world's chance
+        aux["push_p"], drawn from the world's seed and the step, so a stored state always gets the same; only once the
+        tool has been lifted: a latch, set once its centre is 15 cm above its rest height, until the episode ends
+        (Play2Perfect's lift latch at 15 cm, from the previous step)."""
+        cfg = self.spec.cfg
+        a = state.aux
+
+        def draw(seed, t):
+            k = jax.random.split(jax.random.fold_in(jax.random.fold_in(jax.random.PRNGKey(31), seed.astype(jnp.uint32)),
+                                                    t.astype(jnp.uint32)), 4)
+            return (jax.random.uniform(k[0], ()), jax.random.uniform(k[1], ()),
+                    jax.random.normal(k[2], (3,), F32), jax.random.normal(k[3], (3,), F32))
+        uf, ut, nf, nt = jax.vmap(draw)(jax.lax.stop_gradient(a["gseed"]), state.t)
+        on = jax.lax.stop_gradient(a["plift"]) > 0.5
+        m = jax.lax.stop_gradient(mass)[:, None]
+        p = jax.lax.stop_gradient(a["push_p"])
+        f = jnp.where((on & (uf < p))[:, None], cfg.push_force * m * nf, 0.0)
+        t = jnp.where((on & (ut < p))[:, None], cfg.push_torque * m * nt, 0.0)
+        return f, t
 
     def physics(self, qpos, qvel, warm, ctrl, substeps, contacts=False, com=None):
         """As the engine Task's, with the per-world input row com (None: the Task's own, zeros)."""

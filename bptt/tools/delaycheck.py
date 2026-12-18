@@ -38,6 +38,7 @@ def main():
         o += w
     aq = tk.spec.consts(tk)["L"]["obj_q"]
     A = 0.5 * jax.random.normal(jax.random.PRNGKey(1), (T, N, tk.nu))
+    B0 = tk.obs_dim                                                         # task.act_hist, obs_lag: inputs after the task's
 
     def roll(**kw):
         env = HandEnv(tk, dataclasses.replace(cfg, **kw, memory=0))
@@ -46,8 +47,9 @@ def main():
             lagged = jnp.concatenate([u[None], past(s)], 0) if cfg.delay_act else u[None]
             s2 = env.batch_step(s, u)
             t = jnp.stack([tk.targets(s.ts, env.applied(x)) for x in lagged])
-            return s2, dict(seen=env.policy_obs(s)[0], true=tk.obs(s.ts), critic=env.critic_obs(s), pose=s.ts.qpos[:, aq:aq + 7],
-                            tgt=s2.ts.aux["tgt"], cand=t)
+            po, co = env.policy_obs(s)[0], env.critic_obs(s)
+            return s2, dict(seen=po[:, :B0], extra=po[:, B0:], cextra=co[:, B0:], true=tk.obs(s.ts), critic=co[:, :B0],
+                            pose=s.ts.qpos[:, aq:aq + 7], tgt=s2.ts.aux["tgt"], cand=t, act=u)
 
         def past(s):                                                        # the queue's older actions, as the step sees them
             q = s.ts.aux["lq_act"] if env.late else jnp.zeros((N, cfg.delay_act + 1, tk.nu))
@@ -87,6 +89,39 @@ def main():
             moved = np.abs(quat[t1, W] - quat[np.maximum(t1 - cfg.delay_obj, 0), W]).max(-1) > 1e-3   # else the lag does not show
             hist_obj += np.bincount(l2[moved], minlength=len(hist_obj))
     sh = lambda h: (h / max(h.sum(), 1)).round(3).tolist()
+    # ---- task.act_hist, obs_lag: the history against the actions sent, the delays against the lags found above
+    K, nl = cfg.act_hist, {"none": 0, "all": 3, "pose": 1}[cfg.obs_lag]
+    if K or nl:
+        A_np, ex, e_h, e_l = np.asarray(A, np.float64), r["extra"], 0.0, 0
+        for t in range(T):
+            if K:
+                want = np.stack([np.clip(A_np[t - 1 - j], -1, 1) if t - 1 - j >= 0 else np.zeros((N, tk.nu)) for j in range(K)], 1)
+                e_h = max(e_h, float(np.abs(ex[t][:, :K * tk.nu] - want.reshape(N, -1)).max()))
+        res["extras"] = dict(hist_err=e_h, extra_critic_equal=float(np.abs(r["extra"] - r["cextra"]).max()), n_lag=nl)
+        if nl:                                                              # recompute the lags the way the step finds them
+            L0, L1, L2, OKP = [], [], [], []
+            for t in range(T):
+                e = np.stack([np.abs(r["seen"][t] - r["true"][max(t - l, 0)])[:, robot].max(-1) for l in range(cfg.delay_obs + 1)])
+                l1 = e.argmin(0); t1 = np.maximum(t - l1, 0)
+                sr = r["seen"][t][:, keys["object_rot"]][:, [3, 0, 1, 2]]
+                palm = r["true"][t1, W][:, keys["palm_pos"]]
+                sp_ = r["seen"][t][:, keys["keypoints_rel_palm"]].reshape(N, 4, 3).mean(1) + palm
+                e2 = np.stack([np.maximum(np.abs(sr - quat[np.maximum(t1 - l, 0), W]).max(-1),
+                                          np.abs(sp_ - r["pose"][np.maximum(t1 - l, 0), W, :3]).max(-1)) for l in range(cfg.delay_obj + 1)])
+                l0 = np.abs(r["cand"][t] - r["tgt"][t]).max(-1).argmin(0)
+                moved = np.abs(quat[t1, W] - quat[np.maximum(t1 - cfg.delay_obj, 0), W]).max(-1) > 1e-3
+                L0.append(l0); L1.append(l1); L2.append(np.where(moved & (t >= 12), e2.argmin(0), -1))
+                claim = np.rint(ex[t][:, K * tk.nu + nl - 1] * (cfg.delay_obs + cfg.delay_obj)).astype(int) - l1
+                inr = (claim >= 0) & (claim <= cfg.delay_obj)                 # the pose shown is the true one of the claimed age
+                OKP.append(np.where(inr, e2[np.clip(claim, 0, cfg.delay_obj), W] < 1e-5, False)[None] if t >= 12 else np.ones((1, N), bool))
+            L0, L1, L2 = np.array(L0), np.array(L1), np.array(L2)
+            age = ex[:, :, K * tk.nu + nl - 1] * (cfg.delay_obs + cfg.delay_obj)
+            ok_p = L2 >= 0
+            res["extras"].update(pose_age_argmin_match=float((np.abs(age - (L1 + L2))[ok_p] < 1e-3).mean()), pose_rows=int(ok_p.sum()),
+                                 pose_age_match=float(np.concatenate(OKP).mean()))
+            if nl == 3:
+                res["extras"].update(act_lag_match=float((np.abs(ex[:, :, K * tk.nu] * cfg.delay_act - L0)[12:] < 1e-3).mean()),
+                                     obs_lag_match=float((np.abs(ex[:, :, K * tk.nu + 1] * cfg.delay_obs - L1)[12:] < 1e-3).mean()))
     res["lags"] = dict(unmatched_obs=bad_obs, unmatched_obj=bad_obj, unmatched_act=bad_act, share_obs=sh(hist_obs),
                        share_obj=sh(hist_obj), share_act=sh(hist_act), moving_rows=int(hist_obj.sum()),
                        critic_true=float(np.abs(r["critic"] - r["true"]).max()))
@@ -121,6 +156,10 @@ def main():
           and no["rot_max_deg"] < cfg.noise_obj_rot + 0.05 and abs(no["rot_mean_deg"] / cfg.noise_obj_rot - 0.5) < 0.03
           and no["robot_fields"] < 1e-5 and res["all"]["replay_err"] < 2e-3 and res["all"]["seen_finite"]
           and res["all"]["grad_finite"] == 1.0)
+    if "extras" in res:
+        X = res["extras"]
+        ok = ok and X["hist_err"] < 1e-5 and X["extra_critic_equal"] < 1e-6 and all(
+            X.get(k, 1.0) > 0.98 for k in ("pose_age_match", "act_lag_match", "obs_lag_match"))
     for k, v in res.items():
         print(json.dumps({"check": k, **v}), flush=True)
     print(json.dumps({"check": "delay", "pass": bool(ok)}), flush=True)

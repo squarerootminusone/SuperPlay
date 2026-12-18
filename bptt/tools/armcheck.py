@@ -1,5 +1,5 @@
 """Check of task.arm_d, arm_ff and p2p_rot_tol.
-  caps:  at full command every arm target moves by its own arm_d per step
+  caps:  at full command every arm target moves by its own arm_d per step (or d_arm on every joint)
   ff:    the servo's command against the formula in numpy, with the model's own gains; and each of joints 1, 2, 4, 6 moving
          at half its limit for 0.6 s in the simulator: the time the angle trails the target by, with and without arm_ff
   angle: tools put at their goals, turned about the handle by less and by more than p2p_rot_tol: only the first count
@@ -26,7 +26,7 @@ def main():
     from nablapo.tasks import registry
     jax_setup()
     cfg = resolve(a.config, list(a.set)).config.task
-    assert cfg.arm_d and cfg.arm_ff > 0 and cfg.p2p_rot_tol > 0
+    assert cfg.arm_ff > 0 and cfg.p2p_rot_tol > 0
     N = 64
     env = registry.get(cfg.family)(cfg).build({"batch_sizes": (N,)}).env
     tk = env.task
@@ -36,7 +36,7 @@ def main():
     act = np.asarray(L["base_act"])
     J = m.actuator_trnid[act, 0]
     kp, kd = m.actuator_gainprm[act, 0], -m.actuator_biasprm[act, 2]
-    want = np.array([float(x) for x in cfg.arm_d.split(",")])
+    want = np.array([float(x) for x in cfg.arm_d.split(",")] if cfg.arm_d else [cfg.d_arm] * len(act))  # one d_arm: every joint
     out, ok = {}, {}
     ts = env.batch_reset(jax.random.PRNGKey(0), N).ts
     t0 = np.asarray(ts.aux["tgt"], np.float64)

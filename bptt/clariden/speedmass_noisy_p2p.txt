@@ -1,0 +1,7 @@
+# Round smn (18 Dec, speedmass.sbatch with CONFIG=configs/p2p_tools_noisy.toml): round sm on the noisy setting (delays
+# 0-40 ms, stale noisy pose, pushes) and the two-sphere reward (default since bece876), m17, 9,200 updates, seed 0.
+# This node: Play2Perfect's tool masses. GPU 0 fitted limits (0.21-0.70 rad/s), 1 fitted x 1.3, 2 0.5 rad/s, 3 1.0 rad/s on every joint.
+0 smn_fit_s0 nm run.seed=0|run.updates=9200|eval.every=200|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.arm_d=0.00421,0.00504,0.00587,0.00816,0.01394,0.00891,0.01346 bench 240
+1 smn_fit13_s0 nm run.seed=0|run.updates=9200|eval.every=200|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.arm_d=0.005473,0.006552,0.007631,0.010608,0.018122,0.011583,0.017498 bench 240
+2 smn_half_s0 nm run.seed=0|run.updates=9200|eval.every=200|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.arm_d=0.01,0.01,0.01,0.01,0.01,0.01,0.01 bench 240
+3 smn_one_s0 nm run.seed=0|run.updates=9200|eval.every=200|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.arm_d=0.02,0.02,0.02,0.02,0.02,0.02,0.02 bench 240

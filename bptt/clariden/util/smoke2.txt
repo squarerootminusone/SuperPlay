@@ -1,0 +1,4 @@
+# Second smoke: the profile arms (wrap.sh lacked its executable bit in the first).
+0 nsysq_base nm run.seed=0|eval.every=1000000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%PROFX=nsys|%NSYSX=--trace=cuda,nvtx,osrt+--sample=process-tree+--cpuctxsw=process-tree+--python-sampling=true+--python-sampling-frequency=1000+--cuda-graph-trace=node nsysq 4
+1 ncu_adjoint nm run.seed=0|eval.every=1000000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%PROFX=ncu|%NCU_K=k_adjoint$|%NCU_S=1000|%NCU_N=1 nsys 4
+2 base2 nm run.seed=0|eval.every=1000000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 1

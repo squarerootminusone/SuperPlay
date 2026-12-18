@@ -1,0 +1,8 @@
+# The P2P default (p2p_tools.toml) with real tools' masses instead of Play2Perfect's densities: each tool gets a mass in
+# its type's range from retail and maker listings (handplay/p2p_objects.py REAL_MASS: hammers 0.35-0.85 kg,
+# screwdrivers 40-200 g, markers 8-50 g, spatulas 20-200 g, erasers 20-150 g, brushes 30-200 g), by rank within its
+# type, inertia scaled with it. Same as p2p_tools.toml with --set task.obj_mass=real (round sm's real-mass arms).
+base = "p2p_tools.toml"
+
+[task]
+obj_mass = "real"
