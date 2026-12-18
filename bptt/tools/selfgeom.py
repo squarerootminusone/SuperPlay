@@ -56,8 +56,9 @@ def fit(V, kind, q):
     if np.linalg.det(U) < 0:
         U[:, 2] *= -1
     P = (V - c0) @ U
-    if q > 100:                                         # enclosing: all but the outermost 0.5% of the vertices
-        q = 99.5
+    enc = q > 100
+    if enc:                     # enclosing: all but the outermost 0.5% of the vertices (101), or all of them (102)
+        q = 100.0 if q >= 102 else 99.5
     if kind == "box":
         lo, hi = np.percentile(P, (100 - q) / 2, 0), np.percentile(P, (100 + q) / 2, 0)
         R = U
@@ -71,7 +72,14 @@ def fit(V, kind, q):
     rho = np.hypot(P[:, 1] - (cy[0] * t + cy[1]), P[:, 2] - (cz[0] * t + cz[1]))
     r = float(np.percentile(rho, q))
     t0, t1 = t.min() + r, t.max() - r
-    if t1 - t0 < 2e-4:                                  # a ball-like link: a short capsule
+    if enc:                     # end caps that reach every kept vertex: a capsule end at t.max() - r leaves a blunt
+        keep = rho <= r + 1e-12     # link's rim outside its hemisphere, by up to (sqrt 2 - 1) r
+        h = np.sqrt(np.maximum(r * r - rho[keep] ** 2, 0.0))
+        t0, t1 = float((t[keep] + h).min()), float((t[keep] - h).max())
+        if t1 < t0:                 # one point reaches them all: any s in [t1, t0]
+            c = 0.5 * (t0 + t1)
+            t0, t1 = c - 1e-4, c + 1e-4
+    elif t1 - t0 < 2e-4:                                # a ball-like link: a short capsule
         c = 0.5 * (t.min() + t.max())
         t0, t1 = c - 1e-4, c + 1e-4
     ends = [c0 + U @ np.array([s, cy[0] * s + cy[1], cz[0] * s + cz[1]]) for s in (t0, t1)]
