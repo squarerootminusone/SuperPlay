@@ -516,16 +516,36 @@ def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_col
                    visual, p2p, lpeg)
 
 
+def _sharpa_mod(root):
+    """Diagnostics only (the gradient check's bisection of the Sharpa model): HP_SHARPA_MOD, comma separated: nokv (the
+    hand servos without velocity gain), noforce (without force limits), armature=X and damping=X (every hand joint).
+    The integrator is set later: HP_SHARPA_MOD=euler there. Unset: the model as published."""
+    import os
+    mods = [x for x in os.environ.get("HP_SHARPA_MOD", "").split(",") if x]
+    for m in mods:
+        k, _, v = m.partition("=")
+        for el in root.iter():
+            if k == "nokv" and el.tag == "position":
+                el.attrib.pop("kv", None)
+            elif k == "noforce" and el.tag == "position":
+                el.attrib.pop("forcerange", None)
+                el.set("forcelimited", "false")
+            elif k in ("armature", "damping") and el.tag == "joint":
+                el.set(k, v)
+
+
 def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, kv_lin, kp_rot, kv_rot, lin_range,
                     rot_range, obj_first, shape, half_y, half_z, arm, arm_x, arm_z, cone, obj_solimp, arm_table, visual,
                     p2p=None, nativeccd=False, lpeg=None):
     meta = json.loads(SHARPA_META.read_text())
     root = ET.parse(SHARPA_XML).getroot()
+    _sharpa_mod(root)
     comp = root.find("compiler")
     comp.attrib.pop("meshdir", None)
     opt = root.find("option")
     opt.set("timestep", str(timestep))
-    opt.set("integrator", "implicitfast")
+    import os
+    opt.set("integrator", "Euler" if "euler" in os.environ.get("HP_SHARPA_MOD", "").split(",") else "implicitfast")
     opt.set("iterations", str(iterations))
     opt.set("cone", cone)
     opt.set("ls_iterations", "20")

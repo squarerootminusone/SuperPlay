@@ -17,7 +17,7 @@ run() {  # GPU NAME args
   uenv --repo /iopsstor/scratch/cscs/wkim/.uenv-images run pytorch/v2.9.1:v2 --view=default -- bash -c "
     export PATH=$V/bin:\$PATH NVCC=\$(command -v nvcc) PYTHONPATH=$B/src:$U/NablaPO-util/src:$C/bptt DK_CACHE_DIR=$P/cache/gradiag
     export JAX_COMPILATION_CACHE_DIR=$P/cache/jax XLA_PYTHON_CLIENT_PREALLOCATE=false PYTHONNOUSERSITE=1 PYTHONUNBUFFERED=1
-    export OMP_NUM_THREADS=1 DK_FOREST_FREE_GYRO=1 DK_FOREST_CCD_COOP=1 DK_FOREST_CHOL_WIDE=1 DK_CCD_DOUBLE=1 DK_FP64=1
+    export HP_SHARPA_MOD=${MOD:-} OMP_NUM_THREADS=1 DK_FOREST_FREE_GYRO=1 DK_FOREST_CCD_COOP=1 DK_FOREST_CHOL_WIDE=1 DK_CCD_DOUBLE=1 DK_FP64=1
     export CUDA_VISIBLE_DEVICES=$g; cd $C/bptt && timeout 2400 python tools/p2pcheck.py $O/$n.json $*" > $O/$n.log 2>&1 < /dev/null
   echo "$n rc=$? $(grep -m1 verdict_pass $O/$n.log)"
 }
@@ -46,6 +46,12 @@ elif [ "${SET:-1}" = 5 ]; then   # SET=5: the Sharpa hand without P2P's arm pose
   run 0 sh_float $G &
   run 1 sh_arm_plane $G --arm --table plane &
   run 2 sh_arm_p2p $G --arm --table p2p &
+elif [ "${SET:-1}" = 6 ]; then   # SET=6: bisect the Sharpa model (scene.py HP_SHARPA_MOD), floating hand, plain box
+  G="--cube --hand sharpa --per 8 --steps 60 --grad 32 --grad_free --grad_dirs acted --boxdims 0.03,0.01,0.025"
+  ( MOD= run 0 m_base $G; MOD=nokv run 0 m_nokv $G ) &
+  ( MOD=noforce run 1 m_noforce $G; MOD=armature=0.005 run 1 m_arm005 $G ) &
+  ( MOD=damping=0.05 run 2 m_damp $G; MOD=euler run 2 m_euler $G ) &
+  ( MOD=nokv,euler run 3 m_nokv_euler $G; MOD=nokv,noforce,armature=0.005,damping=0.05 run 3 m_all $G ) &
 fi
 wait
 echo "GRADIAG_DONE $(date +%T)"
