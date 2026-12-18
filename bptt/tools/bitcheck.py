@@ -12,6 +12,7 @@ largest difference otherwise; exit status 0 only if every array is bitwise equal
 """
 import argparse
 import json
+import os
 import sys
 
 import numpy as np
@@ -44,7 +45,7 @@ def main():
     ap.add_argument("--warm", type=int, default=150)
     ap.add_argument("--horizon", type=int, default=16)
     ap.add_argument("--set", nargs="+", default=[])
-    a = ap.parse_args()
+    a = ap.parse_args(sys.argv[1:] + os.environ.get("BITCHECK_ARGS", "").replace(",", " ").split())  # (BITCHECK_ARGS: per phase line)
     if a.compare:
         sys.exit(0 if compare(*a.compare) else 1)
     import jax
