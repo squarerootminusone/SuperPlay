@@ -858,6 +858,12 @@ class HandPlay(Spec):
             terms["far"] = cfg.w_far * jnp.maximum(0.6 - d_r, 0.0)
         if cfg.w_grip > 0:
             terms["grip"] = -cfg.w_grip * self._grip_effort(env, c, s2)
+        if cfg.w_touch_force > 0:                     # touching fingers pushing beyond touch_force_free of their limit
+            _, k = env.finger_servos()
+            q = s2.qpos @ jnp.asarray(c["read"]).T
+            load = jnp.abs(s2.aux["tgt"] - q) * jnp.asarray(k)
+            over = jnp.maximum(load - cfg.touch_force_free, 0.0) * env._touching_servos(s2)
+            terms["touch_force"] = -cfg.w_touch_force * jnp.sum(over * over, -1)
         if cfg.goals == "socket":
             terms["stage"] = cfg.w_stage * s2.aux["stage"]
         if cfg.w_rot > 0:                              # the angle to the goal, smooth at zero: sin(angle / 2) from the matrices
@@ -938,7 +944,42 @@ class HandTask(EngineTask):
             return delta
         k = self.spec.cfg.finger_ema                   # a convex mix of two points of the range: no clip, no flat part
         out = jnp.where(jnp.asarray(c["fabs"]), k * (lo + 0.5 * (a + 1.0) * (hi - lo)) + (1.0 - k) * tgt, delta)
-        return self._finger_cap(c, state, out)
+        return self._force_cap(c, state, self._finger_cap(c, state, out))
+
+    def finger_servos(self):
+        """Per actuator: the finger (index into the tip bodies) whose chain holds its joint, -1 for the rest; and kp over
+        the force limit (1 / rad: the share of the limit one radian of servo error pushes with)."""
+        if getattr(self, "_fs", None) is None:
+            c, m = self.spec.consts(self), self.original
+            names = [m.body(i).name for i in range(m.nbody)]
+            fing = (np.asarray(c["dscale"]) > 0) & ~np.isin(np.arange(self.nu), c["L"]["base_act"])
+            fof = np.full(self.nu, -1)
+            for fi, t0 in enumerate(c["L"]["tip_bodies"]):
+                bs, b = set(), int(t0)
+                while b > 0 and names[b] != "left_hand_C_MC":
+                    bs.add(b); b = int(m.body_parentid[b])
+                for i in np.nonzero(fing)[0]:
+                    if int(m.jnt_bodyid[m.actuator_trnid[i, 0]]) in bs:
+                        fof[i] = fi
+            lim = np.where(m.actuator_forcelimited, np.abs(m.actuator_forcerange).max(-1), np.inf)
+            self._fs = (fof, (m.actuator_gainprm[:, 0] / lim).astype(np.float32))
+        return self._fs
+
+    def _touching_servos(self, state):
+        """(B, nu) 1 for the servos of fingers whose tip touched the tool in the last step (no gradient)."""
+        fof, _ = self.finger_servos()
+        tipc = jax.lax.stop_gradient(state.aux["tipc"])
+        return (tipc[:, jnp.asarray(np.maximum(fof, 0))] > 0) & jnp.asarray(fof >= 0)[None]
+
+    def _force_cap(self, c, state, t):
+        """task.force_cap: touching fingers' targets within force_cap x limit / kp of their joints' angles."""
+        cap = self.spec.cfg.force_cap
+        if cap <= 0:
+            return t
+        _, k = self.finger_servos()
+        q = state.qpos @ jnp.asarray(c["read"]).T
+        r = cap / jnp.asarray(np.maximum(k, 1e-6))
+        return jnp.where(self._touching_servos(state), jnp.clip(t, q - r, q + r), t)
 
     def _finger_cap(self, c, state, t):
         """task.finger_cap_deg: finger servo targets kept within the cap of their joints' angles."""

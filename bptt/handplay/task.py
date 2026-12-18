@@ -289,6 +289,14 @@ class HandplayConfig(BenchConfig):
                              "radius)", min=0.0, bitwise=True)
     finger_kp_scale: float = opt(1.0, "the finger servos' gains kp times this, their kv times its square root (the same "
                                  "damping ratio); force limits unchanged", min=0.0, bitwise=True)
+    force_cap: float = opt(0.0, "> 0: while a finger's tip touches the tool, each of its servo targets stays close enough to "
+                           "its joint's angle that the servo pushes at most this share of its force limit (kp |target - "
+                           "angle| <= force_cap x limit); free fingers keep their full lead", min=0.0, bitwise=True)
+    w_touch_force: float = opt(0.0, "reward=levels: penalty weight on how hard touching fingers push: the sum over the servos "
+                               "of fingers whose tip touches the tool of max(kp |target - angle| / limit - touch_force_free, 0)^2",
+                               min=0.0, bitwise=True)
+    touch_force_free: float = opt(0.2, "w_touch_force: the share of each servo's force limit it may push with at no cost",
+                                  min=0.0, bitwise=True)
     finger_cap_deg: float = opt(0.0, "> 0: every finger servo target stays within this many degrees of its joint's "
                                 "angle (a compliance cap: in steady contact a servo pushes at most kp x cap)", min=0.0,
                                 bitwise=True)
