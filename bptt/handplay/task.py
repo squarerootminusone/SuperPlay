@@ -297,6 +297,10 @@ class HandplayConfig(BenchConfig):
                                min=0.0, bitwise=True)
     touch_force_free: float = opt(0.2, "w_touch_force: the share of each servo's force limit it may push with at no cost",
                                   min=0.0, bitwise=True)
+    tip_pad: str = opt("", "soft fingertip pads on the five fingertip geoms only, 'SOLREF0,SOLIMP0,SOLIMP1,WIDTH,TORSION': "
+                        "their solref time constant, solimp dmin, dmax and width (m), condim 4 with this torsional friction "
+                        "(m), and solmix 100 so that their contacts take the pad's solref and solimp (empty: the hand's own "
+                        "hard tips)", bitwise=True)
     finger_cap_deg: float = opt(0.0, "> 0: every finger servo target stays within this many degrees of its joint's "
                                 "angle (a compliance cap: in steady contact a servo pushes at most kp x cap)", min=0.0,
                                 bitwise=True)

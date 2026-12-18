@@ -209,6 +209,9 @@ class HandPlay(Spec):
             assert self.cfg.hand == "sharpa", "task.mu_rest: needs task.hand=sharpa"
             xml = scene.set_friction(xml, self.cfg.mu_rest, self.cfg.mu_tip)
         xml = scene.p2p_table(xml) if self.cfg.table == "p2p" else xml
+        if self.cfg.tip_pad:
+            assert self.cfg.hand == "sharpa", "task.tip_pad: needs task.hand=sharpa"
+            xml = scene.set_tip_pad(xml, [float(x) for x in self.cfg.tip_pad.replace(";", ",").split(",")])
         if self.cfg.obj_condim != 3:
             xml = scene.set_obj_condim(xml, self.cfg.obj_condim, self.cfg.obj_torsion)
         if self.cfg.goals == "socket":

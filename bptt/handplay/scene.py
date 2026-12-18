@@ -383,6 +383,31 @@ def scale_finger_servo(xml, scale):
     return ET.tostring(root, encoding="unicode")
 
 
+def set_tip_pad(xml, pad):
+    """The scene's MJCF text with soft pads on the five fingertip geoms: pad = (solref time constant, solimp dmin, dmax,
+    width, torsional friction); condim 4 (a contact takes the larger condim, so the tool's contacts with the table keep
+    3) and solmix 100 (a contact mixes its two geoms' solref and solimp by solmix: the pad's win)."""
+    t, d0, d1, w, tor = pad
+    root = ET.fromstring(xml)
+    tips = set(json.loads(SHARPA_META.read_text())["tips"])
+    n = 0
+    for b in root.find("worldbody").iter():
+        if b.get("name") not in tips:
+            continue
+        for g in b.findall("geom"):
+            if g.get("class") == "sharpa_visual":
+                continue
+            g.set("solref", f"{t} 1")
+            g.set("solimp", f"{d0} {d1} {w} 0.5 2")
+            g.set("condim", "4")
+            g.set("solmix", "100")
+            f = (g.get("friction") or "1 0.005 0.0001").split()
+            g.set("friction", f"{f[0]} {tor} {f[2] if len(f) > 2 else 0.0001}")
+            n += 1
+    assert n == 5, f"set_tip_pad: {n} fingertip geoms"
+    return ET.tostring(root, encoding="unicode")
+
+
 def set_friction(xml, rest, tip):
     """The scene's MJCF text with sliding friction tip on the five fingertip bodies' geoms and rest on all others (MuJoCo
     gives a contact the larger value of its two geoms)."""

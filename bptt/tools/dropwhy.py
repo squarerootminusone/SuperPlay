@@ -149,6 +149,7 @@ def main(a):
             fnp = jnp.where(v, jnp.maximum(con["force_normal"], 0.0), 0.0)
             hfn = jnp.sum(fnp * HP[pair], -1)
             ntip = jnp.sum((fnp > 0) * TIP[pair], -1)
+            pen = jnp.max(jnp.where(v & (TIP[pair] > 0) & (fnp > 0), -con["dist"], -1.0), -1)   # deepest fingertip contact, m
             tbl = jnp.sum((v & (TBL[pair] > 0)).astype(jnp.float32), -1) > 0
             fv = con["force"] if "force" in con else (con["normal"] * con["force_normal"][..., None]
                                                       + con["tangent1"] * con["force_t1"][..., None]
@@ -186,7 +187,7 @@ def main(a):
             rec = dict(h=h, hfn=hfn, ntip=ntip, tbl=tbl, alive=alive, drop=drop, end=end, goal=(g2 > cc["goals"]) & alive,
                        clos=clos, sat=sat, lag=lag, res=Fw - mass[:, None] * (acc - jnp.asarray(g)[None]), res2=-Fw - mass[:, None] * (acc - jnp.asarray(g)[None]),
                        net=Fw, acc=acc, vz=(p[:, 2] - cc["p1"][:, 2]) / dt,
-                       pacc=pacc, pspd=pspd, creep=creep, rcreep=rcreep, wspd=wspd)
+                       pacc=pacc, pspd=pspd, creep=creep, rcreep=rcreep, wspd=wspd, pen=pen)
             return (s2, new), rec
         (s, cc), R = jax.lax.scan(body, (s, c0), jnp.arange(T, dtype=jnp.float32))
         return cc, R, oid, mass
@@ -272,6 +273,8 @@ def main(a):
                        palm_acc_p50=float(np.median(R["pacc"][carry])), palm_acc_p90=float(np.percentile(R["pacc"][carry], 90)),
                        palm_speed_p50=float(np.median(R["pspd"][carry])), tool_turn_p50=float(np.median(R["wspd"][carry])),
                        tool_turn_p90=float(np.percentile(R["wspd"][carry], 90)))
+    pe = R["pen"][R["alive"] & (R["pen"] > -1.0)] * 1e3
+    carry_stats["tip_penetration_mm"] = [float(np.percentile(pe, q)) for q in (5, 50, 95)] if pe.size else None
     sl = [x for x in ev if x["cat"] == "slipped"]
     if sl:
         carry_stats["at_slip"] = {k: float(np.median([x[k] for x in sl if x[k] is not None])) for k in
