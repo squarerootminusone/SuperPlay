@@ -76,6 +76,8 @@ def main():
     ap.add_argument("--noslip", type=int, default=0, help="task.noslip (MuJoCo's noslip_iterations, both simulators)")
     ap.add_argument("--noslip_tol", type=float, default=-1.0, help="task.noslip_tol (0: every sweep, converged)")
     ap.add_argument("--noslip_pairs", default="", choices=("", "objects"), help="task.noslip_pairs")
+    ap.add_argument("--mj_ls_tight", action="store_true", help="MuJoCo C reference with a tight line search (200 "
+                    "iterations, tolerance 1e-8): its default stops Newton early at some elliptic states")
     ap.add_argument("--probe", default="", help="WORLD:STEP: that world's step substep by substep, engine against "
                     "MuJoCo C (each substep from MuJoCo's state), with MuJoCo's contact forces")
     ap.add_argument("--obj_condim", type=int, default=3, help="task.obj_condim (4: torsional friction on the tool)")
@@ -194,6 +196,8 @@ def main():
             mi.opt.disableflags &= ~int(mujoco.mjtDisableBit.mjDSBL_NATIVECCD)
     for mi in ms:
         mi.opt.iterations, mi.opt.tolerance = a.iters, 1e-12
+        if a.mj_ls_tight:    # MuJoCo's default line search (50 iterations, 0.01) stops Newton early on some elliptic
+            mi.opt.ls_iterations, mi.opt.ls_tolerance = 200, 1e-8   # states; the engine's solve reaches the minimum
         if a.mjinvw == "build":
             mi.body_invweight0[:] = m0.body_invweight0
             mi.dof_invweight0[:] = m0.dof_invweight0
