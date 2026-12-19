@@ -15,6 +15,7 @@ import numpy as np
 
 
 LYING = "0.70710678 0 0.70710678 0"
+OBJ_CONTACT = ""        # "SOLIMP[;SOLREF]" of the object's contacts, as P2P's task.obj_solimp / task.obj_solref
 
 
 def squeeze_xml(kind, p, timestep):
@@ -22,8 +23,8 @@ def squeeze_xml(kind, p, timestep):
     servo, gravity-compensated. The toilet roll lies on its side (squeezed across, as a hand does), the stress ball sits
     on the table, the spatula's handle is clamped in the air (no free joint) and the probe bends the blade."""
     import re
-    from handplay import soft_objects
-    body, tendons = soft_objects.body_xml(kind, p)
+    from handplay import soft_objects, scene
+    body, tendons = soft_objects.body_xml(kind, p, scene.obj_contact(OBJ_CONTACT))
     if kind == "tproll":
         body = re.sub(r'<body name="obj" pos="[^"]*"', f'<body name="obj" pos="0 0 {p["r_out"]}" quat="{LYING}"', body, 1)
         plate = dict(size="0.12 0.12 0.005", x=0.0, top=2 * p["r_out"])

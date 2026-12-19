@@ -374,6 +374,8 @@ def main():
     ap.add_argument("--example", action="store_true", help="write a synthetic bench to BENCH and stop")
     ap.add_argument("--eta", action="store_true", help="fit the proportional friction loss eta (roll, ball) with k "
                     "and c in place of floss")
+    ap.add_argument("--obj_contact", default="", help="SOLIMP[;SOLREF] of the object's contacts in the squeeze rig "
+                    "(P2P: task.obj_solimp, task.obj_solref), e.g. 0.95,0.99,0.001;0.004,1")
     ap.add_argument("--minimax", action="store_true", help="the fit cost weighs each test's worst force point and "
                     "its loop by their gate tolerances")
     ap.add_argument("--cap", nargs="*", default=[], help="name=max: an upper bound on a fitted parameter")
@@ -387,6 +389,9 @@ def main():
         SOFT_START[k] = v
     global USE_ETA, MINIMAX
     USE_ETA, MINIMAX = a.eta, a.minimax
+    if a.obj_contact:
+        import soft_squeeze
+        soft_squeeze.OBJ_CONTACT = a.obj_contact
     for s in a.cap:
         k, v = s.split("=")
         CAP[k] = float(v)
