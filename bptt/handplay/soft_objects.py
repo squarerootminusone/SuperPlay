@@ -37,7 +37,10 @@ DEFAULTS = {
     # collide (the spokes cover it even at full travel); measured only 0.6% faster at 2,048 worlds, so it stays on
     "stressball": dict(radius=0.035, mass=0.04, core=0.012, spoke=0.016, k=150.0, c=0.5, floss=0.02,
                        travel=0.012, out=0.004, limit_tc=0.01, k_vol=20.0, armature=0.02, mu=0.8, core_hit=1, eta=0.0,
-                       limit_w=0.0, fric_d=0.0, k3=0.0, spoke_tc=0.0),
+                       limit_w=0.0, fric_d=0.0, k3=0.0, spoke_tc=0.0,
+                       swing=0.0, swing_c=0.002, swing_range=0.5),
+    # swing > 0: each spoke also swings about two tangential hinges at its base (stiffness swing N m/rad, damping
+    # swing_c, range +-swing_range rad), so the equator can bulge as the ball flattens: 36 bodies instead of 12
     # wooden spatula: handle half extents (x along the handle), mass; a rubber blade of n_blade hinged plates
     "spatula": dict(handle_x=0.11, handle_y=0.012, handle_z=0.004, mass=0.045, blade_x=0.035, blade_y=0.024,
                     blade_z=0.0025, blade_mass=0.012, n_blade=2, k_bend=0.4, c_bend=0.004, travel=0.6,
@@ -191,11 +194,19 @@ def _stressball(p, z0, sa):
         q = _quat_x_to(d)
         nm = f"soft_s{i}"
         names.append(nm)
-        spokes.append(f'<body name="{nm}" pos="{rc * d[0]:.6f} {rc * d[1]:.6f} {rc * d[2]:.6f}" '
-                      f'quat="{q[0]:.8f} {q[1]:.8f} {q[2]:.8f} {q[3]:.8f}">'
-                      f'<joint name="{nm}" axis="1 0 0" {joint}/>'
-                      f'<geom name="{nm}" type="sphere" size="{p["spoke"]}" mass="{spoke_mass:.6f}" {satt} '
-                      f'rgba="0.95 0.45 0.2 1"/></body>')
+        pos = f'pos="{rc * d[0]:.6f} {rc * d[1]:.6f} {rc * d[2]:.6f}" quat="{q[0]:.8f} {q[1]:.8f} {q[2]:.8f} {q[3]:.8f}"'
+        leaf = (f'<joint name="{nm}" axis="1 0 0" {joint}/>'
+                f'<geom name="{nm}" type="sphere" size="{p["spoke"]}" mass="{spoke_mass:.6f}" {satt} '
+                f'rgba="0.95 0.45 0.2 1"/>')
+        if p.get("swing", 0) > 0:     # two tangential swing hinges (one joint per body), then the radial slide
+            sw = (f'type="hinge" stiffness="{p["swing"]}" damping="{p["swing_c"]}" armature="{p["armature"]}" '
+                  f'range="{-p["swing_range"]} {p["swing_range"]}" limited="true"')
+            ine = f'<inertial pos="0 0 0" mass="{0.05 * spoke_mass:.6g}" diaginertia="1e-8 1e-8 1e-8"/>'
+            spokes.append(f'<body name="{nm}_wa" {pos}>{ine}<joint name="soft_wa{i}" axis="0 1 0" {sw}/>'
+                          f'<body name="{nm}_wb">{ine}<joint name="soft_wb{i}" axis="0 0 1" {sw}/>'
+                          f'<body name="{nm}">{leaf}</body></body></body>')
+        else:
+            spokes.append(f'<body name="{nm}" {pos}>{leaf}</body>')
     catt = att if p["core_hit"] else att.replace('contype="2" conaffinity="1"', 'contype="0" conaffinity="0"')
     core = (f'<geom name="obj" type="sphere" size="{p["core"]}" mass="{core_mass:.6f}" {catt} '
             f'rgba="0.95 0.45 0.2 1"/>')
