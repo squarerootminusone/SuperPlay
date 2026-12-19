@@ -9,6 +9,12 @@ Dexterous tool play and assembly with a Sharpa hand on a KUKA arm, built on
   [NablaEngine](https://github.com/squarerootminusone/NablaEngine), heavily modified for hands, tools and assembly.
 - **Simpler reward.**
 - **Heavy and deformable objects.**
+- **Hand self-contact:** the fingers can't pass through each other or the palm (Play2Perfect turns self-collision
+  off). 93 frictionless hand-hand pairs, chosen where the visible meshes overlapped in recorded episodes, and contact
+  shapes that enclose the meshes, padded 2 mm, for the object and table. On by default since 18 Dec 2026
+  (`self_pairs`, `hand_shapes`, `hand_pad`, `reset_clear` in `bptt/configs/p2p_tools.toml`). In 60 min runs it
+  costs about 15% more time per update, goals stay the same, and frames with the fingers more than 0.5 mm inside
+  each other go from about half to none.
 - **Game playing** (future).
 
 ## Layout
