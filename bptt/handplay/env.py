@@ -294,6 +294,10 @@ class HandPlay(Spec):
                               for n in scene.ARM_JOINTS], np.int32)
             fing_v = np.array([a for a in L["hand_v"] if a not in set(arm_v.tolist())], np.int32)
             assert len(arm_v) == 7 and len(fing_v) == len(L["hand_v"]) - 7
+        arm_w = None
+        if cfg.w_vel_arm_j:
+            arm_w = np.array([float(x) for x in cfg.w_vel_arm_j.split(",")], np.float32)
+            assert len(arm_w) == 7 and (arm_w >= 0).all() and cfg.w_vel_arm > 0, "task.w_vel_arm_j: 7 weights >= 0, with w_vel_arm > 0"
         fabs = np.zeros(m.nu, bool)                    # finger_action = absolute: every servo but the arm's or base's
         if cfg.finger_action == "absolute":            # and the pad's
             fabs[:] = dscale > 0
@@ -338,7 +342,7 @@ class HandPlay(Spec):
                         kp_scaled=cfg.obj_kp_reward == "scaled",
                         cache={})
         models = None if self.sizes is None else scene.sized_models(m, self.sizes, cfg.mass, cfg.inertia != "fixed")
-        self._c = dict(L=L, site0=site0.astype(np.float32), palm_normal=site_mat, lo=lo, hi=hi, dscale=dscale, fabs=fabs, arm_v=arm_v, fing_v=fing_v,
+        self._c = dict(L=L, site0=site0.astype(np.float32), palm_normal=site_mat, lo=lo, hi=hi, dscale=dscale, fabs=fabs, arm_v=arm_v, arm_w=arm_w, fing_v=fing_v,
                        pose0=pose0, qlo=qlo, qhi=qhi, fingers=fingers, kp=kp, tips=tips, rest_z=rest_z,
                        home=home, read=L["read"], pair_tip=None, sizes=self.sizes, models=models, pool=pool,
                        socket=socket)
@@ -520,7 +524,9 @@ class HandPlay(Spec):
         if c["arm_v"] is None:
             return 0.0
         sab = lambda v: jnp.sqrt(v * v + 0.05 ** 2) - 0.05
-        return (self.cfg.w_vel_arm * jnp.sum(sab(s2.qvel[:, jnp.asarray(c["arm_v"])]), -1)
+        va = sab(s2.qvel[:, jnp.asarray(c["arm_v"])])
+        arm = jnp.sum(va, -1) * self.cfg.w_vel_arm if c["arm_w"] is None else va @ jnp.asarray(c["arm_w"])
+        return (arm
                 + self.cfg.w_vel_hand * jnp.sum(sab(s2.qvel[:, jnp.asarray(c["fing_v"])]), -1))
 
     def tool_in_palm(self, env, F, s):

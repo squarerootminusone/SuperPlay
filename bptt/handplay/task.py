@@ -124,6 +124,8 @@ class HandplayConfig(BenchConfig):
                            "smoothed absolute value, quadratic below 0.05 rad/s). Play2Perfect: 0.03 (its 'action "
                            "penalty' is this speed penalty). Counted in the reward term act", min=0.0, bitwise=True)
     w_vel_hand: float = opt(0.0, "the same for the finger joints. Play2Perfect: 0.003", min=0.0, bitwise=True)
+    w_vel_arm_j: str = opt("", "seven comma-separated weights, one per arm joint 1..7, in place of w_vel_arm (which must "
+                           "then be > 0 to turn the penalty on; its value is not used)", bitwise=True)
     quat_sign: str = opt("positive", "sign of the palm's and the object's quaternions in the policy's input "
                          "(obs_set = p2p). positive: w >= 0, so all four numbers change sign when the rotation "
                          "passes 180 degrees. continuous: the object's as the simulator integrates it (as "
