@@ -39,11 +39,12 @@ E_GEL, NU = 129e3, 0.5
 R_TIP = 0.00815
 MU = {"tproll": 1.2, "stressball": 1.0, "spatula": 1.0}
 MU_SRC = {"tproll": "Liu and Howe (silicone fingertip on paper: 1 to 2, never slips below 0.89, always above 1.55)",
-          "stressball": "Sharpa model fingertip friction 1.0 (no published silicone-on-foam value found)",
+          "stressball": "Sharpa model fingertip friction 1.0 (no published silicone-on-rubber value found; the ball is a "
+                        "Dunlop squash ball since 20 Dec)",
           "spatula": "Sharpa model fingertip friction 1.0 (no published silicone-on-wood value found)"}
 # object surface radii at the pinch (principal radii; inf = flat)
-OBJ_R = {"tproll": (0.055, math.inf), "stressball": (0.035, 0.035), "spatula": (math.inf, math.inf)}
-MASS = {"tproll": 0.13, "stressball": 0.04, "spatula": 0.057}     # model masses until weighed (handplay/soft_objects.py)
+OBJ_R = {"tproll": (0.055, math.inf), "stressball": (0.020, 0.020), "spatula": (math.inf, math.inf)}
+MASS = {"tproll": 0.13, "stressball": 0.024, "spatula": 0.057}     # model masses until weighed (handplay/soft_objects.py)
 SLIP_N = (1.0, 2.0, 4.0)
 TWIST_N = (1.5, 2.0, 3.0)
 
@@ -83,6 +84,8 @@ def build(squeeze=None):
                 for s in objs[kind]["slip"] + objs[kind]["creep"]:       # keep the friction force mu * 2F
                     s["pull_N"] = round(s["pull_N"] + (old - v["mass_kg"]) * G_ACC, 5)
             objs[kind]["squeeze"] = v.get("squeeze", [])
+            if v.get("soft_params"):
+                objs[kind]["soft_params"] = v["soft_params"]
     return {
         "hand": "reference Sharpa fingertip (published values; no real hand)",
         "date": "2026-12-19", "who": "bench/reference.py",

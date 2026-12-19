@@ -171,16 +171,33 @@ def spatula_curve(depth_mm, p):
                           loop_fraction=round(loss, 4))
 
 
+# ---------------------------------------------------------------- squash ball (the stress ball's reference, 20 Dec)
+# Lewis, Arnold and Griffiths, Am. J. Phys. 79 (2011) 291: Dunlop double-yellow squash ball (40 mm, 24 g) between steel
+# plates, 23 C, first cycle discarded. Read off the raster figures (+-1 N flat, +-3 N steep).
+#   slow: Fig. 4/5, 100 mm/min (1.67 mm/s), to 20 mm; the text: 82 N at 20 mm. Energy loss 23.3% (Table I).
+#   fast: Fig. 6, 1000 mm/min (16.7 mm/s); its load leaves zero at 2 mm, so deflection here is counted from there
+#         (as the rig counts from first contact): peak 115 N at 22.2 mm. Energy loss 28.3% (Table I).
+SQUASH = {
+    100 / 60: dict(down=[(0, 0), (1, 1.0), (2.5, 7.5), (5, 18.3), (7.5, 29.8), (10, 40.7), (12.5, 50.2), (15, 59.4),
+                         (17.5, 69.6), (20, 82.5)],
+                   up=[(20, 82.5), (17.5, 62.6), (15, 50.0), (12.5, 38.7), (10, 28.4), (7.5, 18.4), (5, 9.4),
+                       (2.5, 1.7), (1.8, 0.0)]),
+    1000 / 60: dict(down=[(0, 0), (3, 13.0), (8, 38.5), (13, 60.7), (18, 84.7), (20.5, 103), (22.2, 115)],
+                    up=[(22.2, 115), (20.5, 93), (18, 65.2), (13, 35.0), (8, 14.7), (3, 0.9)]),
+}
+SQUASH_PARAMS = "radius=0.02,mass=0.024,core=0.007,spoke=0.009,travel=0.014,out=0.003,k_vol=0"   # 40 mm, 24 g
+
+
 def build():
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
     from handplay import soft_objects
     objs, notes = {}, {}
-    sq = []
-    for s in SPEEDS:
-        down, up = ball_curve(10.0, s)
-        sq.append(dict(speed_mm_s=s, down=down, up=up))
-    objs["stressball"] = {"squeeze": sq}
+    objs["stressball"] = {"mass_kg": 0.024, "soft_params": SQUASH_PARAMS, "squeeze": [
+        dict(speed_mm_s=round(v, 4), down=[list(x) for x in t["down"]], up=[list(x) for x in t["up"]])
+        for v, t in SQUASH.items()]}
+    notes["stressball"] = {"item": "Dunlop Pro double-yellow squash ball (the user's choice, 20 Dec)",
+                           "foam_ball_reference": "ball_curve() (Del Piero foam) kept in the code, not used"}
     sq = []
     for s in SPEEDS:
         down, up, info = roll_curve(12.0)
@@ -207,6 +224,9 @@ def build():
             "roll_density": "US6893535B2 Ex. 1-3 (roll bulk 11.7-13.2 cc/g)",
             "silicone_E": "Hoster et al., Polymers 18 (2026) 620, eq. 13; Gent, Rubber Chem. Technol. 31 (1958) 896",
             "silicone_loss": "Wacker ELASTOSIL R plus 4060/50 MH (rebound 62%), R 865/50 S (69%), ISO 4662",
+            "squash_ball": "Lewis, Arnold, Griffiths, Am. J. Phys. 79 (2011) 291, Figs. 4-6 and Table I; "
+                           "https://pubs.aip.org/aapt/ajp/article-pdf/79/3/291/13092444/291_1_online.pdf; World Squash "
+                           "ball specification 2015 (3.2 +- 0.4 N/mm, 40.0 mm, 24.0 g)",
         },
         "objects": objs}
 

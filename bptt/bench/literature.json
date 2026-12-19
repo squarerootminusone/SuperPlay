@@ -3,6 +3,10 @@
  "date": "2026-12-19",
  "notes": "reference curves from published measurements; no set_mm (no source); masses unchanged",
  "derived": {
+  "stressball": {
+   "item": "Dunlop Pro double-yellow squash ball (the user's choice, 20 Dec)",
+   "foam_ball_reference": "ball_curve() (Del Piero foam) kept in the code, not used"
+  },
   "tproll": {
    "K1_kPa": 4.8661,
    "K2": 3.2181,
@@ -21,134 +25,153 @@
   "roll_squeeze": "US10463204B2 col. 9-10 and Table (flat compression between plates at 60 mm/min, force at 20 and 50 mm; the model gives 150-204 N at 50 mm from the stack law and roll densities alone, so the Table's 201 N is read as the 50 mm value)",
   "roll_density": "US6893535B2 Ex. 1-3 (roll bulk 11.7-13.2 cc/g)",
   "silicone_E": "Hoster et al., Polymers 18 (2026) 620, eq. 13; Gent, Rubber Chem. Technol. 31 (1958) 896",
-  "silicone_loss": "Wacker ELASTOSIL R plus 4060/50 MH (rebound 62%), R 865/50 S (69%), ISO 4662"
+  "silicone_loss": "Wacker ELASTOSIL R plus 4060/50 MH (rebound 62%), R 865/50 S (69%), ISO 4662",
+  "squash_ball": "Lewis, Arnold, Griffiths, Am. J. Phys. 79 (2011) 291, Figs. 4-6 and Table I; https://pubs.aip.org/aapt/ajp/article-pdf/79/3/291/13092444/291_1_online.pdf; World Squash ball specification 2015 (3.2 +- 0.4 N/mm, 40.0 mm, 24.0 g)"
  },
  "objects": {
   "stressball": {
+   "mass_kg": 0.024,
+   "soft_params": "radius=0.02,mass=0.024,core=0.007,spoke=0.009,travel=0.014,out=0.003,k_vol=0",
    "squeeze": [
     {
-     "speed_mm_s": 2.0,
+     "speed_mm_s": 1.6667,
      "down": [
       [
-       0.0,
-       0.0
+       0,
+       0
       ],
       [
-       1.5,
-       0.3725
+       1,
+       1.0
       ],
       [
-       3.0,
-       1.2774
+       2.5,
+       7.5
       ],
       [
-       4.5,
-       2.2505
-      ],
-      [
-       6.0,
-       3.1949
+       5,
+       18.3
       ],
       [
        7.5,
-       4.111
+       29.8
       ],
       [
-       9.0,
-       5.0132
+       10,
+       40.7
+      ],
+      [
+       12.5,
+       50.2
+      ],
+      [
+       15,
+       59.4
+      ],
+      [
+       17.5,
+       69.6
+      ],
+      [
+       20,
+       82.5
       ]
      ],
      "up": [
       [
-       9.0,
-       2.5434
+       20,
+       82.5
+      ],
+      [
+       17.5,
+       62.6
+      ],
+      [
+       15,
+       50.0
+      ],
+      [
+       12.5,
+       38.7
+      ],
+      [
+       10,
+       28.4
       ],
       [
        7.5,
-       0.7154
+       18.4
       ],
       [
-       6.0,
-       0.4792
+       5,
+       9.4
       ],
       [
-       4.5,
-       0.2518
+       2.5,
+       1.7
       ],
       [
-       3.0,
-       0.064
-      ],
-      [
-       1.5,
-       0.0
-      ],
-      [
-       0.0,
+       1.8,
        0.0
       ]
      ]
     },
     {
-     "speed_mm_s": 10.0,
+     "speed_mm_s": 16.6667,
      "down": [
       [
-       0.0,
-       0.0
+       0,
+       0
       ],
       [
-       1.5,
-       0.396
+       3,
+       13.0
       ],
       [
-       3.0,
-       1.3579
+       8,
+       38.5
       ],
       [
-       4.5,
-       2.3923
+       13,
+       60.7
       ],
       [
-       6.0,
-       3.3962
+       18,
+       84.7
       ],
       [
-       7.5,
-       4.37
+       20.5,
+       103
       ],
       [
-       9.0,
-       5.3291
+       22.2,
+       115
       ]
      ],
      "up": [
       [
-       9.0,
-       2.7037
+       22.2,
+       115
       ],
       [
-       7.5,
-       0.7605
+       20.5,
+       93
       ],
       [
-       6.0,
-       0.5094
+       18,
+       65.2
       ],
       [
-       4.5,
-       0.2676
+       13,
+       35.0
       ],
       [
-       3.0,
-       0.0681
+       8,
+       14.7
       ],
       [
-       1.5,
-       0.0
-      ],
-      [
-       0.0,
-       0.0
+       3,
+       0.9
       ]
      ]
     }
