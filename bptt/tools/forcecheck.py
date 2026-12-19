@@ -46,7 +46,7 @@ def main():
     hx = np.where(P["cyl"][oid], P["cyl_size"][oid, 1], P["box"][oid, 0])
     hy = np.where(P["cyl"][oid], P["cyl_size"][oid, 0], P["box"][oid, 1])
     want = np.array([0.003, 0.01, 0.03], np.float32)                 # along -x: the head (at +x) is farther
-    loc = np.stack([np.stack([-(hx + w), 0 * hx, 0 * hx], -1) for w in want], 1).astype(np.float32)   # (B, 3, 3)
+    loc = np.stack([np.stack([-(hx + w), 0.3 * hy, 0 * hx], -1) for w in want], 1).astype(np.float32)   # (B, 3, 3), off axis
     pts = op[:, None, :] + jnp.einsum("bij,bkj->bki", R, jnp.asarray(loc))
     d = np.asarray(sp.surface_dist(tk, s.ts, F, pts))
     err = np.abs(d - want[None]).max()

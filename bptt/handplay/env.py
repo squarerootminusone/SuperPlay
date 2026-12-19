@@ -576,8 +576,8 @@ class HandPlay(Spec):
         sq = lambda q: jnp.sum(jnp.maximum(q, 0.0) ** 2, -1)
         box = sq(jnp.abs(p) - g("box")[:, None, :])
         cs = g("cyl_size")                                                            # radius, half length
-        rad = jnp.sqrt(p[..., 1] ** 2 + p[..., 2] ** 2 + 1e-12)
-        cyl = sq(jnp.stack([jnp.abs(p[..., 0]) - cs[:, None, 1], rad - cs[:, None, 0]], -1))
+        rr = jnp.sqrt(p[..., 1] ** 2 + p[..., 2] ** 2 + 1e-12)                       # radial, from the x axis
+        cyl = sq(jnp.stack([jnp.abs(p[..., 0]) - cs[:, None, 1], rr - cs[:, None, 0]], -1))
         hand2 = jnp.where(g("cyl")[:, None] > 0.5, cyl, box)
         ph = p - jnp.stack([g("head_x"), jnp.zeros_like(oid, F32), jnp.zeros_like(oid, F32)], -1)[:, None, :]
         head2 = jnp.where(g("head_on")[:, None] > 0.5, sq(jnp.abs(ph) - g("head")[:, None, :]), 1e6)
