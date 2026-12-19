@@ -385,8 +385,9 @@ def main():
                     "(or to check, with --no_fit) in place of soft_objects.DEFAULTS")
     ap.add_argument("--timestep", type=float, default=0.002, help="the squeeze rig's step (P2P: 1/150 s; soft springs "
                     "with k3 or eta are implicit there, as the engine's DK_SOFT_JOINT)")
-    ap.add_argument("--ball_vertex_up", action="store_true", help="the squeeze rig squeezes the stress ball along a "
-                    "spoke (an icosahedron vertex up) instead of resting it on an edge")
+    ap.add_argument("--ball_face_up", action="store_true", help="the squeeze rig rests the stress ball on an "
+                    "icosahedron face (its stable rest) instead of an edge")
+    ap.add_argument("--ball_hold", action="store_true", help="the squeeze rig holds the ball to a vertical slide")
     a = ap.parse_args()
     for s in a.start:
         k, v = s.split(":", 1)
@@ -397,7 +398,7 @@ def main():
     if a.obj_contact:
         soft_squeeze.OBJ_CONTACT = a.obj_contact
     soft_squeeze.TIMESTEP = a.timestep
-    soft_squeeze.BALL_VERTEX_UP = a.ball_vertex_up
+    soft_squeeze.BALL_FACE_UP, soft_squeeze.BALL_HOLD = a.ball_face_up, a.ball_hold
     for s in a.cap:
         k, v = s.split("=")
         CAP[k] = float(v)

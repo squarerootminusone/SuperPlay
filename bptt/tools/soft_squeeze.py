@@ -30,11 +30,11 @@ def squeeze_xml(kind, p, timestep):
         body = re.sub(r'<body name="obj" pos="[^"]*"', f'<body name="obj" pos="0 0 {p["r_out"]}" quat="{LYING}"', body, 1)
         plate = dict(size="0.12 0.12 0.005", x=0.0, top=2 * p["r_out"])
     elif kind == "stressball":
-        if BALL_VERTEX_UP:   # an icosahedron vertex on the squeeze axis: one spoke per side, then the ring of five;
-            # the ball held to the vertical (a vertex-balanced 12-spoke ball tips over in a slow squeeze, which a real
-            # round ball centred between plates does not)
-            body = re.sub(r'<body name="obj" pos="([^"]*)"', r'<body name="obj" pos="\1" quat="0.96193836 -0.27326653 0 0"',
-                          body, 1)
+        if BALL_FACE_UP:   # an icosahedron face on the squeeze axis (its stable rest): three spokes per side from
+            # first contact, the next three about 9 mm later per side
+            body = re.sub(r'<body name="obj" pos="([^"]*)"',
+                          r'<body name="obj" pos="\1" quat="0.45970084 -0.62796303 0.62796303 0"', body, 1)
+        if BALL_HOLD:      # held to a vertical slide (a real round ball centred between plates does not roll)
             body = body.replace('<freejoint name="obj"/>', '<joint name="obj_z" type="slide" axis="0 0 1"/>')
         plate = dict(size="0.12 0.12 0.005", x=0.0, top=2 * p["radius"])
     else:
@@ -93,7 +93,8 @@ def object_top(m, d, pg, x=None):
 
 
 TIMESTEP = 0.002   # --timestep (P2P's substep: 1/150 s)
-BALL_VERTEX_UP = False   # --ball_vertex_up: the stress ball squeezed along a spoke (else it rests on an edge)
+BALL_FACE_UP = False   # --ball_face_up: the stress ball rests on an icosahedron face (else on an edge, as built)
+BALL_HOLD = False      # --ball_hold: the ball on a vertical slide instead of free
 
 
 def run(kind, p, depth, speed, timestep=None, hold=1.0, gap=0.003, settle=None):
@@ -222,12 +223,14 @@ def main():
     ap.add_argument("--obj_contact", default="", help="SOLIMP[;SOLREF] of the object's contacts (P2P task.obj_solimp/solref)")
     ap.add_argument("--engine", action="store_true")
     ap.add_argument("--timestep", type=float, default=0.002, help="the rig's step (P2P: 1/150 s)")
-    ap.add_argument("--ball_vertex_up", action="store_true", help="squeeze the stress ball along a spoke")
+    ap.add_argument("--ball_face_up", action="store_true", help="the stress ball rests on a face")
+    ap.add_argument("--ball_hold", action="store_true", help="the stress ball on a vertical slide")
     a = ap.parse_args()
     from handplay import soft_objects
     over = dict(x.split(":", 1) for x in a.params)
-    global OBJ_CONTACT, SETTLE, TIMESTEP, BALL_VERTEX_UP
-    OBJ_CONTACT, SETTLE, TIMESTEP, BALL_VERTEX_UP = a.obj_contact, a.settle, a.timestep, a.ball_vertex_up
+    global OBJ_CONTACT, SETTLE, TIMESTEP, BALL_FACE_UP, BALL_HOLD
+    OBJ_CONTACT, SETTLE, TIMESTEP = a.obj_contact, a.settle, a.timestep
+    BALL_FACE_UP, BALL_HOLD = a.ball_face_up, a.ball_hold
     res = []
     for k in a.kinds:
         p = soft_objects.params(k, over.get(k, ""))
