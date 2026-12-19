@@ -149,6 +149,8 @@ class HandplayConfig(BenchConfig):
                           "rew/reward), the batch's goals per finished episode (rew/gema), the effort cost's weight "
                           "now (rew/grip_w) and the goal tolerance (rew/p2p_tol, m; -1 until the batch gives it), in their "
                           "own units; logging only", bitwise=True)
+    log_cur: bool = opt(False, "the training log gets rew/gema, rew/grip_w and rew/p2p_tol only (as log_terms, without "
+                        "the reward terms); logging only", bitwise=True)
     mass: float = opt(0.1, "cube mass, kg", bitwise=True)
     mu: float = opt(1.0, "sliding friction of table and cube", bitwise=True)
     mu_rest: float = opt(0.0, "> 0: sliding friction of everything but the fingertips (table, object, palm, other finger "
@@ -685,12 +687,12 @@ class HandEnv(BenchEnv):
         return [dmax[:, None], tip] + [x[:, None] for x in (up, prog, since, goals)]
 
     def reward(self, prev, state, action):
-        if not self.cfg.log_terms:
+        if not (self.cfg.log_terms or self.cfg.log_cur):
             return super().reward(prev, state, action)
         import jax
         r, terms = self.task.reward(state.ts, self.applied(action), prev.ts)
         mr = self.max_reward or 1.0                    # the log divides every term by it
-        info = {"reward": r, **{k: jax.lax.stop_gradient(v) for k, v in terms.items()}}
+        info = {"reward": r, **({k: jax.lax.stop_gradient(v) for k, v in terms.items()} if self.cfg.log_terms else {})}
         a, c = state.ts.aux, self.cfg
         if "gema" in a:
             g = jax.lax.stop_gradient(a["gema"])

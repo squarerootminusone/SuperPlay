@@ -8,7 +8,7 @@ ARMS=$(grep -v '^#' $C/bptt/clariden/logcheck.txt)
 UE="uenv --repo /iopsstor/scratch/cscs/wkim/.uenv-images run pytorch/v2.9.1:v2 --view=default --"
 srun --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "source $C/bptt/clariden/env-m17.sh && export DK_FP64=0 && cd \$HP_CODE &&
   CONFIG=configs/p2p_tools.toml ARMS='$ARMS' TASK_OVERRIDE=' ' PREBUILD_SCENES=none RUN=$RUN bash $C/timing/nabla_runs.sh" < /dev/null 2>&1 | grep -v skybox | tail -3
-for a in lt_on lt_off; do python3 - $RUN/$a <<'PY'
+for a in lt_off lt_cur lt_on lt_off2; do python3 - $RUN/$a <<'PY'
 import json, sys
 L = [json.loads(l) for l in open(sys.argv[1] + "/log.jsonl") if l.startswith('{"update"')]
 x = L[-1]; f = lambda v: v[-1] if isinstance(v, list) else v
