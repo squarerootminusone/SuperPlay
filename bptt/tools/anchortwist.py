@@ -57,7 +57,7 @@ def analyse(ts, ang, tq, press, mu_spin, hold, slip_w):
     return out
 
 
-def run_mujoco(a, anchor):
+def run_mujoco(a, anchor, rule="formula"):
     import mujoco
     out = []
     for press in a.press:
@@ -66,7 +66,7 @@ def run_mujoco(a, anchor):
         anc = None
         if anchor > 0:
             from anchorpyr import PyrAnchors
-            anc = PyrAnchors(anchor)
+            anc = PyrAnchors(anchor, rule=rule)
         jt = m.jnt_qposadr[m.joint("tw").id]
         ts, ang, tq = [], [], []
         for i in range(int(a.seconds / H)):
@@ -81,7 +81,7 @@ def run_mujoco(a, anchor):
                 mujoco.mj_step2(m, d)
                 anc.after(m, d)
             ts.append(t + H); ang.append(float(d.qpos[jt])); tq.append(u)
-        out.append(dict(sim="mujoco", anchor=anchor, press=press, **analyse(ts, ang, tq, press, a.mu_spin, a.hold, a.slip_w)))
+        out.append(dict(sim="mujoco", anchor=anchor, rule=rule, press=press, **analyse(ts, ang, tq, press, a.mu_spin, a.hold, a.slip_w)))
     return out
 
 
@@ -135,7 +135,7 @@ def main():
     if not a.no_mujoco:
         res += run_mujoco(a, 0.0)
         if a.mj_anchor > 0:
-            res += run_mujoco(a, a.mj_anchor)
+            res += run_mujoco(a, a.mj_anchor) + run_mujoco(a, a.mj_anchor, "force")
     for r in res:
         print("TWIST", json.dumps(r))
     json.dump(res, open(a.out, "w"), indent=1)

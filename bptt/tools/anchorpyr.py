@@ -111,7 +111,14 @@ class PyrAnchors:
                 fn = float(d.efc_force[a])
                 smax = mu[0] * max(fn, 0.0) * d.efc_R[a + 1] / kk if kk > 0 else 0.0
             s = s + h * (vt @ t)
-            if dim == 4 and not pyr:                   # elliptic condim 4: one cap on the friction vector
+            if dim == 4 and not pyr and self.rule == "force":   # the solved friction on the cone: the contact slides,
+                f = d.efc_force[a:a + 4]                            # its offsets stop growing (no formula cap)
+                on = np.sqrt((f[1] / mu[0]) ** 2 + (f[2] / mu[1]) ** 2 + (f[3] / mus) ** 2) >= (1 - 1e-3) * max(f[0], 1e-12)
+                if not on:
+                    th = th + h * jv[a + 3]
+                    s = s + h * (vt @ t)
+                s = s - h * (vt @ t)                               # (undo the unconditional update below)
+            elif dim == 4 and not pyr:                 # elliptic condim 4: one cap on the friction vector
                 th = th + h * jv[a + 3]               # (f_t / mu, f_spin / mu_spin) against f_n, the springs' forces
                 if self.cap and kk > 0:
                     ft = kk * (t @ s) / d.efc_R[a + 1:a + 3]
