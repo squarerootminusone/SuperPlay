@@ -96,7 +96,7 @@ def main():
         viol, caps = [], []
         for k in range(15):
             a = jax.random.uniform(jax.random.PRNGKey(900 + k), (N, env.action_dim), minval=-1, maxval=1)
-            a = jnp.where(fmask(env), 1.0, 0.0)                          # arm still, fingers closing hard
+            a = jnp.broadcast_to(jnp.where(fmask(env), 1.0, 0.0), (N, env.action_dim))   # arm still, fingers closing hard
             s2 = step(s, a)
             if name == "gripctrl":
                 fof, kk = tk.finger_servos()
