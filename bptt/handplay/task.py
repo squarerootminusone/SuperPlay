@@ -134,8 +134,15 @@ class HandplayConfig(BenchConfig):
                             "this; the values themselves, and so the critic's targets, are unchanged (1: the learner "
                             "as it is). Ported from the grab-play branch, where 0.1 won", min=0.0, bitwise=True)
     critic_extra: str = opt("none", "what the critic sees beyond the policy's input. objvel: the object's linear "
-                            "(m/s) and angular (0.1 rad/s) velocity, which Play2Perfect's critic also gets",
-                            choices=("none", "objvel"), bitwise=True)
+                            "(m/s) and angular (0.1 rad/s) velocity, which Play2Perfect's critic also gets. p2p: "
+                            "Play2Perfect's privileged critic signals but the last reward: the palm's linear and angular "
+                            "velocity, the object's velocity, the largest keypoint distance to the goal, each "
+                            "fingertip's distance to the object, the lifted flag (3 cm latch), the episode's progress, the time since the "
+                            "last goal and the goals so far (needs a learner whose actor takes the first part of the "
+                            "critic normaliser, NablaPO-crit)", choices=("none", "objvel", "p2p"), bitwise=True)
+    log_terms: bool = opt(False, "the training log gets each reward term (rew/<term>, over the reward's maximum like "
+                          "rew/reward), the batch's goals per finished episode (rew/gema) and the effort cost's weight "
+                          "now (rew/grip_w), both in their own units; logging only", bitwise=True)
     mass: float = opt(0.1, "cube mass, kg", bitwise=True)
     mu: float = opt(1.0, "sliding friction of table and cube", bitwise=True)
     mu_rest: float = opt(0.0, "> 0: sliding friction of everything but the fingertips (table, object, palm, other finger "
@@ -420,15 +427,16 @@ class HandEnv(BenchEnv):
 
     def __init__(self, task, cfg):
         super().__init__(task, cfg)
-        if cfg.critic_extra == "objvel":
-            # nablapo's trainer copies the critic's normaliser into the mlp actor (trainer.py: "the mlp actor reads
-            # the critic normaliser's statistics"), so a critic input wider than the actor's fails there (job 4197271)
-            raise NotImplementedError("task.critic_extra=objvel: needs a learner that keeps the actor's and the "
-                                      "critic's normalisers apart; nablapo e5ff5c1 shares them")
-            o = self.obs
-            extra = (Segment("obj_vel", 6, 1.0, 0.0, "the object's linear and angular velocity (critic only)"),)
-            self.obs = ObsLayout(o.history, o.history_len, o.goal, o.decoder_tail, o.critic + extra,
-                                 actor_norm=o.actor_norm, current=o.current)
+        self.priv_dim = {"none": 0, "objvel": 6, "p2p": 22}[cfg.critic_extra]
+        if self.priv_dim:
+            # nablapo's trainer copies the critic's normaliser into the mlp actor ("the mlp actor reads the critic
+            # normaliser's statistics"), so a critic input wider than the actor's failed there (job 4197271); the
+            # learner copy NablaPO-crit gives the actor the first part of it (the critic's own segment comes last)
+            from nablapo.core import trainer as _tr
+            if not getattr(_tr, "CRITIC_WIDER_OK", False):
+                raise NotImplementedError(f"task.critic_extra={cfg.critic_extra}: needs the learner copy NablaPO-crit "
+                                          "(NABLAPO_SRC), whose actor takes the first part of the critic normaliser")
+            assert not cfg.memory, "task.critic_extra: not with task.memory"
         self.mem_dim = 2 * cfg.memory
         if cfg.memory:
             self.obs = lstm_obs(self.obs, cfg.memory)
@@ -440,7 +448,7 @@ class HandEnv(BenchEnv):
         self.extra_dim = cfg.act_hist * self.action_dim + self.n_lag
         assert not self.n_lag or self.late, "task.obs_lag: needs task.delay_*"
         if self.extra_dim:
-            assert not cfg.memory and cfg.critic_extra == "none", "task.act_hist, obs_lag: not with task.memory or critic_extra"
+            assert not cfg.memory, "task.act_hist, obs_lag: not with task.memory"
             o = self.obs
             assert o.history_len == 1 and not o.goal and not o.current and len(o.history) == 1 and o.critic == o.history, (
                 "task.act_hist, obs_lag: written for the bench layout of one shared observation segment", o)
@@ -448,6 +456,11 @@ class HandEnv(BenchEnv):
                            "the task's observation, then the last actions (act_hist) and the delays (obs_lag)"),)
             self.obs = ObsLayout(seg, 1, (), 0, seg, actor_norm=self.obs.actor_norm)
             self.obs_dim = self.obs_dim + self.extra_dim
+        if self.priv_dim:                              # the critic's own inputs, after the shared ones
+            o = self.obs
+            extra = (Segment("privileged", self.priv_dim, 1.0, 0.0, f"task.critic_extra={cfg.critic_extra} (critic only)"),)
+            self.obs = ObsLayout(o.history, o.history_len, o.goal, o.decoder_tail, o.critic + extra,
+                                 actor_norm=o.actor_norm, current=o.current)
 
     # ---- task.memory: the actor's LSTM state travels with the environment's state (aux["mem"], zero at an episode's
     # start), so windows, replay and evaluators carry it like any other state; the policy's action is [command, new
@@ -593,7 +606,63 @@ class HandEnv(BenchEnv):
         if self.cfg.critic_extra == "none":
             return o
         ov, v = self.task.spec.consts(self.task)["L"]["obj_v"], state.ts.qvel
-        return jnp.concatenate([o, v[:, ov:ov + 3], 0.1 * v[:, ov + 3:ov + 6]], -1)
+        objv = [v[:, ov:ov + 3], 0.1 * v[:, ov + 3:ov + 6]]
+        if self.cfg.critic_extra == "objvel":
+            return jnp.concatenate([o, *objv], -1)
+        return jnp.concatenate([o, *self._palm_vel(state.ts), *objv, *self._p2p_priv(state.ts)], -1)
+
+    def _palm_vel(self, ts, h=0.005):
+        """The palm site's linear (m/s) and angular (rad/s) velocity: its pose moved along the robot's joint
+        velocities for h seconds (finite difference)."""
+        tk = self.task
+        L = tk.spec.consts(tk)["L"]
+        hq, hv = jnp.asarray(L["hand_q"]), jnp.asarray(L["hand_v"])
+        F0 = tk.frames(ts)
+        q1 = ts.qpos.at[:, hq].add(h * ts.qvel[:, hv])
+        F1 = tk.frames(ts._replace(qpos=q1))
+        p0, p1 = F0.site_xpos(L["palm_site"]), F1.site_xpos(L["palm_site"])
+        R0, R1 = F0.site_xmat(L["palm_site"]), F1.site_xmat(L["palm_site"])
+        W = jnp.einsum("bij,bkj->bik", R1 - R0, R0) / h       # dR R^T, skew-symmetric to first order
+        w = 0.5 * jnp.stack([W[:, 2, 1] - W[:, 1, 2], W[:, 0, 2] - W[:, 2, 0], W[:, 1, 0] - W[:, 0, 1]], -1)
+        return [(p1 - p0) / h, w]
+
+    def _p2p_priv(self, ts):
+        """Play2Perfect's other privileged critic inputs: the largest keypoint distance to the goal (m), each fingertip's
+        distance to the object's centre (m; theirs keep the episode's closest), the lifted latch, the episode's progress,
+        the time since the last goal over its 10 s and the goals so far over 50."""
+        tk, sp, cfg = self.task, self.task.spec, self.cfg
+        F = tk.frames(ts)
+        _, dmax, _, _ = sp.errors(tk, ts, F)
+        op = sp.obj_pose(tk, F)[0]
+        from .env import norm
+        tip = norm(sp.tips(tk, F) - op[:, None, :])
+        up = ts.aux["lifted"] if "lifted" in ts.aux else jnp.zeros_like(dmax)
+        prog = ts.t.astype(jnp.float32) / self.time_limit * jnp.ones_like(dmax)
+        if cfg.goals == "p2p":
+            since = ts.aux["since"] / round(10.0 / cfg.control_dt)
+            goals = ts.aux["goals"] / 50.0
+        else:
+            since = goals = jnp.zeros_like(dmax)
+        return [dmax[:, None], tip] + [x[:, None] for x in (up, prog, since, goals)]
+
+    def reward(self, prev, state, action):
+        if not self.cfg.log_terms:
+            return super().reward(prev, state, action)
+        import jax
+        r, terms = self.task.reward(state.ts, self.applied(action), prev.ts)
+        mr = self.max_reward or 1.0                    # the log divides every term by it
+        info = {"reward": r, **{k: jax.lax.stop_gradient(v) for k, v in terms.items()}}
+        a, c = state.ts.aux, self.cfg
+        if "gema" in a:
+            g = jax.lax.stop_gradient(a["gema"])
+            info["gema"] = g * mr
+            if c.w_grip > 0:
+                w = c.w_grip
+                if c.grip_ramp:
+                    g0, g1 = (float(x) for x in c.grip_ramp.split(","))
+                    w = w * jnp.clip((g - g0) / (g1 - g0), 0.0, 1.0)
+                info["grip_w"] = w * jnp.ones_like(g) * mr
+        return r, info
 
     def wm_ctx(self, state):
         """The cube's horizontal position and the first two columns of its rotation, in the world frame. The
