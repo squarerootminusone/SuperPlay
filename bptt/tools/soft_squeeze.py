@@ -113,13 +113,15 @@ def run(kind, p, depth, speed, timestep=None, hold=1.0, gap=0.003, settle=None):
         e_c0 = m.dof_damping[e_dof].copy()
     def step():
         if eta > 0 or k3 > 0:
-            q = d.qpos[e_qad]
-            if k3 > 0:
-                d.qfrc_applied[e_dof] = -k3 * q ** 3
+            q, v = d.qpos[e_qad].copy(), d.qvel[e_dof].copy()
+            # the engine's soft spring (DK_SOFT_JOINT): backward Euler linearized at d_p = q + h v, force -F(d_p) and
+            # h^2 k_t(d_p) in M + h D; MuJoCo's own spring -k q and the damping's extra -h k_t v are undone
+            dp = q + timestep * v
+            kt = e_k + 3 * k3 * dp ** 2
+            d.qfrc_applied[e_dof] = -(e_k * dp + k3 * dp ** 3) + e_k * q + timestep * kt * v
+            m.dof_damping[e_dof] = e_c0 + timestep * kt
             if eta > 0:
                 m.dof_frictionloss[e_dof] = e_f0 + eta * np.abs(e_k * q + k3 * q ** 3)
-            # the engine's implicit soft spring (DK_SOFT_JOINT): damping h k_t(q), k_t = k + 3 k3 q^2
-            m.dof_damping[e_dof] = e_c0 + timestep * (e_k + 3 * k3 * q ** 2)
         mujoco.mj_step(m, d)
     top0 = object_top(m, d, pg, xprobe)
     start = top0 + gap                                   # plate bottom heights: start, then down to top0 - depth
