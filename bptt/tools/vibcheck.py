@@ -113,7 +113,7 @@ def main():
         Rm = quat_R(Q[:, :, qa + 3:qa + 7]); K = np.concatenate([np.eye(3), -np.eye(3)]); K = np.concatenate([K, 0.5 * K])
         kk = r[None, :, None, None] * K[None, None]
         w = V[:, :, da + 3:da + 6]
-        vk = V[:, :, None, da:da + 3] + np.einsum("tbij,tbkj->tbki", Rm, np.cross(np.broadcast_to(w[:, :, None], kk.shape[:2] + (12, 3)), np.broadcast_to(kk, (T + 1,) + kk.shape[1:])))
+        vk = V[:, :, None, da:da + 3] + np.einsum("tbij,tbkj->tbki", Rm, np.cross(w[:, :, None, :], kk))
         dv = np.diff(vk, axis=0)
         jerk, rev = measures(dv[1:], dv[:-1])
         zz = Q[2:, :, qa + 2]; lifted = zz > Q[0, :, qa + 2][None] + 0.03
