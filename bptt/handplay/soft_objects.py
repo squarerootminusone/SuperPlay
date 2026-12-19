@@ -229,14 +229,18 @@ def stability(m, h):
     """The soft joints' fastest spring mode times the step h (MuJoCo applies joint and tendon stiffness explicitly; above
     about 2 the step blows up, and keep it under 1.5 for margin): sqrt of the largest generalized eigenvalue of
     K = diag(joint stiffness) + sum over fixed tendons of k_t c c^T against the joint-space inertia M at qpos0, both
-    restricted to the soft_* dofs. Returns (omega h, the dofs' names)."""
+    restricted to the soft_* dofs; a hardening spring (k3) counts at its tangent stiffness at the joint's farthest stop.
+    Returns (omega h, the dofs' names)."""
     import mujoco
     j = [i for i in range(m.njnt) if (m.joint(i).name or "").startswith("soft_")]
     if not j:
         return 0.0, []
     dof = [int(m.jnt_dofadr[i]) for i in j]
     pos = {d: k for k, d in enumerate(dof)}
-    K = np.diag([float(m.jnt_stiffness[i]) for i in j])
+    def k_tan(i):    # with k3 (user word 0): the tangent stiffness k + 3 k3 q^2 at the joint's farthest stop
+        k3 = float(m.jnt_user[i, 0]) if m.nuser_jnt >= 1 else 0.0
+        return float(m.jnt_stiffness[i]) + 3.0 * k3 * float(np.abs(m.jnt_range[i]).max()) ** 2
+    K = np.diag([k_tan(i) for i in j])
     for t in range(m.ntendon):
         if m.tendon_stiffness[t] <= 0:
             continue

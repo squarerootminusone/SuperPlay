@@ -383,15 +383,18 @@ def main():
                     "and the default lists)")
     ap.add_argument("--start", nargs="*", default=[], help="KIND:name=value,... the springs to start the fit from "
                     "(or to check, with --no_fit) in place of soft_objects.DEFAULTS")
+    ap.add_argument("--timestep", type=float, default=0.002, help="the squeeze rig's step (P2P: 1/150 s; soft springs "
+                    "with k3 or eta are implicit there, as the engine's DK_SOFT_JOINT)")
     a = ap.parse_args()
     for s in a.start:
         k, v = s.split(":", 1)
         SOFT_START[k] = v
     global USE_ETA, MINIMAX
     USE_ETA, MINIMAX = a.eta, a.minimax
+    import soft_squeeze
     if a.obj_contact:
-        import soft_squeeze
         soft_squeeze.OBJ_CONTACT = a.obj_contact
+    soft_squeeze.TIMESTEP = a.timestep
     for s in a.cap:
         k, v = s.split("=")
         CAP[k] = float(v)

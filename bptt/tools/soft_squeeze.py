@@ -86,10 +86,14 @@ def object_top(m, d, pg, x=None):
     return z
 
 
-def run(kind, p, depth, speed, timestep=0.002, hold=1.0, gap=0.003, settle=None):
+TIMESTEP = 0.002   # --timestep (P2P's substep: 1/150 s)
+
+
+def run(kind, p, depth, speed, timestep=None, hold=1.0, gap=0.003, settle=None):
     """Press to depth past first contact at speed, hold, release, rest. Deflection is plate travel past the point
     where the contact force first exceeds 0.02 N."""
     import mujoco
+    timestep = TIMESTEP if timestep is None else timestep
     xml, bottom0 = squeeze_xml(kind, p, timestep)
     m = mujoco.MjModel.from_xml_string(xml)
     d = mujoco.MjData(m)
@@ -106,6 +110,7 @@ def run(kind, p, depth, speed, timestep=0.002, hold=1.0, gap=0.003, settle=None)
         e_qad = np.array([m.jnt_qposadr[j] for j in sj])
         e_k = np.array([m.jnt_stiffness[j] for j in sj])
         e_f0 = m.dof_frictionloss[e_dof].copy()
+        e_c0 = m.dof_damping[e_dof].copy()
     def step():
         if eta > 0 or k3 > 0:
             q = d.qpos[e_qad]
@@ -113,6 +118,8 @@ def run(kind, p, depth, speed, timestep=0.002, hold=1.0, gap=0.003, settle=None)
                 d.qfrc_applied[e_dof] = -k3 * q ** 3
             if eta > 0:
                 m.dof_frictionloss[e_dof] = e_f0 + eta * np.abs(e_k * q + k3 * q ** 3)
+            # the engine's implicit soft spring (DK_SOFT_JOINT): damping h k_t(q), k_t = k + 3 k3 q^2
+            m.dof_damping[e_dof] = e_c0 + timestep * (e_k + 3 * k3 * q ** 2)
         mujoco.mj_step(m, d)
     top0 = object_top(m, d, pg, xprobe)
     start = top0 + gap                                   # plate bottom heights: start, then down to top0 - depth
@@ -203,11 +210,12 @@ def main():
     ap.add_argument("--settle", type=float, default=5.0, help="s the object rests before the press")
     ap.add_argument("--obj_contact", default="", help="SOLIMP[;SOLREF] of the object's contacts (P2P task.obj_solimp/solref)")
     ap.add_argument("--engine", action="store_true")
+    ap.add_argument("--timestep", type=float, default=0.002, help="the rig's step (P2P: 1/150 s)")
     a = ap.parse_args()
     from handplay import soft_objects
     over = dict(x.split(":", 1) for x in a.params)
-    global OBJ_CONTACT, SETTLE
-    OBJ_CONTACT, SETTLE = a.obj_contact, a.settle
+    global OBJ_CONTACT, SETTLE, TIMESTEP
+    OBJ_CONTACT, SETTLE, TIMESTEP = a.obj_contact, a.settle, a.timestep
     res = []
     for k in a.kinds:
         p = soft_objects.params(k, over.get(k, ""))
