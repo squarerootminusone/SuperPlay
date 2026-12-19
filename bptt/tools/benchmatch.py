@@ -35,6 +35,7 @@ MU_KEY = {"tproll": "mu", "stressball": "mu", "spatula": "mu_blade"}
 # the fingers of the slip and twist rigs get the Sharpa fingertip's contact softness (assets/sharpa_left_hand.xml, class
 # sharpa_collision); the object keeps MuJoCo's default, as the P2P objects do, and MuJoCo mixes the two
 TIP_SOL = ' solref="0.005 1" solimp="0.5 0.99 0.0001"'
+SPIN_F0 = 0.0   # --spin_fn: the torsional friction's reference load (N): mu_spin x cbrt(f_n / SPIN_F0)
 SPIN_KAPPA = 0.0   # --spin_kappa: the spin spring per newton of normal force (m/rad), fitted from the twist stiffness
 TOL = dict(slip=0.05, twist=0.15, force=0.15, loop=0.25, set=0.25, creep_mm_s=0.1)
 
@@ -57,6 +58,7 @@ def sim_twist(mu, mu_spin, presses, anchor):
     import anchortwist
     anchortwist.TIP_SOL = TIP_SOL
     anchortwist.SPIN_KAPPA = SPIN_KAPPA
+    anchortwist.SPIN_F0 = SPIN_F0
     a = SimpleNamespace(press=list(presses), mu=mu, mu_spin=mu_spin, rate=0.01, t0=0.5, hold=2.0, slip_w=0.01)
     a.rate = max(2 * mu_spin * max(presses) / 4.0, 1e-4)      # the limit reached in about 4 s
     a.seconds = a.hold + 1.5 * 2 * mu_spin * max(presses) / a.rate
@@ -207,7 +209,12 @@ def run(bench, objects, do_fit, iters, anchor_default, spin_mode=False):
         # largest (a soft fingertip's patch grows with load, so the bench's ratio does too)
         mu_spin = float(2 * min(ms_) * max(ms_) / (min(ms_) + max(ms_))) if twist else None
         fit["mu_spin"] = mu_spin
-        global SPIN_KAPPA
+        global SPIN_KAPPA, SPIN_F0
+        if spin_mode and twist:   # load-dependent torsion: mu_spin at the median pinch, scaled by cbrt(f_n / f0)
+            SPIN_F0 = float(np.median([t["press_N"] for t in twist]))
+            mu_spin = float(np.median([t["slip_torque_Nm"] / (2 * t["press_N"]) / np.cbrt(t["press_N"] / SPIN_F0)
+                                       for t in twist]))
+            fit["mu_spin"], fit["spin_f0_N"] = mu_spin, SPIN_F0
         if spin_mode and twist and any(t.get("stiffness_Nm_rad") for t in twist):
             # the twist stiffness per newton of pinch: two fingers in parallel, each kappa x its normal force
             SPIN_KAPPA = float(np.median([t["stiffness_Nm_rad"] / (2 * t["press_N"]) for t in twist
