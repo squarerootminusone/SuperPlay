@@ -62,20 +62,20 @@ def main():
     out["capsule_rows"] = int(P["cyl"][oid].sum()) if cfg.obj_capsule else 0
     err = np.abs(d - exp).max()
     out["surf_err_mm"] = round(float(err) * 1e3, 3); ok &= err < 5e-4
-    tipd = np.asarray(sp.surface_dist(tk, s.ts, F, sp.tips(tk, F), cfg.reach_tip_r))
-    tc = np.asarray(s.ts.aux["tipc"]) > 0
-    out["touch_tip_dist_mm"] = [round(float(np.percentile(tipd[tc], p)) * 1e3, 2) for p in (50, 90)] if tc.any() else None
-    out["touch_tips"] = int(tc.sum())
-    m = tk.original
-    out["tip_geoms"] = {m.body(tb).name: [(int(m.geom_type[g]), [round(float(x), 4) for x in m.geom_size[g]],
-                                            [round(float(x), 4) for x in m.geom_pos[g]]) for g in range(m.ngeom)
-                                           if m.geom_bodyid[g] == tb and m.geom_contype[g] + m.geom_conaffinity[g] > 0]
-                        for tb in c["L"]["tip_bodies"]}
-    out["tip_offset"] = np.asarray(c["L"]["tip_offset"]).round(4).tolist()
-    raw = np.asarray(sp.surface_dist(tk, s.ts, F, sp.tips(tk, F)))
-    out["touch_tip_raw_mm"] = [round(float(np.percentile(raw[tc], p)) * 1e3, 2) for p in (5, 50, 90, 99)] if tc.any() else None
-    out["free_tip_raw_mm"] = [round(float(np.percentile(raw[~tc], p)) * 1e3, 2) for p in (5, 50)]
-    ok &= tc.any() and np.percentile(tipd[tc], 90) < 0.005
+    # touching fingertips' capsule gaps over a rollout with the fingers closing (arm still): about 0
+    s = env.batch_reset(jax.random.PRNGKey(5), N)
+    step = jax.jit(env.batch_step)
+    gaps = jax.jit(lambda st: sp.tip_gaps(tk, st, tk.frames(st)))
+    fm = fmask(env); tg, fg = [], []
+    for k in range(40):
+        a = jax.random.uniform(jax.random.PRNGKey(500 + k), (N, env.action_dim), minval=-1, maxval=1)
+        s = step(s, jnp.where(fm, jnp.abs(a), 0.0))
+        gp = np.asarray(gaps(s.ts)); tc = np.asarray(s.ts.aux["tipc"]) > 0
+        tg.append(gp[tc]); fg.append(gp[~tc])
+    tg, fg = np.concatenate(tg), np.concatenate(fg)
+    out["touch_gap_mm"] = [round(float(np.percentile(tg, p)) * 1e3, 2) for p in (50, 90, 99)] if tg.size else None
+    out["touch_n"] = int(tg.size); out["free_gap_mm_p50"] = round(float(np.median(fg)) * 1e3, 2)
+    ok &= tg.size > 20 and np.percentile(tg, 90) < 0.002
     # 2. w_ftrack
     cfg, env = build(["task.w_ftrack=1.0", "task.ftrack_e=0.1"])
     tk = env.task

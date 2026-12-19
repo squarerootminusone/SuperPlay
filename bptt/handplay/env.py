@@ -564,6 +564,35 @@ class HandPlay(Spec):
                  "vib_n": s2.aux["vib_n"] + 1.0}
         return a
 
+    def tip_caps(self, env):
+        """Per fingertip body (L["tip_bodies"] order): (3, 3) points along its collision capsule's axis (both ends of the
+        segment and its middle) in the body's frame, and the capsule's radius (5,)."""
+        c = self.consts(env)
+        if c.get("_tipcap") is None:
+            import mujoco
+            m = env.original
+            offs, rads = [], []
+            for tb in c["L"]["tip_bodies"]:
+                gs = [g for g in range(m.ngeom) if m.geom_bodyid[g] == tb and m.geom_contype[g] + m.geom_conaffinity[g] > 0]
+                assert len(gs) == 1 and m.geom_type[gs[0]] == mujoco.mjtGeom.mjGEOM_CAPSULE, ("tip_caps", tb, gs)
+                g = gs[0]
+                Rg = np.zeros(9); mujoco.mju_quat2Mat(Rg, m.geom_quat[g])
+                ax = Rg.reshape(3, 3)[:, 2] * m.geom_size[g, 1]
+                offs.append(np.stack([m.geom_pos[g] - ax, m.geom_pos[g], m.geom_pos[g] + ax]))
+                rads.append(m.geom_size[g, 0])
+            c["_tipcap"] = (np.asarray(offs, np.float32), np.asarray(rads, np.float32))
+        return c["_tipcap"]
+
+    def tip_gaps(self, env, s, F):
+        """(B, 5) gap (m) between each fingertip's collision capsule and the tool's surface (0 touching or inside),
+        from three points on the capsule's axis (the nearest of them, less its radius)."""
+        c = self.consts(env)
+        off, rad = self.tip_caps(env)
+        b = np.asarray(c["L"]["tip_bodies"])
+        pts = F.xpos[:, b][:, :, None, :] + jnp.einsum("bkij,kpj->bkpi", F.xmat[:, b], jnp.asarray(off))   # (B, 5, 3, 3)
+        d = self.surface_dist(env, s, F, pts.reshape(pts.shape[0], 15, 3), jnp.repeat(jnp.asarray(rad), 3))
+        return jnp.min(d.reshape(-1, 5, 3), -1)
+
     def surface_dist(self, env, s, F, pts, rad=0.0):
         """(B, P) distance (m) of world points pts (B, P, 3) to the tool's surface: its handle (cuboid, or cylinder along
         x) and head (cuboid centred head_x along x), less rad (P,) (a sphere's radius around each point), 0 on or
@@ -931,10 +960,8 @@ class HandPlay(Spec):
         cfg, c = self.cfg, self.consts(env)
         op, _ = self.obj_pose(env, F)
         palm = F.site_xpos(c["L"]["palm_site"])
-        if cfg.reach_to == "surface":
-            sd = self.surface_dist(env, s2, F, jnp.concatenate([self.tips(env, F), palm[:, None, :]], 1),
-                                   jnp.asarray([cfg.reach_tip_r] * 5 + [0.0], F32))
-            d_reach = jnp.sum(sd, -1) / 6.0
+        if cfg.reach_to == "surface":                  # fingertip capsules' and the palm point's gap to the surface
+            d_reach = (jnp.sum(self.tip_gaps(env, s2, F), -1) + self.surface_dist(env, s2, F, palm[:, None, :])[:, 0]) / 6.0
         else:
             d_tips = norm(self.tips(env, F) - op[:, None, :])
             d_reach = (jnp.sum(d_tips, -1) + norm(palm - op)) / 6.0
