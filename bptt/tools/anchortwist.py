@@ -47,9 +47,14 @@ def analyse(ts, ang, tq, press, mu_spin, hold, slip_w):
     w = np.gradient(ang, H)
     hm = (ts > hold / 2) & (ts <= hold)
     creep = float(np.mean(w[hm]))
-    after = np.nonzero((ts > hold) & (w > slip_w))[0]
     limit = 2 * mu_spin * press
-    out = dict(twist_creep_rad_s=round(creep, 6))
+    tq = np.asarray(tq)
+    early = (ts > hold) & (tq >= tq[0] + 0.05 * limit) & (tq <= tq[0] + 0.15 * limit)
+    w_el = float(np.median(w[early])) if early.any() else 0.0   # the turn rate while the spin spring winds up elastically
+    thr = max(slip_w, 5 * w_el)
+    after = np.nonzero((ts > hold) & (tq > tq[0] + 0.15 * limit) & (w > thr))[0]
+    out = dict(twist_creep_rad_s=round(creep, 6), elastic_rad_s=round(w_el, 5),
+               twist_stiffness=round(float(np.gradient(tq, H)[early].mean() / w_el), 5) if w_el > 0 else None)
     if len(after):
         out.update(slip_over_limit=round(tq[after[0]] / limit, 4), slip_torque=round(float(tq[after[0]]), 5))
     else:
