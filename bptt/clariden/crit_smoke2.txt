@@ -1,0 +1,6 @@
+# smoke 2 (debug, 4 min): the privileged critic after XLA's compile failure in smoke 1 (job 4232441): palm velocity by
+# forward mode; with and without the cbw XLA flags; with and without the gradient through the privileged inputs
+0 c_sm2_cbw nm run.seed=0|learner.num_envs=1024|task.critic_extra=p2p|task.log_terms=true|run.updates=1000000|eval.every=200|run.ckpt_every=200|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 4
+1 c_sm2_nocbw nm run.seed=0|learner.num_envs=1024|task.critic_extra=p2p|task.log_terms=true|run.updates=1000000|eval.every=200|run.ckpt_every=200|learner.window.remat=true|task.remat_names=true bench 4
+2 c_sm2_sg_cbw nm run.seed=0|learner.num_envs=1024|task.critic_extra=p2p|task.critic_priv_sg=true|task.log_terms=true|run.updates=1000000|eval.every=200|run.ckpt_every=200|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 4
+3 c_sm2_sg_nocbw nm run.seed=0|learner.num_envs=1024|task.critic_extra=p2p|task.critic_priv_sg=true|task.log_terms=true|run.updates=1000000|eval.every=200|run.ckpt_every=200|learner.window.remat=true|task.remat_names=true bench 4

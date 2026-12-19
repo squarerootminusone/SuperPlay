@@ -142,6 +142,9 @@ class HandplayConfig(BenchConfig):
                             "fingertip's distance to the object, the lifted flag (3 cm latch), the episode's progress, the time since the "
                             "last goal and the goals so far (needs a learner whose actor takes the first part of the "
                             "critic normaliser, NablaPO-crit)", choices=("none", "objvel", "p2p"), bitwise=True)
+    critic_priv_sg: bool = opt(False, "task.critic_extra=p2p: no gradient through the critic's privileged inputs (the "
+                               "actor's gradient through the value then reaches the state by the shared inputs only; "
+                               "Play2Perfect's PPO has none at all)", bitwise=True)
     log_terms: bool = opt(False, "the training log gets each reward term (rew/<term>, over the reward's maximum like "
                           "rew/reward), the batch's goals per finished episode (rew/gema) and the effort cost's weight "
                           "now (rew/grip_w), both in their own units; logging only", bitwise=True)
@@ -611,22 +614,26 @@ class HandEnv(BenchEnv):
         objv = [v[:, ov:ov + 3], 0.1 * v[:, ov + 3:ov + 6]]
         if self.cfg.critic_extra == "objvel":
             return jnp.concatenate([o, *objv], -1)
-        return jnp.concatenate([o, *self._palm_vel(state.ts), *objv, *self._p2p_priv(state.ts)], -1)
+        priv = jnp.concatenate([*self._palm_vel(state.ts), *objv, *self._p2p_priv(state.ts)], -1)
+        if self.cfg.critic_priv_sg:
+            import jax
+            priv = jax.lax.stop_gradient(priv)
+        return jnp.concatenate([o, priv], -1)
 
-    def _palm_vel(self, ts, h=0.005):
-        """The palm site's linear (m/s) and angular (rad/s) velocity: its pose moved along the robot's joint
-        velocities for h seconds (finite difference)."""
+    def _palm_vel(self, ts):
+        """The palm site's linear (m/s) and angular (rad/s) velocity: forward kinematics differentiated (forward mode)
+        along the robot's joint velocities."""
+        import jax
         tk = self.task
         L = tk.spec.consts(tk)["L"]
-        hq, hv = jnp.asarray(L["hand_q"]), jnp.asarray(L["hand_v"])
-        F0 = tk.frames(ts)
-        q1 = ts.qpos.at[:, hq].add(h * ts.qvel[:, hv])
-        F1 = tk.frames(ts._replace(qpos=q1))
-        p0, p1 = F0.site_xpos(L["palm_site"]), F1.site_xpos(L["palm_site"])
-        R0, R1 = F0.site_xmat(L["palm_site"]), F1.site_xmat(L["palm_site"])
-        W = jnp.einsum("bij,bkj->bik", R1 - R0, R0) / h       # dR R^T, skew-symmetric to first order
-        w = 0.5 * jnp.stack([W[:, 2, 1] - W[:, 1, 2], W[:, 0, 2] - W[:, 2, 0], W[:, 1, 0] - W[:, 0, 1]], -1)
-        return [(p1 - p0) / h, w]
+        hq, hv, site = jnp.asarray(L["hand_q"]), jnp.asarray(L["hand_v"]), L["palm_site"]
+
+        def pose(qh):
+            F = tk.frames(ts._replace(qpos=ts.qpos.at[:, hq].set(qh)))
+            return F.site_xpos(site), F.site_xmat(site)
+        (_, R), (v, dR) = jax.jvp(pose, (ts.qpos[:, hq],), (ts.qvel[:, hv],))
+        W = jnp.einsum("bij,bkj->bik", dR, R)                 # dR R^T: the angular velocity's cross-product matrix
+        return [v, jnp.stack([W[:, 2, 1], W[:, 0, 2], W[:, 1, 0]], -1)]
 
     def _p2p_priv(self, ts):
         """Play2Perfect's other privileged critic inputs: the largest keypoint distance to the goal (m), each fingertip's
