@@ -76,6 +76,8 @@ def main():
     ap.add_argument("--noslip", type=int, default=0, help="task.noslip (MuJoCo's noslip_iterations, both simulators)")
     ap.add_argument("--noslip_tol", type=float, default=-1.0, help="task.noslip_tol (0: every sweep, converged)")
     ap.add_argument("--noslip_pairs", default="", choices=("", "objects"), help="task.noslip_pairs")
+    ap.add_argument("--probe", default="", help="WORLD:STEP: that world's step substep by substep, engine against "
+                    "MuJoCo C (each substep from MuJoCo's state), with MuJoCo's contact forces")
     ap.add_argument("--obj_condim", type=int, default=3, help="task.obj_condim (4: torsional friction on the tool)")
     ap.add_argument("--obj_torsion", type=float, default=0.005, help="task.obj_torsion, m")
     ap.add_argument("--torsion_on", default="obj", choices=("obj", "tips"), help="task.torsion_on")
@@ -232,6 +234,11 @@ def main():
     ckw = {} if a.clamp_kv < 0 else {"clamp_kv": a.clamp_kv}
 
     @jax.jit
+    def eng1(qq, vv, uu):   # one substep (--probe)
+        q1, v1, _w = tk._ffi.step(qq, vv, warm0, uu, fr, com, iterations=a.iters, substeps=1, **ckw)
+        return q1, v1
+
+    @jax.jit
     def eng(qq, vv, uu):
         q1, v1, _w, ctab = tk._ffi.step(qq, vv, warm0, uu, fr, com, iterations=a.iters, substeps=n_sub, contacts=True, **ckw)
         con = tk._ffi.contact_table(ctab)
@@ -349,6 +356,34 @@ def main():
                 for _ in range(n_sub):
                     mujoco.mj_step(ms_t[i], dt_)
                 q1t[i] = dt_.qpos
+        if a.probe and t == int(a.probe.split(":")[1]):   # one world, substep by substep, engine against MuJoCo C
+            W = int(a.probe.split(":")[0])
+            qs, vs = jnp.asarray(q, RD), jnp.asarray(v, RD)
+            dpr = mujoco.MjData(ms[W])
+            dpr.qpos[:], dpr.qvel[:], dpr.ctrl[:] = q[W], v[W], tgt[W]
+            dpr.qacc_warmstart[:] = 0.0
+            for k in range(n_sub):
+                qs, vs = eng1(qs, vs, jnp.asarray(tgt, RD))
+                mujoco.mj_step(ms[W], dpr)
+                mujoco.mj_forward(ms[W], dpr)
+                qe_, ve_ = np.asarray(qs, np.float64)[W], np.asarray(vs, np.float64)[W]
+                cons = []
+                for j in range(dpr.ncon):
+                    cc = dpr.contact[j]
+                    f6 = np.zeros(6)
+                    mujoco.mj_contactForce(ms[W], dpr, j, f6)
+                    cons.append([ms[W].geom(cc.geom[0]).name, ms[W].geom(cc.geom[1]).name, round(float(cc.dist), 7),
+                                 [round(x, 5) for x in f6[:3]]])
+                print("PROBE", json.dumps(dict(world=W, step=t, substep=k,
+                      obj_pos_engine=qe_[oq:oq + 3].round(7).tolist(), obj_pos_mujoco=dpr.qpos[oq:oq + 3].round(7).tolist(),
+                      obj_vel_engine=ve_[ov:ov + 6].round(5).tolist(), obj_vel_mujoco=dpr.qvel[ov:ov + 6].round(5).tolist(),
+                      hand_err=float(np.abs(qe_[hand_q] - dpr.qpos[hand_q]).max()),
+                      mujoco_contacts=cons, mujoco_iters=int(dpr.solver_niter[0]))), flush=True)
+                qs, vs = jnp.asarray(np.tile(dpr.qpos, (B, 1)), RD), jnp.asarray(np.tile(dpr.qvel, (B, 1)), RD)
+                if k == 0:
+                    pass
+            print("PROBE_START", json.dumps(dict(q=q[W].round(9).tolist(), v=v[W].round(9).tolist(),
+                                                 u=tgt[W].round(9).tolist())), flush=True)
         qe, qm = q1e[:, oq + 3:oq + 7], q1m[:, oq + 3:oq + 7]
         ang = 2 * np.arccos(np.clip(np.abs(np.sum(qe * qm, -1)), 0, 1))
         rec = dict(fpos=np.abs(q1f[:, oq:oq + 3] - q1m[:, oq:oq + 3]).max(-1),
