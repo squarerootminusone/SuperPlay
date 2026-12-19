@@ -132,13 +132,13 @@ def run(kind, p, depth, speed, timestep=0.002, hold=1.0, gap=0.003):
                 if z_on is not None and z_on - bot >= depth:
                     b_hold = b
                     break
-        if ph == "down" and b_hold is None:
-            b_hold = b
             if ph == "hold" and k == int(round(dur / timestep)) - 1:   # the soft joints and contacts at the deepest point
                 js = {m.joint(j).name: round(float(d.qpos[m.jnt_qposadr[j]]), 4) for j in range(m.njnt)
                       if m.joint(j).name.startswith("soft_")}
                 cs = sorted({"/".join(sorted((m.geom(int(d.contact[i].geom1)).name, m.geom(int(d.contact[i].geom2)).name)))
                              for i in range(d.ncon)})
+        if ph == "down" and b_hold is None:
+            b_hold = b
     top1 = object_top(m, d, pg, xprobe)
     ph = np.array([r[0] for r in rows])
     bot = np.array([r[1] for r in rows])
