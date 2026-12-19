@@ -15,7 +15,7 @@ import numpy as np
 
 
 LYING = "0.70710678 0 0.70710678 0"
-SETTLE = 1.0           # s the object rests before the press (it must be still: soft_squeeze reports still_m_s)
+SETTLE = 5.0           # s the object rests before the press (it must be still: soft_squeeze reports still_m_s)
 OBJ_CONTACT = ""        # "SOLIMP[;SOLREF]" of the object's contacts, as P2P's task.obj_solimp / task.obj_solref
 
 
@@ -200,7 +200,7 @@ def main():
     ap.add_argument("--depth", type=float, default=0.015)
     ap.add_argument("--speed", type=float, default=0.01)
     ap.add_argument("--params", nargs="*", default=[], help="kind:name=value,... overrides")
-    ap.add_argument("--settle", type=float, default=1.0, help="s the object rests before the press")
+    ap.add_argument("--settle", type=float, default=5.0, help="s the object rests before the press")
     ap.add_argument("--obj_contact", default="", help="SOLIMP[;SOLREF] of the object's contacts (P2P task.obj_solimp/solref)")
     ap.add_argument("--engine", action="store_true")
     a = ap.parse_args()
