@@ -378,6 +378,21 @@ def main():
                 qa_m = dpr.qacc.copy()
                 qa_e = np.asarray(ws, np.float64)[W][:ms[W].nv]
                 c_m, c_e = objective(ms[W], dpr, qa_m), objective(ms[W], dpr, qa_e)
+                alt = {}
+                o0 = (ms[W].opt.solver, ms[W].opt.iterations, ms[W].opt.ls_iterations, ms[W].opt.ls_tolerance)
+                for nm_, sv, it_, lsi, lst in (("newton_ls200", mujoco.mjtSolver.mjSOL_NEWTON, 1000, 200, 1e-8),
+                                               ("cg_5000", mujoco.mjtSolver.mjSOL_CG, 5000, 200, 1e-8)):
+                    ms[W].opt.solver, ms[W].opt.iterations, ms[W].opt.ls_iterations, ms[W].opt.ls_tolerance = sv, it_, lsi, lst
+                    dalt = mujoco.MjData(ms[W])
+                    dalt.qpos[:], dalt.qvel[:], dalt.ctrl[:] = dpr.qpos, dpr.qvel, dpr.ctrl
+                    dalt.act[:] = dpr.act
+                    dalt.qacc_warmstart[:] = 0.0
+                    mujoco.mj_forward(ms[W], dalt)
+                    alt[nm_] = dict(cost=objective(ms[W], dalt, dalt.qacc.copy()), niter=int(dalt.solver_niter[0]),
+                                    dq_engine=float(np.abs(dalt.qacc - qa_e).max()))
+                ms[W].opt.solver, ms[W].opt.iterations, ms[W].opt.ls_iterations, ms[W].opt.ls_tolerance = o0
+                print("PROBE_ALT", json.dumps(dict(substep=k, mujoco_default_niter=int(dpr.solver_niter[0]), **alt)), flush=True)
+                mujoco.mj_forward(ms[W], dpr)
                 print("PROBE_COST", json.dumps(dict(substep=k, cost_mujoco=c_m, cost_engine=c_e,
                                                     qacc_maxdiff=float(np.abs(qa_m - qa_e).max()),
                                                     nefc=int(dpr.nefc), efc_type=[int(x) for x in dpr.efc_type],
