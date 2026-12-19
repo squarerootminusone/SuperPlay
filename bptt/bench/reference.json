@@ -1,0 +1,166 @@
+{
+ "hand": "reference Sharpa fingertip (published values; no real hand)",
+ "date": "2026-12-19",
+ "who": "bench/reference.py",
+ "notes": "pull_N = 2 mu F - m g (a two-finger pinch lifting against gravity); creep is held at half the slip load; twist: both fingers",
+ "sources": {
+  "mu": {
+   "tproll": "Liu and Howe (silicone fingertip on paper: 1 to 2, never slips below 0.89, always above 1.55)",
+   "stressball": "Sharpa model fingertip friction 1.0 (no published silicone-on-foam value found)",
+   "spatula": "Sharpa model fingertip friction 1.0 (no published silicone-on-wood value found)"
+  },
+  "gel_E_Pa": "129e3, GelSight Mini gel by spherical indentation (arXiv 2509.11385)",
+  "nu": "0.5 (silicone, nearly incompressible)",
+  "tip_radius_m": "0.00815, Sharpa model left_index_DP_c",
+  "patch": "Hertz a = (3 F R / 4 E*)^(1/3)",
+  "spin_slip_torque": "(3 pi/16) mu F a per finger (Johnson 1985 sec. 7.4; Xydas and Kao, IJRR 1999)",
+  "twist_stiffness": "(16/3) G a^3 per finger (Lubkin 1951; Johnson 1985 sec. 7.4)",
+  "limits": "thin gel on a rigid core shrinks a near the layer thickness; mu varies about +-0.2 per stroke (Liu and Howe); a foam object enlarges a"
+ },
+ "objects": {
+  "tproll": {
+   "mass_kg": 0.13,
+   "slip": [
+    {
+     "press_N": 1.0,
+     "pull_N": 1.1247
+    },
+    {
+     "press_N": 2.0,
+     "pull_N": 3.5247
+    },
+    {
+     "press_N": 4.0,
+     "pull_N": 8.3247
+    }
+   ],
+   "creep": [
+    {
+     "press_N": 2.0,
+     "pull_N": 1.1247,
+     "slide_mm": 0.0,
+     "seconds": 10
+    }
+   ],
+   "twist": [
+    {
+     "press_N": 1.5,
+     "slip_torque_Nm": 0.0077991,
+     "stiffness_Nm_rad": 0.0228178,
+     "patch_radius_mm": 3.678
+    },
+    {
+     "press_N": 2.0,
+     "slip_torque_Nm": 0.0114454,
+     "stiffness_Nm_rad": 0.0304237,
+     "patch_radius_mm": 4.048
+    },
+    {
+     "press_N": 3.0,
+     "slip_torque_Nm": 0.0196526,
+     "stiffness_Nm_rad": 0.0456356,
+     "patch_radius_mm": 4.634
+    }
+   ],
+   "squeeze": [],
+   "mu_source": "Liu and Howe (silicone fingertip on paper: 1 to 2, never slips below 0.89, always above 1.55)",
+   "relative_radius_mm": 7.606
+  },
+  "stressball": {
+   "mass_kg": 0.04,
+   "slip": [
+    {
+     "press_N": 1.0,
+     "pull_N": 1.6076
+    },
+    {
+     "press_N": 2.0,
+     "pull_N": 3.6076
+    },
+    {
+     "press_N": 4.0,
+     "pull_N": 7.6076
+    }
+   ],
+   "creep": [
+    {
+     "press_N": 2.0,
+     "pull_N": 1.6076,
+     "slide_mm": 0.0,
+     "seconds": 10
+    }
+   ],
+   "twist": [
+    {
+     "press_N": 1.5,
+     "slip_torque_Nm": 0.0062024,
+     "stiffness_Nm_rad": 0.019832,
+     "patch_radius_mm": 3.51
+    },
+    {
+     "press_N": 2.0,
+     "slip_torque_Nm": 0.0091022,
+     "stiffness_Nm_rad": 0.0264426,
+     "patch_radius_mm": 3.863
+    },
+    {
+     "press_N": 3.0,
+     "slip_torque_Nm": 0.0156292,
+     "stiffness_Nm_rad": 0.039664,
+     "patch_radius_mm": 4.422
+    }
+   ],
+   "squeeze": [],
+   "mu_source": "Sharpa model fingertip friction 1.0 (no published silicone-on-foam value found)",
+   "relative_radius_mm": 6.611
+  },
+  "spatula": {
+   "mass_kg": 0.057,
+   "slip": [
+    {
+     "press_N": 1.0,
+     "pull_N": 1.44083
+    },
+    {
+     "press_N": 2.0,
+     "pull_N": 3.44083
+    },
+    {
+     "press_N": 4.0,
+     "pull_N": 7.44083
+    }
+   ],
+   "creep": [
+    {
+     "press_N": 2.0,
+     "pull_N": 1.44083,
+     "slide_mm": 0.0,
+     "seconds": 10
+    }
+   ],
+   "twist": [
+    {
+     "press_N": 1.5,
+     "slip_torque_Nm": 0.0066507,
+     "stiffness_Nm_rad": 0.02445,
+     "patch_radius_mm": 3.764
+    },
+    {
+     "press_N": 2.0,
+     "slip_torque_Nm": 0.00976,
+     "stiffness_Nm_rad": 0.0326,
+     "patch_radius_mm": 4.142
+    },
+    {
+     "press_N": 3.0,
+     "slip_torque_Nm": 0.0167587,
+     "stiffness_Nm_rad": 0.0489,
+     "patch_radius_mm": 4.742
+    }
+   ],
+   "squeeze": [],
+   "mu_source": "Sharpa model fingertip friction 1.0 (no published silicone-on-wood value found)",
+   "relative_radius_mm": 8.15
+  }
+ }
+}

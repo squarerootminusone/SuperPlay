@@ -32,7 +32,10 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 G = 9.81
 FIT = {"tproll": ("k", "c", "floss"), "stressball": ("k", "c", "floss"), "spatula": ("k_bend", "c_bend")}
 MU_KEY = {"tproll": "mu", "stressball": "mu", "spatula": "mu_blade"}
-TOL = dict(slip=0.15, twist=0.15, force=0.15, loop=0.25, set=0.25, creep_mm_s=0.1)
+# the fingers of the slip and twist rigs get the Sharpa fingertip's contact softness (assets/sharpa_left_hand.xml, class
+# sharpa_collision); the object keeps MuJoCo's default, as the P2P objects do, and MuJoCo mixes the two
+TIP_SOL = ' solref="0.005 1" solimp="0.5 0.99 0.0001"'
+TOL = dict(slip=0.05, twist=0.15, force=0.15, loop=0.25, set=0.25, creep_mm_s=0.1)
 
 
 # ---------------------------------------------------------------- the simulated tests
@@ -40,6 +43,7 @@ TOL = dict(slip=0.15, twist=0.15, force=0.15, loop=0.25, set=0.25, creep_mm_s=0.
 def sim_slip(mu, presses, anchor):
     """Slip load (N) and hold creep (mm/s) per press: tools/anchorslip.py's pinch with the prototype anchors."""
     import anchorslip
+    anchorslip.TIP_SOL = TIP_SOL
     rate = 2.0
     seconds = 2.0 + 1.5 * 2 * mu * max(presses) / rate
     out = anchorslip.run_mujoco("elliptic", list(presses), mu, 2.0, rate, seconds, anchor)
@@ -50,6 +54,7 @@ def sim_slip(mu, presses, anchor):
 def sim_twist(mu, mu_spin, presses, anchor):
     """Slip torque (N m), twist stiffness (N m/rad) and twist creep per press: tools/anchortwist.py's pinch."""
     import anchortwist
+    anchortwist.TIP_SOL = TIP_SOL
     a = SimpleNamespace(press=list(presses), mu=mu, mu_spin=mu_spin, rate=0.01, t0=0.5, hold=2.0, slip_w=0.01)
     a.rate = max(2 * mu_spin * max(presses) / 4.0, 1e-4)      # the limit reached in about 4 s
     a.seconds = a.hold + 1.5 * 2 * mu_spin * max(presses) / a.rate
@@ -195,7 +200,10 @@ def run(bench, objects, do_fit, iters, anchor_default):
             soft_objects.DEFAULTS[kind][MU_KEY[kind]]
         fit["mu"] = mu
         twist = [t for t in ob.get("twist", []) if t.get("press_N") and t.get("slip_torque_Nm")]
-        mu_spin = float(np.median([t["slip_torque_Nm"] / (2 * t["press_N"]) for t in twist])) if twist else None
+        ms_ = [t["slip_torque_Nm"] / (2 * t["press_N"]) for t in twist]
+        # one torsional coefficient for every load: the value with the same relative error at the smallest and the
+        # largest (a soft fingertip's patch grows with load, so the bench's ratio does too)
+        mu_spin = float(2 * min(ms_) * max(ms_) / (min(ms_) + max(ms_))) if twist else None
         fit["mu_spin"] = mu_spin
         k = fit_anchor(mu, mu_spin, twist) if (do_fit and mu_spin) else None
         fit["anchor_k_from_twist"] = k

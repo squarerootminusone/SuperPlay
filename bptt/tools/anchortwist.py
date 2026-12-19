@@ -15,6 +15,8 @@ import numpy as np
 
 H = 1 / 450
 
+TIP_SOL = ""   # extra finger-geom attributes, e.g. the Sharpa fingertip's solref / solimp (tools/benchmatch.py sets them)
+
 
 def toy_xml(mu, mu_spin):
     fr = f'friction="{mu} {mu_spin} 0.0001" condim="4"'
@@ -22,9 +24,9 @@ def toy_xml(mu, mu_spin):
 <option timestep="{H}" integrator="implicitfast" cone="elliptic" gravity="0 0 0"/>
 <worldbody>
 <body name="fl" pos="-0.035 0 0.3"><joint name="fl" type="slide" axis="1 0 0" damping="2"/>
-  <geom name="fl" type="sphere" size="0.01" mass="0.02" {fr} contype="1" conaffinity="2"/></body>
+  <geom name="fl" type="sphere" size="0.01" mass="0.02" {fr} contype="1" conaffinity="2"{TIP_SOL}/></body>
 <body name="fr" pos="0.035 0 0.3"><joint name="fr" type="slide" axis="-1 0 0" damping="2"/>
-  <geom name="fr" type="sphere" size="0.01" mass="0.02" {fr} contype="1" conaffinity="2"/></body>
+  <geom name="fr" type="sphere" size="0.01" mass="0.02" {fr} contype="1" conaffinity="2"{TIP_SOL}/></body>
 <body name="box" pos="0 0 0.3"><freejoint name="box"/><geom name="box" type="box" size="0.025 0.025 0.025" mass="0.1"
   {fr} contype="2" conaffinity="1"/></body>
 <body name="tw" pos="0 0 0.3"><joint name="tw" type="hinge" axis="1 0 0"/>
