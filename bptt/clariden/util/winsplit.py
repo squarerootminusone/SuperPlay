@@ -14,7 +14,8 @@ nv = db.execute("select start, end, coalesce(text, (select value from StringIds 
                 "where end is not null").fetchall()
 prof = [(s, e) for s, e, t in nv if t == "PROFILE"]
 p0, p1 = prof[0]
-stages = [(s, e, t) for s, e, t in nv if t and t != "PROFILE" and s >= p0 and e <= p1]
+NAMES = {"collector", "actor_step", "critic", "stats", "sampler", "task_update", "ema", "wm_fit"}   # the learner's stages
+stages = [(s, e, t) for s, e, t in nv if t in NAMES and s >= p0 and e <= p1]   # (XLA's own thunk ranges left out)
 K = db.execute("select start, end, shortName from CUPTI_ACTIVITY_KIND_KERNEL where start >= ? and end <= ?", (p0, p1)).fetchall()
 out = defaultdict(lambda: {"wall": 0.0, "engine": 0.0, "other": 0.0})
 top = defaultdict(float)
