@@ -221,9 +221,25 @@ def main():
                 rows.append({"eps": eps, "corr": float(np.corrcoef(dd[ok], fd[ok])[0, 1]),
                              "sign_agree": float((np.sign(dd[ok]) == np.sign(fd[ok])).mean()),
                              "rel_err_median": float(np.median(rel)), "rel_err_p90": float(np.percentile(rel, 90))})
+            diag = {}
+            if not np.isfinite(gn).all():   # where the non-finite gradients are: worlds, steps, states
+                bad = np.nonzero(~np.isfinite(gn))[0]
+                gt = np.asarray(jnp.isfinite(g).all(2))          # (H, n) finite per step
+                sq = [i for i in range(tk.original.njnt) if (tk.original.joint(i).name or "").startswith("soft_")]
+                qa = [int(tk.original.jnt_qposadr[i]) for i in sq]
+                q0 = np.asarray(s.ts.qpos)[:, qa] if qa else np.zeros((n, 0))
+                sts, st = [], s
+                for t in range(H):
+                    st = jax.jit(env.batch_step)(st, A[t])
+                    sts.append(bool(np.isfinite(np.asarray(st.ts.qpos)[bad]).all()))
+                diag = dict(nonfinite_worlds=int(len(bad)), of=int(n),
+                            nonfinite_steps_per_bad_world=[int((~gt[:, b]).sum()) for b in bad[:8]],
+                            states_finite_per_step=sts,
+                            soft_q_bad_minmax=[float(q0[bad].min()), float(q0[bad].max())] if qa else None,
+                            soft_q_ok_minmax=[float(q0.min()), float(q0.max())] if qa else None)
             emit("grad", states=label, horizon=H, finite=bool(np.isfinite(gn).all()),
-                 grad_norm_median=float(np.median(gn)), grad_norm_p99=float(np.percentile(gn, 99)),
-                 grad_norm_max=float(gn.max()), rows=rows)
+                 grad_norm_median=float(np.median(gn[np.isfinite(gn)])), grad_norm_p99=float(np.percentile(gn[np.isfinite(gn)], 99)),
+                 grad_norm_max=float(gn[np.isfinite(gn)].max()), rows=rows, **diag)
     emit("done")
     return 0
 
