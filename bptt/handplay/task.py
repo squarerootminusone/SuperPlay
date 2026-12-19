@@ -240,9 +240,6 @@ class HandplayConfig(BenchConfig):
     p2p_cur_goals: float = opt(3.0, "goals=p2p: goals per finished episode that tighten the tolerance", bitwise=True)
     p2p_cur_s: float = opt(50.0, "goals=p2p: simulated seconds between tightenings at most (P2P: 3000 frames of "
                            "16.7 ms)", bitwise=True)
-    p2p_rot_tol: float = opt(0.0, "goals=p2p: a goal also needs the object's orientation within this angle of it, deg, at "
-                             "every step that counts towards reaching it and for w_near (0: no limit of its own; the "
-                             "keypoints alone allow 16 deg of tilt and 59 deg of roll at 2 cm)", bitwise=True)
     p2p_goal_bank: str = opt("", "goals=p2p: goal chains from this file of handplay/data (tools/goalbank.py), each goal "
                              "within the arm's reach with several grasps, in place of random draws; its last 512 chains "
                              "are only used by the evaluator (empty: random draws, as Play2Perfect)", bitwise=True)
