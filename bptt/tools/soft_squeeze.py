@@ -111,15 +111,29 @@ def run(kind, p, depth, speed, timestep=0.002, hold=1.0, gap=0.003):
     start = top0 + gap                                   # plate bottom heights: start, then down to top0 - depth
     q_of = lambda b: b - bottom0                         # slide position for a plate bottom height
     rows, t = [], 0.0
-    t_down = (gap + depth) / speed
-    for ph, dur in (("down", t_down), ("hold", hold), ("up", t_down), ("rest", hold)):
+    # down until the plate is depth past its first contact (not past the highest geom: an object resting on a face
+    # meets the plate a little below that), hold, then back up at the same speed
+    t_cap = (gap + depth + 0.02) / speed
+    b_hold, z_on = None, None
+    for ph, dur in (("down", t_cap), ("hold", hold), ("up", None), ("rest", hold)):
+        if ph == "up":
+            dur = (start - b_hold) / speed
         for k in range(int(round(dur / timestep))):
             tt = k * timestep
-            b = {"down": start - speed * tt, "hold": top0 - depth, "up": top0 - depth + speed * tt, "rest": start}[ph]
+            b = {"down": start - speed * tt, "hold": b_hold, "up": (b_hold or 0.0) + speed * tt, "rest": start}[ph]
             d.ctrl[0] = q_of(b)
             step()
             bot = bottom0 + float(d.qpos[m.jnt_qposadr[m.joint("plate").id]])
-            rows.append((ph, bot, plate_force(m, d, pg)))
+            fp = plate_force(m, d, pg)
+            rows.append((ph, bot, fp))
+            if ph == "down":
+                if z_on is None and fp > 0.02:
+                    z_on = bot
+                if z_on is not None and z_on - bot >= depth:
+                    b_hold = b
+                    break
+        if ph == "down" and b_hold is None:
+            b_hold = b
             if ph == "hold" and k == int(round(dur / timestep)) - 1:   # the soft joints and contacts at the deepest point
                 js = {m.joint(j).name: round(float(d.qpos[m.jnt_qposadr[j]]), 4) for j in range(m.njnt)
                       if m.joint(j).name.startswith("soft_")}
