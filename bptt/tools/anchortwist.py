@@ -143,7 +143,7 @@ def grad_check(a, m, jax_ffi, RD, P, fr, com):
     v = jnp.zeros((B, m.nv), RD)
     w = jnp.zeros((B, jax_ffi.warm_words()), RD)
     step = jax.jit(lambda q, v, w, c: jax_ffi.step(q, v, w, c, fr, com, iterations=50, substeps=1))
-    lim = 2 * a.mu_spin * P
+    lim = 2 * np.array([eff_mu_spin(a.mu_spin, p) for p in P]) * P
     for i in range(int(a.hold / H)):  # hold at 0.8 of the torsional limit: a wound-up spin spring
         q, v, w = step(q, v, w, jnp.asarray(np.c_[P, P, 0.8 * lim], RD))
     c0 = jnp.asarray(np.c_[P, P, 0.8 * lim], RD)
