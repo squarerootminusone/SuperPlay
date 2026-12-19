@@ -961,6 +961,31 @@ class MujocoEvaluator:
                             **({"oid": a["oid"]} if "oid" in a else {})), c["pool"])
 
 
+def _joint_groups(tk):
+    """dof indices of the arm's seven joints (bodies link1..link7, in order) and of the hand's joints (every other hinge;
+    not the object's free joint or the inert padding slides some scenes carry), from the task's model."""
+    import re
+    m = tk.original
+    arm = sorted((int(m.body(m.jnt_bodyid[j]).name[-1]), int(m.jnt_dofadr[j])) for j in range(m.njnt)
+                 if re.fullmatch(r"link[1-7]", m.body(m.jnt_bodyid[j]).name) and m.jnt_type[j] == 3)
+    assert [k for k, _ in arm] == list(range(1, 8)), arm
+    arm_d = [d for _, d in arm]
+    hand_d = [int(m.jnt_dofadr[j]) for j in range(m.njnt) if m.jnt_type[j] == 3 and int(m.jnt_dofadr[j]) not in arm_d]   # hinges: not the inert padding slides
+    assert hand_d, "no hand joints"
+    return np.asarray(arm_d), np.asarray(hand_d)
+
+
+def joint_speeds(mot):
+    """Eval keys from the summed |joint speed| over live world-steps (sums per arm joint, the hand's mean, the count):
+    rad/s per arm joint, the groups (joints 1-3 should stay low, the wrist 5-7 and the hand do the turning) and the
+    wrist's and hand's speed over joints 1-3's."""
+    mot = np.asarray(mot, np.float64); c = max(mot[-1], 1.0); j = mot[:7] / c; h = float(mot[7] / c)
+    a, w = float(j[:3].mean()), float(j[4:7].mean())
+    return {**{f"speed_j{k + 1}": round(float(j[k]), 4) for k in range(7)}, "speed_arm123": round(a, 4),
+            "speed_wrist567": round(w, 4), "speed_hand": round(h, 4), "wrist_over_arm": round(w / max(a, 1e-9), 3),
+            "hand_over_arm": round(h / max(a, 1e-9), 3)}
+
+
 class ChainEvaluator:
     """Play2Perfect's play protocol in NablaEngine (upstream isaacsimenvs/tasks/play: reset_utils._reset_goal_pose,
     goal_sampling, obs_utils, termination_utils), for policies of either learner to be scored alike:
@@ -1015,6 +1040,8 @@ class ChainEvaluator:
 
         chained = cfg.goals == "p2p"                   # the env chains the goals itself: pin its tolerance, read its count
         tap = _ForceTap(tk)
+        arm_d, hand_d = _joint_groups(tk)              # mean |joint speed| per arm joint and over the hand, while live
+        na = len(arm_d)
         self.has_force = tap.HP is not None
 
         @jax.jit
@@ -1031,17 +1058,19 @@ class ChainEvaluator:
                 s = set_aux(s, with_goal(s.ts.aux, lo + (hi - lo) * jax.random.uniform(k1, (n, 3)),
                                          quat_mat(jax.random.normal(k2, (n, 4)))))
             z = jnp.zeros(n)
-            c0 = (s, key, z, z, z, jnp.zeros(n, bool), z - 1.0, z, jnp.int32(0), jnp.zeros(FORCE_NBIN))
+            c0 = (s, key, z, z, z, jnp.zeros(n, bool), z - 1.0, z, jnp.int32(0), jnp.zeros(FORCE_NBIN), jnp.zeros(na + 2))
 
             def cond(c):
-                return (c[-2] < cap) & ~jnp.all(c[5])
+                return (c[8] < cap) & ~jnp.all(c[5])
 
             def body(c):
-                s, key, goals, near, timer, done, t1, length, i, hist = c
+                s, key, goals, near, timer, done, t1, length, i, hist, mot = c
                 o, g = env.policy_obs(s)
                 s2 = env.batch_step(s, act(actor, o, g))
                 live = ~done
                 hist = tap.add(hist, live)
+                v, lf = jnp.abs(s2.ts.qvel), live.astype(jnp.float32)
+                mot = mot + jnp.concatenate([lf @ v[:, arm_d], (lf @ jnp.mean(v[:, hand_d], 1))[None], jnp.sum(lf)[None]])
                 if chained:
                     a = s2.ts.aux
                     goals = jnp.where(live, a["goals"], goals)
@@ -1049,7 +1078,7 @@ class ChainEvaluator:
                     t1 = jnp.where((t1 < 0) & hit, (i + 1) * dt, t1)
                     end = live & (env.terminated(s2) | (a["since"] >= T) | (goals >= K))
                     length = jnp.where(live, (i + 1) * dt, length)
-                    return (s2, key, goals, near, a["since"], done | end, t1, length, i + 1, hist)
+                    return (s2, key, goals, near, a["since"], done | end, t1, length, i + 1, hist, mot)
                 F = tk.frames(s2.ts)
                 _, dmax, _, _ = sp.errors(tk, s2.ts, F)
                 near = near + (dmax <= tol)
@@ -1068,19 +1097,20 @@ class ChainEvaluator:
                                            jnp.where(hit[:, None, None], nR, Rp)))
                 end = live & (env.terminated(s2) | (timer >= T) | (goals >= K))
                 length = jnp.where(live, (i + 1) * dt, length)
-                return (s2, key, goals, near, timer, done | end, t1, length, i + 1, hist)
+                return (s2, key, goals, near, timer, done | end, t1, length, i + 1, hist, mot)
 
             with tap:
-                s, _, goals, _, _, done, t1, length, i, hist = jax.lax.while_loop(cond, body, c0)
+                s, _, goals, _, _, done, t1, length, i, hist, mot = jax.lax.while_loop(cond, body, c0)
             a = s.ts.aux
             return dict(goals=goals, ended=done.astype(jnp.float32), t_first=t1, length=length,
-                        lifted=a["lifted"], steps=i, force_hist=hist, **({"oid": a["oid"]} if "oid" in a else {}))
+                        lifted=a["lifted"], steps=i, force_hist=hist, motion=mot, **({"oid": a["oid"]} if "oid" in a else {}))
         self.fn = run
 
     def evaluate(self, actor):
         import jax
         m = {k: np.asarray(v) for k, v in jax.device_get(self.fn(actor, self.key)).items()}
         hist = m.pop("force_hist")
+        mot = m.pop("motion")
         g = m["goals"]
         f = lambda x: float(np.mean(x))
         out = {"goals_per_episode": f(g), "goals_median": float(np.median(g)), "goals_max": float(np.max(g)),
@@ -1088,7 +1118,7 @@ class ChainEvaluator:
                "first_goal_s": f(m["t_first"][g >= 1]) if (g >= 1).any() else None,
                "episode_s": f(m["length"]), "lifted": f(m["lifted"] > 0), "ended": f(m["ended"]),
                "steps": int(m["steps"]), "episodes": len(g), "goals_hist": np.bincount(g.astype(int)).tolist(),
-               **force_percentiles(hist if self.has_force else None)}
+               **force_percentiles(hist if self.has_force else None), **joint_speeds(mot)}
         pool = self.env.task.spec.consts(self.env.task)["pool"]
         if pool is not None and "oid" in m:
             from handplay import p2p_objects
