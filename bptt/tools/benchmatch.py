@@ -158,6 +158,7 @@ SOFT_START = {}
 USE_ETA = False
 FIT_NAMES = {}
 CAP = {}
+MINIMAX = False
 
 
 def fit_springs(kind, base, tests, iters):
@@ -180,7 +181,11 @@ def fit_springs(kind, base, tests, iters):
             c = compare_squeeze(t, sim)
             fe = np.asarray(c["force_err"]) if c["force_err"] else np.ones(1)
             tot += float(np.mean(fe ** 2))
-            if c["loop_err"] is not None:
+            if MINIMAX:     # the gates take the worst point: weigh it, and the loop against its own tolerance
+                tot += float(np.max(fe ** 2) / TOL["force"] ** 2)
+                if c["loop_err"] is not None:
+                    tot += c["loop_err"] ** 2 / TOL["loop"] ** 2
+            elif c["loop_err"] is not None:
                 tot += 0.25 * c["loop_err"] ** 2
         return tot
 
@@ -369,6 +374,8 @@ def main():
     ap.add_argument("--example", action="store_true", help="write a synthetic bench to BENCH and stop")
     ap.add_argument("--eta", action="store_true", help="fit the proportional friction loss eta (roll, ball) with k "
                     "and c in place of floss")
+    ap.add_argument("--minimax", action="store_true", help="the fit cost weighs each test's worst force point and "
+                    "its loop by their gate tolerances")
     ap.add_argument("--cap", nargs="*", default=[], help="name=max: an upper bound on a fitted parameter")
     ap.add_argument("--fit", nargs="*", default=[], help="KIND:name,name,... the parameters to fit (over --eta's "
                     "and the default lists)")
@@ -378,8 +385,8 @@ def main():
     for s in a.start:
         k, v = s.split(":", 1)
         SOFT_START[k] = v
-    global USE_ETA
-    USE_ETA = a.eta
+    global USE_ETA, MINIMAX
+    USE_ETA, MINIMAX = a.eta, a.minimax
     for s in a.cap:
         k, v = s.split("=")
         CAP[k] = float(v)
