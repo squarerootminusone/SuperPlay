@@ -30,6 +30,9 @@ def squeeze_xml(kind, p, timestep):
         body = re.sub(r'<body name="obj" pos="[^"]*"', f'<body name="obj" pos="0 0 {p["r_out"]}" quat="{LYING}"', body, 1)
         plate = dict(size="0.12 0.12 0.005", x=0.0, top=2 * p["r_out"])
     elif kind == "stressball":
+        if BALL_VERTEX_UP:   # an icosahedron vertex on the squeeze axis: one spoke per side, then the ring of five
+            body = re.sub(r'<body name="obj" pos="([^"]*)"', r'<body name="obj" pos="\1" quat="0.96193836 -0.27326653 0 0"',
+                          body, 1)
         plate = dict(size="0.12 0.12 0.005", x=0.0, top=2 * p["radius"])
     else:
         body = body.replace('<freejoint name="obj"/>', "")
@@ -87,6 +90,7 @@ def object_top(m, d, pg, x=None):
 
 
 TIMESTEP = 0.002   # --timestep (P2P's substep: 1/150 s)
+BALL_VERTEX_UP = False   # --ball_vertex_up: the stress ball squeezed along a spoke (else it rests on an edge)
 
 
 def run(kind, p, depth, speed, timestep=None, hold=1.0, gap=0.003, settle=None):
@@ -215,11 +219,12 @@ def main():
     ap.add_argument("--obj_contact", default="", help="SOLIMP[;SOLREF] of the object's contacts (P2P task.obj_solimp/solref)")
     ap.add_argument("--engine", action="store_true")
     ap.add_argument("--timestep", type=float, default=0.002, help="the rig's step (P2P: 1/150 s)")
+    ap.add_argument("--ball_vertex_up", action="store_true", help="squeeze the stress ball along a spoke")
     a = ap.parse_args()
     from handplay import soft_objects
     over = dict(x.split(":", 1) for x in a.params)
-    global OBJ_CONTACT, SETTLE, TIMESTEP
-    OBJ_CONTACT, SETTLE, TIMESTEP = a.obj_contact, a.settle, a.timestep
+    global OBJ_CONTACT, SETTLE, TIMESTEP, BALL_VERTEX_UP
+    OBJ_CONTACT, SETTLE, TIMESTEP, BALL_VERTEX_UP = a.obj_contact, a.settle, a.timestep, a.ball_vertex_up
     res = []
     for k in a.kinds:
         p = soft_objects.params(k, over.get(k, ""))
