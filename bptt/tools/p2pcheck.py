@@ -363,6 +363,10 @@ def main():
             grad_states.append((q[i].copy(), v[i].copy(), tgt[i].copy(), i))
         q, v = q1m, v1m
     R = {k: np.stack([r[k] for r in recs], 1) for k in recs[0]}   # (B, steps)
+    _w = np.argsort(-(R["pos"] + R["hand"]), axis=None)[:8]          # the worst steps, for a look at the state
+    worst = [dict(world=int(i), step=int(t), pos=float(R["pos"][i, t]), hand=float(R["hand"][i, t]),
+                  cls=int(R["cls"][i, t]), nce=int(R["nce"][i, t]), ncm=int(R["ncm"][i, t]))
+             for i, t in zip(*np.unravel_index(_w, R["pos"].shape))]
 
     def stats(mask):
         out = {"n": int(mask.sum())}
@@ -586,6 +590,7 @@ def main():
     V["pass"] = all(flat) and V.get("grad", {}).get("fail", 0) == 0 and V.get("grad", {}).get("mujoco_rough", 0) == 0
     summ["verdict"] = V
     summ["nbody"] = int(tk.model.nbody)
+    summ["worst"] = worst
     arm_ = np.asarray(tk.model.dof_armature)
     summ["armature"] = {"dofs_nonzero": int((arm_ > 0).sum()), "nv": int(len(arm_)), "max": float(arm_.max()),
                         "min_nonzero": float(arm_[arm_ > 0].min()) if (arm_ > 0).any() else 0.0}
