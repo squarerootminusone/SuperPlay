@@ -46,7 +46,7 @@ def main():
     # 1. surface distance
     cfg, env = build(["task.reach_to=surface"])
     tk = env.task; sp = tk.spec; c = sp.consts(tk); P = c["pool"]["P"]
-    s = roll(env, 0)
+    s = roll(env, 0, 60)
     F = tk.frames(s.ts); op, R = sp.obj_pose(tk, F)
     oid = np.asarray(s.ts.aux["oid"]).astype(int)
     hx = np.where(P["cyl"][oid], P["cyl_size"][oid, 1], P["box"][oid, 0])
@@ -66,6 +66,12 @@ def main():
     tc = np.asarray(s.ts.aux["tipc"]) > 0
     out["touch_tip_dist_mm"] = [round(float(np.percentile(tipd[tc], p)) * 1e3, 2) for p in (50, 90)] if tc.any() else None
     out["touch_tips"] = int(tc.sum())
+    m = tk.original
+    out["tip_geoms"] = {m.body(tb).name: [(int(m.geom_type[g]), [round(float(x), 4) for x in m.geom_size[g]],
+                                            [round(float(x), 4) for x in m.geom_pos[g]]) for g in range(m.ngeom)
+                                           if m.geom_bodyid[g] == tb and m.geom_contype[g] + m.geom_conaffinity[g] > 0]
+                        for tb in c["L"]["tip_bodies"]}
+    out["tip_offset"] = np.asarray(c["L"]["tip_offset"]).round(4).tolist()
     raw = np.asarray(sp.surface_dist(tk, s.ts, F, sp.tips(tk, F)))
     out["touch_tip_raw_mm"] = [round(float(np.percentile(raw[tc], p)) * 1e3, 2) for p in (5, 50, 90, 99)] if tc.any() else None
     out["free_tip_raw_mm"] = [round(float(np.percentile(raw[~tc], p)) * 1e3, 2) for p in (5, 50)]
