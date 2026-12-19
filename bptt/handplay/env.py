@@ -164,6 +164,12 @@ class HandPlay(Spec):
                      + (f' ccd_iterations="{cfg.ccd_iters}"' if cfg.ccd_iters > 0 else ""))
             self.xml, k = _re.subn(r"<option\b", "<option" + extra, self.xml, count=1)
             assert k == 1, "no <option> element in the scene"
+        if cfg.impratio > 0:                           # opt.impratio in place of the hand MJCF's 10
+            import re as _re
+            opt_tag = _re.search(r"<option\b[^>]*>", self.xml).group(0)
+            new = (_re.sub(r'impratio="[^"]*"', f'impratio="{cfg.impratio:g}"', opt_tag) if "impratio=" in opt_tag
+                   else opt_tag.replace("<option", f'<option impratio="{cfg.impratio:g}"', 1))
+            self.xml = self.xml.replace(opt_tag, new, 1)
         self._c = None
 
     def params(self):

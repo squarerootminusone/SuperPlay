@@ -171,6 +171,8 @@ class HandplayConfig(BenchConfig):
                          "default (1e-6)", bitwise=True)
     ccd_iters: int = opt(0, "the convex collision's iterations, MuJoCo's opt.ccd_iterations; 0: MuJoCo's default (35)",
                          bitwise=True)
+    impratio: float = opt(0.0, "MuJoCo's opt.impratio, the ratio of frictional to normal constraint impedance (0: the hand "
+                          "MJCF's, 10)", min=0.0, bitwise=True)
     obj_first: bool = opt(False, "the cube's free joint first in the state (the world model needs it there)",
                           bitwise=True)
     control_dt: float = opt(0.02, "control step, s (physics step 0.002 s)", bitwise=True)
