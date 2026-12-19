@@ -1,6 +1,6 @@
 """Checks of the handplay task before any training. Prints one JSON line per check and writes them to --out.
 
-  python tools/smoke.py configs/bptt.toml --out DIR [--checks geom,mujoco,speed,script,grad] [--set task.x=v ...]
+  python tools/smoke.py configs/bptt.toml --out DIR [--checks geom,mujoco,speed,script,grad,contacts] [--set task.x=v ...]
 
 geom    the scene at reset: palm direction, heights, contacts
 mujoco  the engine against MuJoCo C on the same model: random actions from the same starts, state differences
@@ -174,6 +174,29 @@ def main():
                 grasp_state = jax.jit(lambda s, A: rollout(s, A)[0])(s, A[:n_down + 22])
             if "script" in checks:
                 emit("script", **row)
+
+    if "contacts" in checks and ("script" in checks or "grad" in checks):   # the contact capacity a grasp needs
+        import mujoco
+        m = tk.original
+        k_ = 64
+        q0, v0 = np.array(grasp_state.ts.qpos, np.float64)[:k_], np.array(grasp_state.ts.qvel, np.float64)[:k_]
+        datas = [mujoco.MjData(m) for _ in range(len(q0))]
+        for i, d in enumerate(datas):
+            d.qpos[:], d.qvel[:] = q0[i], v0[i]
+        A = 0.5 * jax.random.normal(jax.random.fold_in(key, 11), (30, n, tk.nu))
+        sc, peak = grasp_state, np.zeros(len(q0), int)
+        stepc = jax.jit(lambda s, u: (env.batch_step(s, u), tk.targets(s.ts, env.applied(u))))
+        for t in range(30):
+            sc, tgt = stepc(sc, A[t] + jnp.asarray(close)[None, :])
+            u = np.asarray(tgt, np.float64)[:k_]
+            for i, d in enumerate(datas):
+                d.ctrl[:] = u[i]
+                for _ in range(tk.n_sub):
+                    mujoco.mj_step(m, d)
+                    peak[i] = max(peak[i], d.ncon)
+        emit("contacts", worlds=len(q0), steps=30, ncon_max=int(peak.max()), ncon_p99=float(np.percentile(peak, 99)),
+             ncon_median=float(np.median(peak)), capacity=int(tk.info["maxcon"]) if hasattr(tk, "info") else None,
+             note="MuJoCo C from the scripted grasp, the close action plus noise: each world's most contacts in a substep")
 
     if "grad" in checks:
         H, n = 8, 256
