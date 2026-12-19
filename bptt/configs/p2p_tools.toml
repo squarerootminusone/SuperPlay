@@ -76,6 +76,7 @@ goals = "p2p"
 goal_reach = 0.99
 goal_clear = true
 p2p_rot_tol = 15.0
+log_terms = true  # since 19 Dec: each reward term, gema, the effort weight and the goal tolerance in the training log
 obj_kp_reward = "fixed"
 reward_kp = "sphere12"
 episode_s = 120.0

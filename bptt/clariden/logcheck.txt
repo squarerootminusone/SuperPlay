@@ -1,0 +1,4 @@
+# Check of task.log_terms on the default (now on): the log gets rew/<term>, rew/gema, rew/grip_w, rew/p2p_tol; updates/s
+# against log_terms off. 4 min each, no evals.
+0 lt_on nm eval.every=100000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0 bench 4
+1 lt_off nm eval.every=100000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.log_terms=false bench 4

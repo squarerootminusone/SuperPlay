@@ -146,8 +146,9 @@ class HandplayConfig(BenchConfig):
                                "actor's gradient through the value then reaches the state by the shared inputs only; "
                                "Play2Perfect's PPO has none at all)", bitwise=True)
     log_terms: bool = opt(False, "the training log gets each reward term (rew/<term>, over the reward's maximum like "
-                          "rew/reward), the batch's goals per finished episode (rew/gema) and the effort cost's weight "
-                          "now (rew/grip_w), both in their own units; logging only", bitwise=True)
+                          "rew/reward), the batch's goals per finished episode (rew/gema), the effort cost's weight "
+                          "now (rew/grip_w) and the goal tolerance (rew/p2p_tol, m; -1 until the batch gives it), in their "
+                          "own units; logging only", bitwise=True)
     mass: float = opt(0.1, "cube mass, kg", bitwise=True)
     mu: float = opt(1.0, "sliding friction of table and cube", bitwise=True)
     mu_rest: float = opt(0.0, "> 0: sliding friction of everything but the fingertips (table, object, palm, other finger "
@@ -700,6 +701,11 @@ class HandEnv(BenchEnv):
                     g0, g1 = (float(x) for x in c.grip_ramp.split(","))
                     w = w * jnp.clip((g - g0) / (g1 - g0), 0.0, 1.0)
                 info["grip_w"] = w * jnp.ones_like(g) * mr
+        if "tol" in a:                                 # the batch's goal tolerance (m; the curriculum's, -1 until known)
+            t = jax.lax.stop_gradient(a["tol"])
+            known = t > 0
+            tb = jnp.where(jnp.any(known), jnp.min(jnp.where(known, t, 1.0)), -1.0)
+            info["p2p_tol"] = tb * jnp.ones_like(t) * mr
         return r, info
 
     def wm_ctx(self, state):
