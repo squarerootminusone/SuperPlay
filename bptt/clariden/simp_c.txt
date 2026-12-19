@@ -1,0 +1,7 @@
+# Vibration penalty in place of the finger effort cost (w_grip=0; ramped in the same way, 3 to 12 goals per episode),
+# scales at the median of a trained noisy policy's lifted steps (vibcheck: jerk 0.10, reversal 0.016 m/s per step);
+# and the default without the arm action cost (w_act=0). 19 Dec default, 1 h, seed 0.
+0 sp2_vjerk05_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.w_grip=0|task.w_vib=0.05|task.vib=jerk|task.vib_scale=0.1|task.vib_ramp=3,12 bench 60
+1 sp2_vjerk20_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.w_grip=0|task.w_vib=0.2|task.vib=jerk|task.vib_scale=0.1|task.vib_ramp=3,12 bench 60
+2 sp2_vrev10_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.w_grip=0|task.w_vib=0.1|task.vib=reversal|task.vib_scale=0.016|task.vib_ramp=3,12 bench 60
+3 sp2_noact_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.w_act=0 bench 60

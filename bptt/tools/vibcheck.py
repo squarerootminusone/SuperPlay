@@ -79,7 +79,7 @@ def main():
         s = s2
     out["vel_rel_err_local"] = round(float(np.median(np.concatenate(el))), 4)
     out["vel_rel_err_world"] = round(float(np.median(np.concatenate(ew))), 4)
-    ok &= out["vel_rel_err_local"] < 0.02
+    ok &= out["vel_rel_err_local"] < 0.1 and out["vel_rel_err_local"] < 0.5 * out["vel_rel_err_world"]   # tumbling: midpoint error
     # 2. smooth flight vs jitter
     for name, kick in (("smooth", 0.0), ("jitter", 0.05)):
         s = s0._replace(ts=tk._attach(s0.ts._replace(qpos=q, qvel=v)))
