@@ -41,6 +41,11 @@ def toy_xml(mu, mu_spin):
 </mujoco>"""
 
 
+def eff_mu_spin(mu_spin, press):
+    """The torsional friction at this pinch: with SPIN_F0 (the engine's DK_ANCHOR_SPIN f0) x cbrt(press / f0)."""
+    return mu_spin * min(max((press / SPIN_F0) ** (1 / 3), 0.25), 4.0) if SPIN_F0 > 0 else mu_spin
+
+
 def torque(t, hold, rate, t0):
     """t0 N m during the hold (the creep test), then t0 + rate (t - hold)."""
     return t0 + rate * max(t - hold, 0.0)
@@ -51,8 +56,7 @@ def analyse(ts, ang, tq, press, mu_spin, hold, slip_w):
     w = np.gradient(ang, H)
     hm = (ts > hold / 2) & (ts <= hold)
     creep = float(np.mean(w[hm]))
-    if SPIN_F0 > 0:   # the load-dependent torsional friction at this pinch
-        mu_spin = mu_spin * min(max((press / SPIN_F0) ** (1 / 3), 0.25), 4.0)
+    mu_spin = eff_mu_spin(mu_spin, press)
     limit = 2 * mu_spin * press
     tq = np.asarray(tq)
     early = (ts > hold) & (tq >= tq[0] + 0.05 * limit) & (tq <= tq[0] + 0.15 * limit)
@@ -77,12 +81,12 @@ def run_mujoco(a, anchor, rule="formula"):
         anc = None
         if anchor > 0:
             from anchorpyr import PyrAnchors
-            anc = PyrAnchors(anchor, rule=rule, spin_kappa=SPIN_KAPPA, spin_f0=SPIN_F0)
+            anc = PyrAnchors(anchor, rule=rule, spin_kappa=SPIN_KAPPA)
         jt = m.jnt_qposadr[m.joint("tw").id]
         ts, ang, tq = [], [], []
         for i in range(int(a.seconds / H)):
             t = i * H
-            u = torque(t, a.hold, a.rate, a.t0 * 2 * a.mu_spin * press)
+            u = torque(t, a.hold, a.rate, a.t0 * 2 * eff_mu_spin(a.mu_spin, press))
             d.ctrl[:] = [press, press, u]
             if anc is None:
                 mujoco.mj_step(m, d)
@@ -119,7 +123,7 @@ def run_engine(a):
     ts, ang, tq = [], [], []
     for i in range(int(a.seconds / H)):
         t = i * H
-        u = np.array([torque(t, a.hold, a.rate, a.t0 * 2 * a.mu_spin * p) for p in P])
+        u = np.array([torque(t, a.hold, a.rate, a.t0 * 2 * eff_mu_spin(a.mu_spin, p)) for p in P])
         q, v, w = step(q, v, w, jnp.asarray(np.c_[P, P, u], RD))
         ts.append(t + H); ang.append(np.asarray(q, np.float64)[:, jt]); tq.append(u)
     ang, tq = np.array(ang), np.array(tq)

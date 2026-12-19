@@ -35,6 +35,7 @@ MU_KEY = {"tproll": "mu", "stressball": "mu", "spatula": "mu_blade"}
 # the fingers of the slip and twist rigs get the Sharpa fingertip's contact softness (assets/sharpa_left_hand.xml, class
 # sharpa_collision); the object keeps MuJoCo's default, as the P2P objects do, and MuJoCo mixes the two
 TIP_SOL = ' solref="0.005 1" solimp="0.5 0.99 0.0001"'
+ENGINE = False   # --engine: the twist rig in the engine (else MuJoCo C with the prototype anchors)
 SPIN_F0 = 0.0   # --spin_fn: the torsional friction's reference load (N): mu_spin x cbrt(f_n / SPIN_F0)
 SPIN_KAPPA = 0.0   # --spin_kappa: the spin spring per newton of normal force (m/rad), fitted from the twist stiffness
 TOL = dict(slip=0.05, twist=0.15, force=0.15, loop=0.25, set=0.25, creep_mm_s=0.1)
@@ -62,7 +63,18 @@ def sim_twist(mu, mu_spin, presses, anchor):
     a = SimpleNamespace(press=list(presses), mu=mu, mu_spin=mu_spin, rate=0.01, t0=0.5, hold=2.0, slip_w=0.01)
     a.rate = max(2 * mu_spin * max(presses) / 4.0, 1e-4)      # the limit reached in about 4 s
     a.seconds = a.hold + 1.5 * 2 * mu_spin * max(presses) / a.rate
-    out = anchortwist.run_mujoco(a, anchor)
+    if ENGINE:   # the engine's own anchors (DK_ANCHOR, DK_ANCHOR_SPIN set before its first build)
+        import os
+        os.environ.setdefault("DK_ANCHOR", repr(float(anchor)))
+        os.environ.setdefault("DK_FFI_CMDBUF", "0")
+        if SPIN_KAPPA > 0 or SPIN_F0 > 0:
+            os.environ.setdefault("DK_ANCHOR_SPIN", f"{SPIN_KAPPA!r},{SPIN_F0!r}")
+        a.grad = 0
+        out = anchortwist.run_engine(a)
+    else:
+        if SPIN_F0 > 0:
+            raise ValueError("benchmatch: load-dependent torsional friction is engine-only: pass --engine")
+        out = anchortwist.run_mujoco(a, anchor)
     return [dict(press_N=r["press"], slip_torque_Nm=r.get("slip_torque"), stiffness_Nm_rad=r.get("twist_stiffness"),
                  creep_rad_s=r["twist_creep_rad_s"]) for r in out]
 
@@ -336,6 +348,8 @@ def main():
     ap.add_argument("--no_fit", action="store_true", help="check the current parameters, fit nothing")
     ap.add_argument("--iters", type=int, default=40, help="Nelder-Mead iterations per object")
     ap.add_argument("--anchor", type=float, default=3.0, help="task.anchor when the bench has no twist stiffness")
+    ap.add_argument("--engine", action="store_true", help="the twist rig in the engine (needed for --spin_fn's "
+                    "load-dependent torsional friction); one object per process (the anchors are built in)")
     ap.add_argument("--spin_fn", action="store_true", help="the spin spring proportional to the normal force "
                     "(anchorpyr spin_kappa), kappa fitted from the twist stiffness; the tangential anchor stays --anchor")
     ap.add_argument("--example", action="store_true", help="write a synthetic bench to BENCH and stop")
@@ -344,6 +358,8 @@ def main():
         example(a.bench)
         return
     bench = json.load(open(a.bench))
+    global ENGINE
+    ENGINE = a.engine
     rep = run(bench, a.objects, not a.no_fit, a.iters, a.anchor, a.spin_fn)
     for g in rep["gates"]:
         print("GATE", json.dumps(g))
