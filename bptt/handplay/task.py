@@ -166,6 +166,10 @@ class HandplayConfig(BenchConfig):
                         "grip stops creeping and slips at the friction limit; needs task.cone=elliptic and float32; 0 "
                         "(default): off. Sets $DK_ANCHOR and turns $DK_FFI_CMDBUF off (its CUDA graphs fail with it)",
                         min=0.0, bitwise=True)
+    anchor_spin: str = opt("", "with task.anchor and condim-4 contacts: a soft fingertip's load-dependent twist, "
+                           "\"kappa,f0\" ($DK_ANCHOR_SPIN): the spin spring is kappa (m/rad) x the contact's normal "
+                           "force, and the torsional friction x cbrt(f_n / f0) (N); kappa = the contact's relative "
+                           "radius for a Hertz gel tip (bench/reference.py). \"\" (default): off", bitwise=True)
     noslip: int = opt(0, "MuJoCo's noslip post-pass, opt.noslip_iterations (both simulators; the engine's forest noslip, "
                       "forward and adjoint): friction that holds a grasp still below the friction limit instead of the "
                       "soft contact's steady creep; 0: off (the default)", bitwise=True)

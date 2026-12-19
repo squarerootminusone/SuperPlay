@@ -966,6 +966,8 @@ class HandTask(EngineTask):
             assert os.environ.get("DK_FP64", "0") in ("", "0"), "task.anchor: float32 builds only"
             os.environ["DK_ANCHOR"] = repr(float(spec.cfg.anchor))
             os.environ["DK_FFI_CMDBUF"] = "0"
+            if spec.cfg.anchor_spin:                   # task.anchor_spin: load-dependent twist
+                os.environ["DK_ANCHOR_SPIN"] = spec.cfg.anchor_spin
         self.P = spec.params()
         if self.P is None:
             assert not spec.cfg.noslip_pairs, "task.noslip_pairs: needs a build with per-world parameters"
