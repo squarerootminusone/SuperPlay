@@ -38,7 +38,7 @@ def main():
     from nablapo.tasks import registry
     jax_setup()
     out, ok = {}, True
-    cfg = resolve(sys.argv[1], ["task.w_vib=1.0", "task.vib_ramp="]).config.task
+    cfg = resolve(sys.argv[1], ["task.w_vib=1.0", "task.vib_ramp=", "task.push_force=0", "task.push_torque=0"]).config.task   # no pushes in free flight
     env = registry.get(cfg.family)(cfg).build({"batch_sizes": (N,)}).env
     tk = env.task; sp = tk.spec; L = sp.consts(tk)["L"]; aq, av = L["obj_q"], L["obj_v"]
     step = jax.jit(env.batch_step)
@@ -53,25 +53,34 @@ def main():
         k = r[:, None, None] * jnp.asarray(np.concatenate([K, 0.5 * K]))[None]
         return p[:, None, :] + jnp.einsum("bij,bkj->bki", R, k)
     ppos = jax.jit(ppos)
-    # 1. velocities against finite differences
-    s = env.batch_reset(jax.random.PRNGKey(0), N)
-    errs, mags = [], []
-    for k in range(30):
-        s2 = step(s, jax.random.uniform(jax.random.PRNGKey(k), (N, env.action_dim), minval=-1, maxval=1))
-        fd = (np.asarray(ppos(s2.ts)) - np.asarray(ppos(s.ts))) / cfg.control_dt
-        mid = 0.5 * (np.asarray(pv(s.ts)) + np.asarray(pv(s2.ts)))
-        mv_ = np.linalg.norm(fd, axis=-1); sel = mv_ > 0.05
-        if sel.any():
-            errs.append(np.linalg.norm(fd - mid, axis=-1)[sel] / mv_[sel]); mags.append(mv_[sel])
-        s = s2
-    e = np.concatenate(errs) if errs else np.array([0.0])
-    out["vel_rel_err_median"] = round(float(np.median(e)), 4); out["vel_rows"] = int(e.size)
-    ok &= out["vel_rel_err_median"] < 0.05
-    # 2. smooth flight vs jitter
+    # 1. velocities against finite differences, in free flight (no contact: no jumps within a step), random spin
     s0 = env.batch_reset(jax.random.PRNGKey(1), N)
     q = s0.ts.qpos.at[:, aq + 2].add(0.40).at[:, aq].add(0.50)
-    v = jnp.zeros_like(s0.ts.qvel).at[:, av].set(0.3).at[:, av + 3].set(1.0)
+    wr = 2.0 * jax.random.normal(jax.random.PRNGKey(3), (N, 3))
+    v = jnp.zeros_like(s0.ts.qvel).at[:, av].set(0.3).at[:, av + 3:av + 6].set(wr)
     u = jnp.zeros((N, env.action_dim))
+    s = s0._replace(ts=tk._attach(s0.ts._replace(qpos=q, qvel=v)))
+
+    def pv_world(st):                                 # the alternative: angular velocity in the world frame
+        F = tk.frames(st); _, R = sp.obj_pose(tk, F)
+        pool = sp.consts(tk)["pool"]
+        r = 0.5 * 0.04 * jnp.asarray(pool["scale"])[st.aux["oid"].astype(jnp.int32), 0]
+        K = np.concatenate([np.eye(3), -np.eye(3)]).astype(np.float32)
+        k = jnp.einsum("bij,bkj->bki", R, r[:, None, None] * jnp.asarray(np.concatenate([K, 0.5 * K]))[None])
+        return st.qvel[:, None, av:av + 3] + jnp.cross(jnp.broadcast_to(st.qvel[:, None, av + 3:av + 6], k.shape), k)
+    pv_world = jax.jit(pv_world)
+    el, ew = [], []
+    for k in range(6):
+        s2 = step(s, u)
+        fd = (np.asarray(ppos(s2.ts)) - np.asarray(ppos(s.ts))) / cfg.control_dt
+        n_ = np.linalg.norm(fd, axis=-1) + 1e-9
+        el.append(np.linalg.norm(fd - 0.5 * (np.asarray(pv(s.ts)) + np.asarray(pv(s2.ts))), axis=-1) / n_)
+        ew.append(np.linalg.norm(fd - 0.5 * (np.asarray(pv_world(s.ts)) + np.asarray(pv_world(s2.ts))), axis=-1) / n_)
+        s = s2
+    out["vel_rel_err_local"] = round(float(np.median(np.concatenate(el))), 4)
+    out["vel_rel_err_world"] = round(float(np.median(np.concatenate(ew))), 4)
+    ok &= out["vel_rel_err_local"] < 0.02
+    # 2. smooth flight vs jitter
     for name, kick in (("smooth", 0.0), ("jitter", 0.05)):
         s = s0._replace(ts=tk._attach(s0.ts._replace(qpos=q, qvel=v)))
         xs = []
@@ -84,7 +93,7 @@ def main():
                 xs.append(-np.asarray(terms["vib"]))
             s = s2
         out[f"pen_{name}"] = round(float(np.mean(xs)), 5)
-    ok &= out["pen_smooth"] < 0.05 and out["pen_jitter"] > 20 * max(out["pen_smooth"], 1e-3)
+    ok &= out["pen_smooth"] < 0.05 and out["pen_jitter"] > 20 * max(out["pen_smooth"], 1e-3)   # (scale = vib_scale's default)
     # 3. gradient
     s = env.batch_reset(jax.random.PRNGKey(2), N)
     for k in range(5):
