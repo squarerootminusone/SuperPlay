@@ -228,13 +228,24 @@ def main():
                 sq = [i for i in range(tk.original.njnt) if (tk.original.joint(i).name or "").startswith("soft_")]
                 qa = [int(tk.original.jnt_qposadr[i]) for i in sq]
                 q0 = np.asarray(s.ts.qpos)[:, qa] if qa else np.zeros((n, 0))
-                sts, st = [], s
+                sts, st, pre, first = [], s, None, None
+                sd = [int(tk.original.jnt_dofadr[i]) for i in sq]
                 for t in range(H):
+                    prev = st
                     st = jax.jit(env.batch_step)(st, A[t])
-                    sts.append(bool(np.isfinite(np.asarray(st.ts.qpos)[bad]).all()))
+                    fin = np.isfinite(np.asarray(st.ts.qpos)[bad])
+                    sts.append(bool(fin.all()))
+                    if first is None and not fin.all():
+                        qp, vp = np.asarray(prev.ts.qpos)[bad], np.asarray(prev.ts.qvel)[bad]
+                        nf = np.nonzero(~fin.all(0))[0]
+                        first = dict(step=t, nonfinite_qpos_idx=[int(x) for x in nf[:20]], soft_qpos_idx=qa[:4] + ["..."],
+                                     prev_soft_q_absmax=float(np.abs(qp[:, qa]).max()) if qa else None,
+                                     prev_soft_v_absmax=float(np.abs(vp[:, sd]).max()) if sd else None,
+                                     prev_qvel_absmax=float(np.abs(vp).max()),
+                                     prev_qvel_argmax=int(np.abs(vp).max(0).argmax()))
                 diag = dict(nonfinite_worlds=int(len(bad)), of=int(n),
                             nonfinite_steps_per_bad_world=[int((~gt[:, b]).sum()) for b in bad[:8]],
-                            states_finite_per_step=sts,
+                            states_finite_per_step=sts, first_nonfinite=first,
                             soft_q_bad_minmax=[float(q0[bad].min()), float(q0[bad].max())] if qa else None,
                             soft_q_ok_minmax=[float(q0.min()), float(q0.max())] if qa else None)
             emit("grad", states=label, horizon=H, finite=bool(np.isfinite(gn).all()),
