@@ -156,10 +156,11 @@ def nelder_mead(f, x0, step=0.3, iters=40):
 
 SOFT_START = {}
 USE_ETA = False
+FIT_NAMES = {}
 
 
 def fit_springs(kind, base, tests, iters):
-    names = (FIT_ETA if USE_ETA else FIT).get(kind, FIT[kind])
+    names = FIT_NAMES.get(kind) or (FIT_ETA if USE_ETA else FIT).get(kind, FIT[kind])
     x0 = np.log([base[k] or ZERO_START.get(k, 1e-3) for k in names])
 
     def params(x):
@@ -279,7 +280,8 @@ def run(bench, objects, do_fit, iters, anchor_default, spin_mode=False):
         if tests and do_fit:
             p, cost = fit_springs(kind, p, tests, iters)
             fit["squeeze_cost"] = cost
-        fit["soft_params"] = {x: round(p[x], 6) for x in dict.fromkeys(FIT[kind] + (FIT_ETA if USE_ETA else FIT).get(kind, ()) + (MU_KEY[kind],))}
+        fit["soft_params"] = {x: round(p[x], 6) for x in dict.fromkeys(
+            FIT[kind] + (FIT_ETA if USE_ETA else FIT).get(kind, ()) + tuple(FIT_NAMES.get(kind, ())) + (MU_KEY[kind],))}
         for t in tests:
             sim = sim_squeeze(kind, p, max(d for d, _ in t["down"]), t["speed_mm_s"])
             if sim is None:
@@ -366,6 +368,8 @@ def main():
     ap.add_argument("--example", action="store_true", help="write a synthetic bench to BENCH and stop")
     ap.add_argument("--eta", action="store_true", help="fit the proportional friction loss eta (roll, ball) with k "
                     "and c in place of floss")
+    ap.add_argument("--fit", nargs="*", default=[], help="KIND:name,name,... the parameters to fit (over --eta's "
+                    "and the default lists)")
     ap.add_argument("--start", nargs="*", default=[], help="KIND:name=value,... the springs to start the fit from "
                     "(or to check, with --no_fit) in place of soft_objects.DEFAULTS")
     a = ap.parse_args()
@@ -374,6 +378,9 @@ def main():
         SOFT_START[k] = v
     global USE_ETA
     USE_ETA = a.eta
+    for s in a.fit:
+        k, v = s.split(":", 1)
+        FIT_NAMES[k] = tuple(v.split(","))
     if a.example:
         example(a.bench)
         return
