@@ -32,7 +32,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 G = 9.81
 FIT = {"tproll": ("k", "c", "floss"), "stressball": ("k", "c", "floss"), "spatula": ("k_bend", "c_bend")}
 FIT_ETA = {"tproll": ("k", "eta", "c", "travel", "limit_tc", "limit_w"), "stressball": ("k", "eta", "c", "travel", "limit_tc", "limit_w")}    # --eta: the proportional friction loss
-ZERO_START = {"eta": 0.3, "limit_w": 0.003, "k3": 1e6}           # a fitted parameter whose default is 0 starts here (the fit is in log space)
+ZERO_START = {"eta": 0.3, "limit_w": 0.003, "k3": 1e6, "spoke_tc": 0.02}           # a fitted parameter whose default is 0 starts here (the fit is in log space)
 MU_KEY = {"tproll": "mu", "stressball": "mu", "spatula": "mu_blade"}
 # the fingers of the slip and twist rigs get the Sharpa fingertip's contact softness (assets/sharpa_left_hand.xml, class
 # sharpa_collision); the object keeps MuJoCo's default, as the P2P objects do, and MuJoCo mixes the two
@@ -157,6 +157,7 @@ def nelder_mead(f, x0, step=0.3, iters=40):
 SOFT_START = {}
 USE_ETA = False
 FIT_NAMES = {}
+CAP = {}
 
 
 def fit_springs(kind, base, tests, iters):
@@ -166,7 +167,7 @@ def fit_springs(kind, base, tests, iters):
     def params(x):
         p = dict(base)
         for k, v in zip(names, np.exp(x)):
-            p[k] = float(v)
+            p[k] = min(float(v), CAP.get(k, np.inf))
         return p
 
     def cost(x):
@@ -368,6 +369,7 @@ def main():
     ap.add_argument("--example", action="store_true", help="write a synthetic bench to BENCH and stop")
     ap.add_argument("--eta", action="store_true", help="fit the proportional friction loss eta (roll, ball) with k "
                     "and c in place of floss")
+    ap.add_argument("--cap", nargs="*", default=[], help="name=max: an upper bound on a fitted parameter")
     ap.add_argument("--fit", nargs="*", default=[], help="KIND:name,name,... the parameters to fit (over --eta's "
                     "and the default lists)")
     ap.add_argument("--start", nargs="*", default=[], help="KIND:name=value,... the springs to start the fit from "
@@ -378,6 +380,9 @@ def main():
         SOFT_START[k] = v
     global USE_ETA
     USE_ETA = a.eta
+    for s in a.cap:
+        k, v = s.split("=")
+        CAP[k] = float(v)
     for s in a.fit:
         k, v = s.split(":", 1)
         FIT_NAMES[k] = tuple(v.split(","))

@@ -36,7 +36,7 @@ DEFAULTS = {
     # collide (the spokes cover it even at full travel); measured only 0.6% faster at 2,048 worlds, so it stays on
     "stressball": dict(radius=0.035, mass=0.04, core=0.012, spoke=0.016, k=150.0, c=0.5, floss=0.02,
                        travel=0.012, out=0.004, limit_tc=0.01, k_vol=20.0, armature=0.02, mu=0.8, core_hit=1, eta=0.0,
-                       limit_w=0.0, fric_d=0.0, k3=0.0),
+                       limit_w=0.0, fric_d=0.0, k3=0.0, spoke_tc=0.0),
     # wooden spatula: handle half extents (x along the handle), mass; a rubber blade of n_blade hinged plates
     "spatula": dict(handle_x=0.11, handle_y=0.012, handle_z=0.004, mass=0.045, blade_x=0.035, blade_y=0.024,
                     blade_z=0.0025, blade_mass=0.012, n_blade=2, k_bend=0.4, c_bend=0.004, travel=0.6,
@@ -170,6 +170,8 @@ def _stressball(p, z0, sa):
     joint = (f'type="slide" stiffness="{p["k"]}" damping="{p["c"]}" frictionloss="{p["floss"]}" '
              f'armature="{p["armature"]}" range="{-p["travel"]} {p["out"]}" {_limit(p)}')
     att = _contact(p["mu"], sa)
+    # spoke_tc > 0: the spokes' contacts get solref (spoke_tc, 1), a softer foam surface (rig only so far)
+    satt = _contact(p["mu"], sa + (f' solref="{p["spoke_tc"]} 1"' if p.get("spoke_tc", 0) > 0 else ""))
     spokes, names = [], []
     for i, d in enumerate(dirs):
         q = _quat_x_to(d)
@@ -178,7 +180,7 @@ def _stressball(p, z0, sa):
         spokes.append(f'<body name="{nm}" pos="{rc * d[0]:.6f} {rc * d[1]:.6f} {rc * d[2]:.6f}" '
                       f'quat="{q[0]:.8f} {q[1]:.8f} {q[2]:.8f} {q[3]:.8f}">'
                       f'<joint name="{nm}" axis="1 0 0" {joint}/>'
-                      f'<geom name="{nm}" type="sphere" size="{p["spoke"]}" mass="{spoke_mass:.6f}" {att} '
+                      f'<geom name="{nm}" type="sphere" size="{p["spoke"]}" mass="{spoke_mass:.6f}" {satt} '
                       f'rgba="0.95 0.45 0.2 1"/></body>')
     catt = att if p["core_hit"] else att.replace('contype="2" conaffinity="1"', 'contype="0" conaffinity="0"')
     core = (f'<geom name="obj" type="sphere" size="{p["core"]}" mass="{core_mass:.6f}" {catt} '
