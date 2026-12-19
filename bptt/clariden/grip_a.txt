@@ -1,0 +1,7 @@
+# grip round A (19 Dec), on the current default (w_grip 4, no bonus or far term), 1,024 worlds, seed 0, 1 h:
+# the default; the effort cost brought in as goals per episode rise from 3 to 12; the finger servos' effort in the
+# policy's input; a two-sided band on the hand-tool force in place of the effort cost
+0 g_base_s0 nm run.seed=0|learner.num_envs=1024|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
+1 g_ramp_s0 nm run.seed=0|task.grip_ramp=3,12|learner.num_envs=1024|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
+2 g_effobs_s0 nm run.seed=0|task.obs_effort=true|learner.num_envs=1024|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
+3 g_band_s0 nm run.seed=0|task.w_grip=0|task.w_band=4|learner.num_envs=1024|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
