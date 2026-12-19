@@ -468,6 +468,8 @@ class HandPlay(Spec):
             Rg = jnp.broadcast_to(jnp.eye(3, dtype=F32), (B, 3, 3))
             ang = zero
             extra = {**extra, "stage": zero}
+        if cfg.w_band > 0:                             # the hand-tool normal force of the last step, N (w_band)
+            extra = {**extra, "hforce": zero}
         if cfg.w_slip > 0:                             # the tool's keypoints in the palm's frame, last step (w_slip)
             extra = {**extra, "slip_rel": jnp.zeros((B, 12), F32), "slip_ok": zero}
         ko = self.kp_world(env, extra["oid"]) if "oid" in extra else None
@@ -497,6 +499,11 @@ class HandPlay(Spec):
 
     def _grip_effort(self, env, c, s2):
         """Mean over the finger actuators of (kp (target - angle) / force limit)^2: how hard the finger servos push."""
+        e = self._finger_load(env, c, s2)
+        return jnp.mean(e * e, -1)
+
+    def _finger_load(self, env, c, s2):
+        """(B, finger actuators) kp (target - angle) / force limit: each finger servo's push over its limit."""
         if c.get("_grip") is None:
             m = env.original
             fm = (np.asarray(c["dscale"]) > 0) & ~np.isin(np.arange(m.nu), c["L"]["base_act"])
@@ -505,8 +512,7 @@ class HandPlay(Spec):
             c["_grip"] = (idx, (m.actuator_gainprm[idx, 0] / lim).astype(np.float32))
         idx, k = c["_grip"]
         q = s2.qpos @ jnp.asarray(c["read"]).T
-        e = (s2.aux["tgt"] - q)[:, jnp.asarray(idx)] * jnp.asarray(k)
-        return jnp.mean(e * e, -1)
+        return (s2.aux["tgt"] - q)[:, jnp.asarray(idx)] * jnp.asarray(k)
 
     def _speed_cost(self, c, s2):
         """Play2Perfect's joint-speed penalty (its reward_utils.action_penalty: an L1 norm of the joint velocities),
@@ -758,6 +764,8 @@ class HandPlay(Spec):
                  "object_rot": size["p2p_obj_rot"], "fingertip_pos_rel_palm": size["p2p_tips_palm"],
                  "keypoints_rel_palm": size["kp_obs_rel"], "keypoints_rel_goal": -size["kp_obs_err"],
                  "object_scales": size["obj_scale"], **vel}
+            if self.cfg.obs_effort:                    # each finger servo's push over its limit
+                d = {**d, "servo_effort": self._finger_load(env, c, s)}
             if self.cfg.obs_barrier:  # each piece once, then a plain join
                 d = dict(zip(d, jax.lax.optimization_barrier(tuple(d.values()))))
             return d
@@ -879,7 +887,30 @@ class HandPlay(Spec):
         if cfg.w_far > 0:
             terms["far"] = cfg.w_far * jnp.maximum(0.6 - d_r, 0.0)
         if cfg.w_grip > 0:
-            terms["grip"] = -cfg.w_grip * self._grip_effort(env, c, s2)
+            wg = cfg.w_grip
+            if cfg.grip_ramp:                          # brought in as the batch's goals per episode rise
+                assert cfg.goals == "p2p", "task.grip_ramp: needs goals=p2p (its goals-per-episode mean)"
+                g0, g1 = (float(x) for x in cfg.grip_ramp.split(","))
+                wg = wg * jnp.clip((jax.lax.stop_gradient(s2.aux["gema"]) - g0) / (g1 - g0), 0.0, 1.0)
+            terms["grip"] = -wg * self._grip_effort(env, c, s2)
+        if cfg.w_band > 0:                            # the hand-tool force against the band around what the carry needs
+            pool = c["pool"]
+            assert pool is not None, "task.w_band: needs the object pool (per-world masses)"
+            sg = jax.lax.stop_gradient
+            m_obj = jnp.asarray(pool["inert"])[sg(s2.aux["oid"]).astype(jnp.int32), 0]
+            ov = c["L"]["obj_v"]
+            acc = sg(s2.qvel[:, ov:ov + 3] - s.qvel[:, ov:ov + 3]) / cfg.control_dt
+            need = m_obj * norm(acc + jnp.asarray([0.0, 0.0, 9.81], F32)) / cfg.band_mu
+            lo = cfg.band_lo * need
+            hi = jnp.maximum(cfg.band_hi * need, cfg.band_floor)
+            Fh = sg(s2.aux["hforce"])
+            ok = sg((op[:, 2] > rest + 0.02).astype(F32))
+            e = jnp.abs(self._finger_load(env, c, s2))
+            tl = env._touching_servos(s2)[:, jnp.asarray(c["_grip"][0])].astype(F32)   # (_finger_load sets c["_grip"])
+            load = jnp.sum(e * tl, -1) / jnp.maximum(jnp.sum(tl, -1), 1.0)
+            over = jnp.minimum(jnp.maximum(Fh - hi, 0.0) / hi, 3.0)
+            under = jnp.minimum(jnp.maximum(lo - Fh, 0.0) / jnp.maximum(lo, 1e-3), 1.0)
+            terms["band"] = -cfg.w_band * ok * (over - under) * load
         if cfg.w_slip > 0:                            # the tool sliding in the palm's frame while lifted, cm per step
             ok = s.aux["slip_ok"] * jax.lax.stop_gradient((op[:, 2] > rest + 0.02).astype(F32))
             dr = (self.tool_in_palm(env, F, s2) - s.aux["slip_rel"]).reshape(-1, 4, 3)
@@ -1198,7 +1229,31 @@ class HandTask(EngineTask):
                                         self.n_sub * self.refine, contacts=True, com=self.com(state))
             aux = state.aux
         s2 = self._attach(TaskState(q, v, w, state.t + 1, aux))
-        return self._attach(s2._replace(aux=self.spec.after(self, s2, tgt, self.tip_contacts(con))), s2)
+        a2 = self.spec.after(self, s2, tgt, self.tip_contacts(con))
+        if cfg.w_band > 0:                             # the hand-tool normal force at the step's last substep (w_band)
+            a2 = {**a2, "hforce": self.hand_force(con)}
+        return self._attach(s2._replace(aux=a2), s2)
+
+    def hand_force(self, con):
+        """(B,) summed normal force (N) of the contacts between the object and the hand (the palm body and every body
+        below it), no gradient."""
+        if getattr(self, "_hp", None) is None:
+            from nablaengine.envs.dmc import _pair_bodies
+            m = self.original
+            names = [m.body(i).name for i in range(m.nbody)]
+            hand = {names.index("left_hand_C_MC")}
+            for b in range(m.nbody):                   # bodies come after their parents
+                if int(m.body_parentid[b]) in hand:
+                    hand.add(b)
+            ob = self.spec.consts(self)["L"]["obj_body"]
+            b1, b2 = (np.asarray(x) for x in _pair_bodies(self))
+            hp = np.zeros(len(b1) + 1, np.float32)
+            hp[:len(b1)] = [((x in hand) and y == ob) or ((y in hand) and x == ob) for x, y in zip(b1, b2)]
+            self._hp = hp
+        HP = jnp.asarray(self._hp)
+        pair = jnp.where(con["pair"] >= 0, con["pair"], HP.shape[0] - 1)
+        fn = jnp.where(con["valid"], jnp.maximum(con["force_normal"], 0.0), 0.0)
+        return jax.lax.stop_gradient(jnp.sum(fn * HP[pair], -1))
 
     # ------------------------------------------------------------------ contact switches: adaptive steps, switch time
     def _one(self, q, v, w, ctrl, hs, com):

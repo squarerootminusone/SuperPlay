@@ -308,6 +308,18 @@ class HandplayConfig(BenchConfig):
     w_slip: float = opt(0.0, "reward=levels: penalty weight on the tool sliding in the hand while lifted: the mean step "
                         "displacement (cm) of its four keypoints in the palm's frame (the previous step's position held "
                         "fixed)", min=0.0, bitwise=True)
+    grip_ramp: str = opt("", "w_grip brought in late, 'G0,G1': w_grip times clip((gema - G0) / (G1 - G0), 0, 1), gema the "
+                         "batch's goals per finished episode (goals=p2p); empty: w_grip from the start", bitwise=True)
+    obs_effort: bool = opt(False, "obs_set=p2p: the policy also sees each finger servo's effort, kp (target - angle) / force "
+                           "limit (the real hand can estimate it from motor current)", bitwise=True)
+    w_band: float = opt(0.0, "reward=levels: a two-sided band on the hand-tool normal force while the tool is lifted: above "
+                        "the band the mean effort of the touching fingers' servos is charged, below it paid, each scaled by "
+                        "how far outside; the band is band_lo to band_hi times the force the carry needs, tool mass x "
+                        "|tool acceleration + gravity| / band_mu (the upper edge at least band_floor N)", min=0.0, bitwise=True)
+    band_lo: float = opt(1.5, "w_band: the band's lower edge over the needed force", min=0.0, bitwise=True)
+    band_hi: float = opt(4.0, "w_band: the band's upper edge over the needed force", min=0.0, bitwise=True)
+    band_floor: float = opt(2.0, "w_band: the upper edge at least this, N", min=0.0, bitwise=True)
+    band_mu: float = opt(1.0, "w_band: the friction coefficient in the needed force", min=0.01, bitwise=True)
     finger_cap_deg: float = opt(0.0, "> 0: every finger servo target stays within this many degrees of its joint's "
                                 "angle (a compliance cap: in steady contact a servo pushes at most kp x cap)", min=0.0,
                                 bitwise=True)
