@@ -61,7 +61,7 @@ def sim_twist(mu, mu_spin, presses, anchor):
     anchortwist.SPIN_KAPPA = SPIN_KAPPA
     anchortwist.SPIN_F0 = SPIN_F0
     a = SimpleNamespace(press=list(presses), mu=mu, mu_spin=mu_spin, rate=0.01, t0=0.5, hold=2.0, slip_w=0.01)
-    a.rate = max(2 * mu_spin * max(presses) / 4.0, 1e-4)      # the limit reached in about 4 s
+    a.rate = max(2 * mu_spin * min(presses) / 8.0, 1e-4)      # the smallest pinch's limit in about 8 s (quasi-static)
     a.seconds = a.hold + 1.5 * 2 * mu_spin * max(presses) / a.rate
     if ENGINE:   # the engine's own anchors (DK_ANCHOR, DK_ANCHOR_SPIN set before its first build)
         import os
