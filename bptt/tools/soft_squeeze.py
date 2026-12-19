@@ -38,7 +38,7 @@ def squeeze_xml(kind, p, timestep):
         plate = dict(size=f"0.004 {p['blade_y'] + 0.01} 0.003", x=tip - 0.008, top=0.1 + p["blade_z"])
     hz = float(plate["size"].split()[2])
     zp = plate["top"] + 0.01 + hz
-    xml = f"""<mujoco><compiler angle="radian"/><option timestep="{timestep}" integrator="implicitfast" cone="pyramidal"/>
+    xml = f"""<mujoco><compiler angle="radian"/>{soft_objects.SIZE_USER if soft_objects.needs_user(p) else ""}<option timestep="{timestep}" integrator="implicitfast" cone="pyramidal"/>
 <worldbody><geom name="table" type="plane" size="1 1 0.05" friction="0.5 0.005 0.0001" contype="0" conaffinity="3"/>
 {body}
 <body name="plate" pos="{plate['x']} 0 {zp}" gravcomp="1"><joint name="plate" type="slide" axis="0 0 1" damping="20"/>

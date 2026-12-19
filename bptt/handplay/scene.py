@@ -455,6 +455,13 @@ def set_soft_object(xml, kind, p, obj_solimp=""):
     body, tendons = soft_objects.body_xml(kind, p, obj_contact(obj_solimp))
     wb.remove(old[0])
     wb.insert(i, ET.fromstring(body))
+    if soft_objects.needs_user(p):     # the soft joints' user words (k3, eta)
+        sz = root.find("size")
+        if sz is None:
+            sz = ET.Element("size")
+            root.insert(0, sz)
+        assert int(sz.get("nuser_jnt", "2")) == 2, "set_soft_object: the scene's nuser_jnt is not 2"
+        sz.set("nuser_jnt", "2")
     if tendons:
         ten = root.find("tendon")
         if ten is None:

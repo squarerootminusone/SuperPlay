@@ -155,8 +155,10 @@ class HandPlay(Spec):
             assert not cfg.objects and not cfg.sizes and cfg.shape == "box" and not cfg.obj_first, (
                 "task.soft: not with task.objects, task.sizes, task.shape or obj_first")
             self.soft = (cfg.soft, soft_objects.params(cfg.soft, cfg.soft_params))
-            assert not any(self.soft[1].get(x) for x in ("eta", "k3", "spoke_tc")), (
-                "task.soft_params eta, k3, spoke_tc: the squeeze rig only (not yet checked in P2P)")
+            assert not self.soft[1].get("spoke_tc"), "task.soft_params spoke_tc: the squeeze rig only (not yet checked in P2P)"
+            if soft_objects.needs_user(self.soft[1]):   # k3, eta: NablaEngine's soft joints (read at its build)
+                assert os.environ.get("DK_SOFT_JOINT", "1") == "1", "task.soft_params k3 / eta need DK_SOFT_JOINT=1"
+                os.environ["DK_SOFT_JOINT"] = "1"
         self.lpeg = None
         if cfg.shape == "lpeg":                        # the L-peg (scene.lpeg_body) and, with goals=socket, its socket
             v = [float(x) * 1e-3 for x in cfg.lpeg.split(",")]

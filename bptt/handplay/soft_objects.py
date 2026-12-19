@@ -24,8 +24,9 @@ SOFT = ("tproll", "stressball", "spatula")
 # eta (roll, ball): friction loss proportional to each soft joint's spring force, frictionloss = floss + eta k |q|: a
 # Coulomb slider pressed by the spring itself (a wedge damper), the rate-independent loss of foam and paper (loop
 # fraction 2 eta / (1 + eta)). Only tools/soft_squeeze.py applies it so far (it sets dof_frictionloss before each
-# step); task.soft refuses eta > 0 until the engine does. k3 (roll, ball): a hardening spring, force k q + k3 q^3
-# (the rig adds k3 q^3 as an applied force; rig only too), and eta then scales the whole spring force.
+# step). k3 (roll, ball): a hardening spring, force k q + k3 q^3 (the rig adds k3 q^3 as an applied force), and eta
+# then scales the whole spring force. In P2P both go to the soft joints' user words, which NablaEngine reads with
+# DK_SOFT_JOINT=1 (feat/soft-joint; the bound from the substep's start position, as the rig).
 
 DEFAULTS = {
     # toilet roll standing on its end: outer radius, core (cardboard tube) radius, height, total mass
@@ -78,6 +79,19 @@ def _contact(mu, extra=""):
     return f'condim="3" friction="{mu} 0.005 0.0001" contype="2" conaffinity="1"{extra}'
 
 
+SIZE_USER = '<size nuser_jnt="2"/>'   # the joints' user words k3, eta (NablaEngine's DK_SOFT_JOINT)
+
+
+def needs_user(p):
+    """Whether the object's soft joints carry user words (k3 or eta set): the model then needs SIZE_USER."""
+    return p.get("k3", 0.0) > 0 or p.get("eta", 0.0) > 0
+
+
+def _user(p):
+    """The soft joints' user attribute "k3 eta" (NablaEngine DK_SOFT_JOINT; MuJoCo C ignores it, the rig emulates it)."""
+    return f' user="{p.get("k3", 0.0)} {p.get("eta", 0.0)}"' if needs_user(p) else ""
+
+
 def _limit(p):
     w = p.get("limit_w", 0.0)      # > 0: the stop engages over this width (solimplimit 0 -> 0.95), a progressive spring
     fd = p.get("fric_d", 0.0)      # > 0: a stiff friction-loss constraint (solimpfriction d), near-Coulomb at low speed
@@ -106,7 +120,7 @@ def _tproll(p, z0, sa):
     sr = p["seg_r"]
     rc = p["r_out"] - sr
     joint = (f'type="slide" stiffness="{p["k"]}" damping="{p["c"]}" frictionloss="{p["floss"]}" '
-             f'armature="{p["armature"]}" range="{-p["travel"]} {p["out"]}" {_limit(p)}')
+             f'armature="{p["armature"]}" range="{-p["travel"]} {p["out"]}" {_limit(p)}{_user(p)}')
     att = _contact(p["mu"], sa)
     segs, names = [], []
     for a in range(na):
@@ -168,7 +182,7 @@ def _stressball(p, z0, sa):
     core_mass = p["mass"] - spoke_mass * n
     rc = p["radius"] - p["spoke"]
     joint = (f'type="slide" stiffness="{p["k"]}" damping="{p["c"]}" frictionloss="{p["floss"]}" '
-             f'armature="{p["armature"]}" range="{-p["travel"]} {p["out"]}" {_limit(p)}')
+             f'armature="{p["armature"]}" range="{-p["travel"]} {p["out"]}" {_limit(p)}{_user(p)}')
     att = _contact(p["mu"], sa)
     # spoke_tc > 0: the spokes' contacts get solref (spoke_tc, 1), a softer foam surface (rig only so far)
     satt = _contact(p["mu"], sa + (f' solref="{p["spoke_tc"]} 1"' if p.get("spoke_tc", 0) > 0 else ""))
