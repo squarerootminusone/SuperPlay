@@ -234,9 +234,9 @@ def main():
     ckw = {} if a.clamp_kv < 0 else {"clamp_kv": a.clamp_kv}
 
     @jax.jit
-    def eng1(qq, vv, uu):   # one substep (--probe)
-        q1, v1, _w = tk._ffi.step(qq, vv, warm0, uu, fr, com, iterations=a.iters, substeps=1, **ckw)
-        return q1, v1
+    def eng1(qq, vv, uu):   # one substep (--probe); the warm buffer out is the substep's qacc
+        q1, v1, w1 = tk._ffi.step(qq, vv, warm0, uu, fr, com, iterations=a.iters, substeps=1, **ckw)
+        return q1, v1, w1
 
     @jax.jit
     def eng(qq, vv, uu):
@@ -362,8 +362,28 @@ def main():
             dpr = mujoco.MjData(ms[W])
             dpr.qpos[:], dpr.qvel[:], dpr.ctrl[:] = q[W], v[W], tgt[W]
             dpr.qacc_warmstart[:] = 0.0
+            def objective(m_, d_, qacc):   # MuJoCo's solver cost at an acceleration (parity/hoi/contacts_check.py)
+                Ma = np.zeros(m_.nv)
+                mujoco.mj_mulM(m_, d_, Ma, qacc)
+                cost = np.zeros(1)
+                if d_.nefc:
+                    jar = np.zeros(d_.nefc)
+                    mujoco.mj_mulJacVec(m_, d_, jar, qacc)
+                    jar -= d_.efc_aref
+                    mujoco.mj_constraintUpdate(m_, d_, jar, cost, 0)
+                return float(cost[0] + 0.5 * (Ma - d_.qfrc_smooth) @ (qacc - d_.qacc_smooth))
             for k in range(n_sub):
-                qs, vs = eng1(qs, vs, jnp.asarray(tgt, RD))
+                qs, vs, ws = eng1(qs, vs, jnp.asarray(tgt, RD))
+                mujoco.mj_forward(ms[W], dpr)
+                qa_m = dpr.qacc.copy()
+                qa_e = np.asarray(ws, np.float64)[W][:ms[W].nv]
+                c_m, c_e = objective(ms[W], dpr, qa_m), objective(ms[W], dpr, qa_e)
+                print("PROBE_COST", json.dumps(dict(substep=k, cost_mujoco=c_m, cost_engine=c_e,
+                                                    qacc_maxdiff=float(np.abs(qa_m - qa_e).max()),
+                                                    nefc=int(dpr.nefc), efc_type=[int(x) for x in dpr.efc_type],
+                                                    efc_D=[float(x) for x in dpr.efc_D],
+                                                    efc_aref=[float(x) for x in dpr.efc_aref])), flush=True)
+                mujoco.mj_forward(ms[W], dpr)
                 mujoco.mj_step(ms[W], dpr)
                 mujoco.mj_forward(ms[W], dpr)
                 qe_, ve_ = np.asarray(qs, np.float64)[W], np.asarray(vs, np.float64)[W]
