@@ -27,9 +27,10 @@ DEFAULTS = {
     "tproll": dict(r_out=0.055, r_core=0.021, height=0.10, mass=0.13, n_circ=8, n_axial=1, seg_r=0.019,
                    k=400.0, c=2.0, floss=0.3, travel=0.02, out=0.003, limit_tc=0.01, k_nb=200.0, k_sum=50.0,
                    armature=0.02, mu=0.6),
-    # foam stress ball: radius, mass, 12 spokes along an icosahedron's vertices
+    # foam stress ball: radius, mass, 12 spokes along an icosahedron's vertices; core_hit 0: the core sphere does not
+    # collide (the spokes cover it even at full travel), which saves a geom in every hand and table pair test
     "stressball": dict(radius=0.035, mass=0.04, core=0.012, spoke=0.016, k=150.0, c=0.5, floss=0.02,
-                       travel=0.012, out=0.004, limit_tc=0.01, k_vol=20.0, armature=0.02, mu=0.8),
+                       travel=0.012, out=0.004, limit_tc=0.01, k_vol=20.0, armature=0.02, mu=0.8, core_hit=0),
     # wooden spatula: handle half extents (x along the handle), mass; a rubber blade of n_blade hinged plates
     "spatula": dict(handle_x=0.11, handle_y=0.012, handle_z=0.004, mass=0.045, blade_x=0.035, blade_y=0.024,
                     blade_z=0.0025, blade_mass=0.012, n_blade=2, k_bend=0.4, c_bend=0.004, travel=0.6,
@@ -170,7 +171,8 @@ def _stressball(p, z0, sa):
                       f'<joint name="{nm}" axis="1 0 0" {joint}/>'
                       f'<geom name="{nm}" type="sphere" size="{p["spoke"]}" mass="{spoke_mass:.6f}" {att} '
                       f'rgba="0.95 0.45 0.2 1"/></body>')
-    core = (f'<geom name="obj" type="sphere" size="{p["core"]}" mass="{core_mass:.6f}" {att} '
+    catt = att if p["core_hit"] else att.replace('contype="2" conaffinity="1"', 'contype="0" conaffinity="0"')
+    core = (f'<geom name="obj" type="sphere" size="{p["core"]}" mass="{core_mass:.6f}" {catt} '
             f'rgba="0.95 0.45 0.2 1"/>')
     body = f'<body name="obj" pos="0 0 {z0}"><freejoint name="obj"/>{core}{"".join(spokes)}</body>'   # 12 children
     ten = (f'<fixed name="soft_vol" stiffness="{p["k_vol"]}" springlength="0">'
