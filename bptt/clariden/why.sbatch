@@ -23,6 +23,7 @@ done
 wait
 for d in $RUN/w_*/; do echo "$(basename $d) DONE=$(cat $d/DONE 2>/dev/null) $(tail -1 $d/log.jsonl 2>/dev/null | cut -c1-160)"; done
 echo "WHY_TRAIN_DONE $(date +%T)"
+[ -n "${NOEVAL:-}" ] && exit 0                 # NOEVAL=1: training only (smoke runs)
 # each arm's last checkpoint through tools/dropwhy.py (its own config), one per GPU
 srun --overlap --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "source $C/bptt/clariden/env-m17.sh && export DK_FP64=0 XLA_PYTHON_CLIENT_PREALLOCATE=false && cd \$HP_CODE
   grep -v '^#' $C/bptt/clariden/$ARMSF | { while read -r g n rest; do

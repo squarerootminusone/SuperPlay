@@ -1,0 +1,5 @@
+# smoke (debug partition, 4 min): Play2Perfect's privileged critic inputs (task.critic_extra=p2p) and the reward-term log
+0 c_smoke_priv nm run.seed=0|learner.num_envs=1024|task.critic_extra=p2p|task.log_terms=true|run.updates=1000000|eval.every=200|run.ckpt_every=200|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 4
+1 c_smoke_log nm run.seed=0|learner.num_envs=1024|task.log_terms=true|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 4
+2 c_smoke_objvel nm run.seed=0|learner.num_envs=1024|task.critic_extra=objvel|task.log_terms=true|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 4
+3 c_smoke_plain nm run.seed=0|learner.num_envs=1024|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 4
