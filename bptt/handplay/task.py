@@ -1097,18 +1097,21 @@ def _joint_groups(tk):
     m = tk.original
     arm = sorted((int(m.body(m.jnt_bodyid[j]).name[-1]), int(m.jnt_dofadr[j])) for j in range(m.njnt)
                  if re.fullmatch(r"link[1-7]", m.body(m.jnt_bodyid[j]).name) and m.jnt_type[j] == 3)
-    assert [k for k, _ in arm] == list(range(1, 8)), arm
+    assert not arm or [k for k, _ in arm] == list(range(1, 8)), arm      # no arm: hand joints only (no speed keys)
     arm_d = [d for _, d in arm]
     hand_d = [int(m.jnt_dofadr[j]) for j in range(m.njnt) if m.jnt_type[j] == 3 and int(m.jnt_dofadr[j]) not in arm_d]   # hinges: not the inert padding slides
     assert hand_d, "no hand joints"
-    return np.asarray(arm_d), np.asarray(hand_d)
+    return np.asarray(arm_d, np.int32), np.asarray(hand_d)
 
 
 def joint_speeds(mot):
     """Eval keys from the summed |joint speed| over live world-steps (sums per arm joint, the hand's mean, the count):
     rad/s per arm joint, the groups (joints 1-3 should stay low, the wrist 5-7 and the hand do the turning) and the
     wrist's and hand's speed over joints 1-3's."""
-    mot = np.asarray(mot, np.float64); c = max(mot[-1], 1.0); j = mot[:7] / c; h = float(mot[7] / c)
+    mot = np.asarray(mot, np.float64)
+    if len(mot) != 9:                                  # no 7-joint arm
+        return {}
+    c = max(mot[-1], 1.0); j = mot[:7] / c; h = float(mot[7] / c)
     a, w = float(j[:3].mean()), float(j[4:7].mean())
     return {**{f"speed_j{k + 1}": round(float(j[k]), 4) for k in range(7)}, "speed_arm123": round(a, 4),
             "speed_wrist567": round(w, 4), "speed_hand": round(h, 4), "wrist_over_arm": round(w / max(a, 1e-9), 3),

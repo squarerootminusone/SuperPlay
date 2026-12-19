@@ -29,12 +29,18 @@ def main():
         b = registry.get(cfg.family)(cfg).build({"batch_sizes": (N,)})
         return cfg, b.env
 
+    def fmask(env):                                   # the finger servos' actions (absolute targets), not the arm's
+        fa = np.asarray(env.task.spec.consts(env.task)["fabs"], bool)
+        assert fa.shape == (env.action_dim,) and fa.sum() > 0, (fa.shape, env.action_dim)
+        return jnp.asarray(fa)
+
     def roll(env, k0, steps=25):
         s = env.batch_reset(jax.random.PRNGKey(k0), N)
         step = jax.jit(env.batch_step)
+        fm = fmask(env)
         for k in range(steps):
             a = jax.random.uniform(jax.random.PRNGKey(100 * k0 + k), (N, env.action_dim), minval=-1, maxval=1)
-            a = a.at[:, 7:].set(jnp.abs(a[:, 7:]))                  # fingers mostly closing: contacts
+            a = jnp.where(fm, jnp.abs(a), 0.0)                      # arm still, fingers closing at random: contacts
             s = step(s, a)
         return s
     # 1. surface distance
@@ -49,7 +55,12 @@ def main():
     loc = np.stack([np.stack([-(hx + w), 0.3 * hy, 0 * hx], -1) for w in want], 1).astype(np.float32)   # (B, 3, 3), off axis
     pts = op[:, None, :] + jnp.einsum("bij,bkj->bki", R, jnp.asarray(loc))
     d = np.asarray(sp.surface_dist(tk, s.ts, F, pts))
-    err = np.abs(d - want[None]).max()
+    exp = np.broadcast_to(want[None], d.shape).astype(np.float64)
+    if cfg.obj_capsule:                               # a round handle's end is a half sphere of its radius past hx
+        cyl = P["cyl"][oid][:, None]; r = P["cyl_size"][oid, 0][:, None]
+        exp = np.where(cyl, np.maximum(np.sqrt(want[None] ** 2 + (0.3 * r) ** 2) - r, 0.0), exp)
+    out["capsule_rows"] = int(P["cyl"][oid].sum()) if cfg.obj_capsule else 0
+    err = np.abs(d - exp).max()
     out["surf_err_mm"] = round(float(err) * 1e3, 3); ok &= err < 5e-4
     tipd = np.asarray(sp.surface_dist(tk, s.ts, F, sp.tips(tk, F), cfg.reach_tip_r))
     tc = np.asarray(s.ts.aux["tipc"]) > 0
@@ -85,7 +96,7 @@ def main():
         viol, caps = [], []
         for k in range(15):
             a = jax.random.uniform(jax.random.PRNGKey(900 + k), (N, env.action_dim), minval=-1, maxval=1)
-            a = a.at[:, 7:].set(1.0)                                     # fingers closing hard
+            a = jnp.where(fmask(env), 1.0, 0.0)                          # arm still, fingers closing hard
             s2 = step(s, a)
             if name == "gripctrl":
                 fof, kk = tk.finger_servos()

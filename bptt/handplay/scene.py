@@ -424,12 +424,13 @@ def set_friction(xml, rest, tip):
 
 
 def set_obj_condim(xml, condim, torsion):
-    """The scene's MJCF text with the object geoms (obj_*) at this contact dimension and torsional friction (a contact
+    """The scene's MJCF text with the object geoms (obj, obj_*) at this contact dimension and torsional friction (a contact
     takes the larger of its two geoms' condim and friction values)."""
     root = ET.fromstring(xml)
     n = 0
     for g in root.iter("geom"):
-        if (g.get("name") or "").startswith("obj_"):
+        nm = g.get("name") or ""
+        if nm == "obj" or nm.startswith("obj_"):       # the L-peg's long arm is "obj", its short arm "obj_b"
             g.set("condim", str(condim))
             f = (g.get("friction") or "1 0.005 0.0001").split()
             g.set("friction", f"{f[0]} {torsion} {f[2] if len(f) > 2 else 0.0001}")

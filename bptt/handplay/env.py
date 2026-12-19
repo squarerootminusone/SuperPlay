@@ -294,6 +294,8 @@ class HandPlay(Spec):
                               for n in scene.ARM_JOINTS], np.int32)
             fing_v = np.array([a for a in L["hand_v"] if a not in set(arm_v.tolist())], np.int32)
             assert len(arm_v) == 7 and len(fing_v) == len(L["hand_v"]) - 7
+        assert cfg.finger_action == "absolute" or (cfg.force_cap <= 0 and cfg.finger_cap_deg <= 0 and cfg.grip_ctrl <= 0), \
+            "task.force_cap, finger_cap_deg, grip_ctrl: act on absolute finger targets only (finger_action=absolute)"
         arm_w = None
         if cfg.w_vel_arm_j:
             arm_w = np.array([float(x) for x in cfg.w_vel_arm_j.split(",")], np.float32)
@@ -577,7 +579,11 @@ class HandPlay(Spec):
         box = sq(jnp.abs(p) - g("box")[:, None, :])
         cs = g("cyl_size")                                                            # radius, half length
         rr = jnp.sqrt(p[..., 1] ** 2 + p[..., 2] ** 2 + 1e-12)                       # radial, from the x axis
-        cyl = sq(jnp.stack([jnp.abs(p[..., 0]) - cs[:, None, 1], rr - cs[:, None, 0]], -1))
+        if self.cfg.obj_capsule:                       # round handles collide as capsules: round ends past the half length
+            ax = jnp.maximum(jnp.abs(p[..., 0]) - cs[:, None, 1], 0.0)
+            cyl = jnp.maximum(jnp.sqrt(ax * ax + rr * rr) - cs[:, None, 0], 0.0) ** 2
+        else:
+            cyl = sq(jnp.stack([jnp.abs(p[..., 0]) - cs[:, None, 1], rr - cs[:, None, 0]], -1))
         hand2 = jnp.where(g("cyl")[:, None] > 0.5, cyl, box)
         ph = p - jnp.stack([g("head_x"), jnp.zeros_like(oid, F32), jnp.zeros_like(oid, F32)], -1)[:, None, :]
         head2 = jnp.where(g("head_on")[:, None] > 0.5, sq(jnp.abs(ph) - g("head")[:, None, :]), 1e6)
@@ -716,7 +722,7 @@ class HandPlay(Spec):
             K = GOAL_DRAWS
 
             def draws(seed, k):
-                key = jax.random.fold_in(jax.random.fold_in(jax.random.PRNGKey(17), seed.astype(jnp.uint32)), k.astype(jnp.uint32))
+                key = jax.random.fold_in(jax.random.fold_in(jax.random.PRNGKey(17), seed.astype(jnp.int32).astype(jnp.uint32)), k.astype(jnp.uint32))
                 k1, k2, k3 = jax.random.split(key, 3)
                 return (jax.random.uniform(k1, (K, 3), F32, -P2P_DELTA_M, P2P_DELTA_M), jax.random.normal(k2, (K, 3), F32),
                         jax.random.uniform(k3, (K,), F32, -math.radians(P2P_DELTA_DEG), math.radians(P2P_DELTA_DEG)))
@@ -1265,7 +1271,7 @@ class HandTask(EngineTask):
         a = state.aux
 
         def draw(seed, t):
-            k = jax.random.split(jax.random.fold_in(jax.random.fold_in(jax.random.PRNGKey(31), seed.astype(jnp.uint32)),
+            k = jax.random.split(jax.random.fold_in(jax.random.fold_in(jax.random.PRNGKey(31), seed.astype(jnp.int32).astype(jnp.uint32)),
                                                     t.astype(jnp.uint32)), 4)
             return (jax.random.uniform(k[0], ()), jax.random.uniform(k[1], ()),
                     jax.random.normal(k[2], (3,), F32), jax.random.normal(k[3], (3,), F32))
