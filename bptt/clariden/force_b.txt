@@ -1,0 +1,7 @@
+# Node 2, 19 Dec default, 1 h, seed 0, learner copy NablaPO-asm: force band scaled to the load (w_band 1, kept with the
+# effort cost; w_band 4 without it got 3.9 goals on 18 Dec); the grip layer (touching fingers capped at 0.15 of their limit,
+# raised on slip); anchor (targets pulled 10% toward a slow copy of the actor from update 3,000); contact cut.
+0 fo_band_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.w_band=1.0 bench 60
+1 fo_gctrl_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.grip_ctrl=0.15 bench 60
+2 fo_anchor_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|learner.targets.anchor=0.1 bench 60
+3 fo_cut_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|learner.window.contact_cut=true bench 60

@@ -1,0 +1,7 @@
+# Node 1, 19 Dec default, 1 h, seed 0: fixed 2 cm tolerance + no lift; the same with the effort cost ramped over 3-18
+# goals per episode; reach to the tool's surface (not its centre); target-force tracking on the touching fingers' servo
+# load (Closing the Reality Gap's form; target 0.1 of the limit, half the default's touching median 0.21-0.23, gripdepth).
+0 fo_tl_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.p2p_tol1=0.02|task.w_lift=0 bench 60
+1 fo_tl18_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.p2p_tol1=0.02|task.w_lift=0|task.grip_ramp=3,18 bench 60
+2 fo_surf_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.reach_to=surface bench 60
+3 fo_ftrack_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.w_ftrack=1.0|task.ftrack_e=0.1|task.ftrack_sigma=0.1 bench 60

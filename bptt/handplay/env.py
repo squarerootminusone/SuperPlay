@@ -474,8 +474,10 @@ class HandPlay(Spec):
             extra = {**extra, "stage": zero}
         if cfg.w_band > 0:                             # the hand-tool normal force of the last step, N (w_band)
             extra = {**extra, "hforce": zero}
-        if cfg.w_slip > 0:                             # the tool's keypoints in the palm's frame, last step (w_slip)
+        if cfg.w_slip > 0 or cfg.grip_ctrl > 0:        # the tool's keypoints in the palm's frame, last step (w_slip)
             extra = {**extra, "slip_rel": jnp.zeros((B, 12), F32), "slip_ok": zero}
+        if cfg.grip_ctrl > 0:                          # the grip layer's force cap per world (share of the limit)
+            extra = {**extra, "gc_cap": zero + cfg.grip_ctrl}
         if cfg.w_vib > 0:                              # the tool's 12 point velocities and their last change (w_vib)
             extra = {**extra, "vib_v": jnp.zeros((B, 36), F32), "vib_dv": jnp.zeros((B, 36), F32), "vib_n": zero}
         ko = self.kp_world(env, extra["oid"]) if "oid" in extra else None
@@ -541,16 +543,44 @@ class HandPlay(Spec):
 
     def after(self, env, s2, tgt, tipc):
         a = self._after0(env, s2, tgt, tipc)
-        if self.cfg.w_slip > 0:
+        cfg = self.cfg
+        if cfg.w_slip > 0 or cfg.grip_ctrl > 0:
             F = env.frames(s2)
             z = jax.lax.stop_gradient(self.obj_pose(env, F)[0][:, 2])
-            a = {**a, "slip_rel": jax.lax.stop_gradient(self.tool_in_palm(env, F, s2)),
-                 "slip_ok": (z > s2.aux["rest_z"] + 0.02).astype(F32)}
+            rel = jax.lax.stop_gradient(self.tool_in_palm(env, F, s2))
+            ok = (z > s2.aux["rest_z"] + 0.02).astype(F32)
+            if cfg.grip_ctrl > 0:                      # slip over the last step (cm), both ends lifted, raises the cap
+                d = (rel - s2.aux["slip_rel"]).reshape(-1, 4, 3)
+                slip = s2.aux["slip_ok"] * ok * 100.0 * jnp.mean(jnp.sqrt(jnp.sum(d * d, -1) + 1e-12), -1)
+                base = cfg.grip_ctrl
+                kept = base + cfg.grip_ctrl_decay * (s2.aux["gc_cap"] - base)
+                a = {**a, "gc_cap": jnp.minimum(jnp.maximum(base * (1.0 + cfg.grip_ctrl_slip * slip), kept), 1.0)}
+            a = {**a, "slip_rel": rel, "slip_ok": ok}
         if self.cfg.w_vib > 0:
             vk = jax.lax.stop_gradient(self.point_vel(env, s2).reshape(-1, 36))
             a = {**a, "vib_dv": jnp.where(s2.aux["vib_n"][:, None] > 0, vk - s2.aux["vib_v"], 0.0), "vib_v": vk,
                  "vib_n": s2.aux["vib_n"] + 1.0}
         return a
+
+    def surface_dist(self, env, s, F, pts):
+        """(B, P) distance (m) of world points pts (B, P, 3) to the tool's surface: its handle (cuboid, or cylinder along
+        x) and head (cuboid centred head_x along x), 0 on or inside; smoothed at 0 (sqrt(d^2 + 1e-6) - 1e-3)."""
+        pool = self.consts(env)["pool"]
+        assert pool is not None, "task.reach_to=surface: needs the object pool (shapes)"
+        P = pool["P"]
+        oid = jax.lax.stop_gradient(s.aux["oid"]).astype(jnp.int32)
+        g = lambda k: jnp.asarray(np.asarray(P[k], np.float32))[oid]
+        op, R = self.obj_pose(env, F)
+        p = jnp.einsum("bji,bkj->bki", R, pts - op[:, None, :])                     # body frame
+        sq = lambda q: jnp.sum(jnp.maximum(q, 0.0) ** 2, -1)
+        box = sq(jnp.abs(p) - g("box")[:, None, :])
+        cs = g("cyl_size")                                                            # radius, half length
+        rad = jnp.sqrt(p[..., 1] ** 2 + p[..., 2] ** 2 + 1e-12)
+        cyl = sq(jnp.stack([jnp.abs(p[..., 0]) - cs[:, None, 1], rad - cs[:, None, 0]], -1))
+        hand2 = jnp.where(g("cyl")[:, None] > 0.5, cyl, box)
+        ph = p - jnp.stack([g("head_x"), jnp.zeros_like(oid, F32), jnp.zeros_like(oid, F32)], -1)[:, None, :]
+        head2 = jnp.where(g("head_on")[:, None] > 0.5, sq(jnp.abs(ph) - g("head")[:, None, :]), 1e6)
+        return jnp.sqrt(jnp.minimum(hand2, head2) + 1e-6) - 1e-3
 
     def point_vel(self, env, s, F=None):
         """(B, 12, 3) world velocities of 12 points on the tool: +-r and +-r/2 on its body axes (r half the handle's
@@ -893,8 +923,12 @@ class HandPlay(Spec):
         cfg, c = self.cfg, self.consts(env)
         op, _ = self.obj_pose(env, F)
         palm = F.site_xpos(c["L"]["palm_site"])
-        d_tips = norm(self.tips(env, F) - op[:, None, :])
-        d_reach = (jnp.sum(d_tips, -1) + norm(palm - op)) / 6.0
+        if cfg.reach_to == "surface":
+            sd = self.surface_dist(env, s2, F, jnp.concatenate([self.tips(env, F), palm[:, None, :]], 1))
+            d_reach = jnp.sum(sd, -1) / 6.0
+        else:
+            d_tips = norm(self.tips(env, F) - op[:, None, :])
+            d_reach = (jnp.sum(d_tips, -1) + norm(palm - op)) / 6.0
         sg_ = s2
         if cfg.goals in ("p2p", "socket"):             # the goal in force during the step: s2 may hold the next one
             sg_ = s2._replace(aux={**s2.aux, **{k: s.aux[k] for k in ("goal_pos", "goal_R", "goal_kp")}})
@@ -938,6 +972,12 @@ class HandPlay(Spec):
             over = jnp.minimum(jnp.maximum(Fh - hi, 0.0) / hi, 3.0)
             under = jnp.minimum(jnp.maximum(lo - Fh, 0.0) / jnp.maximum(lo, 1e-3), 1.0)
             terms["band"] = -cfg.w_band * ok * (over - under) * load
+        if cfg.w_ftrack > 0:                          # touching fingers' servo load near a target (Closing the Reality Gap)
+            e = jnp.abs(self._finger_load(env, c, s2))
+            tl = env._touching_servos(s2)[:, jnp.asarray(c["_grip"][0])].astype(F32)
+            ok = jax.lax.stop_gradient((op[:, 2] > rest + 0.02).astype(F32))
+            g = jnp.exp(-((e - cfg.ftrack_e) ** 2) / (2.0 * cfg.ftrack_sigma ** 2))
+            terms["ftrack"] = cfg.w_ftrack * ok * jnp.sum(g * tl, -1) / jnp.maximum(jnp.sum(tl, -1), 1.0)
         if cfg.w_vib > 0:                             # the tool jerking or chattering (smooth turning and travel are free)
             dv = self.point_vel(env, s2, F) - self.point_vel(env, s)
             prev = jax.lax.stop_gradient(s.aux["vib_dv"]).reshape(dv.shape)
@@ -1070,8 +1110,12 @@ class HandTask(EngineTask):
 
     def _force_cap(self, c, state, t):
         """task.force_cap: touching fingers' targets within force_cap x limit / kp of their joints' angles."""
-        cap = self.spec.cfg.force_cap
-        if cap <= 0:
+        cfg = self.spec.cfg
+        cap = cfg.force_cap
+        if cfg.grip_ctrl > 0:                          # task.grip_ctrl: the grip layer's cap per world, raised on slip
+            assert cap <= 0, "task.grip_ctrl: not with task.force_cap"
+            cap = jax.lax.stop_gradient(state.aux["gc_cap"])[:, None]
+        elif cap <= 0:
             return t
         _, k = self.finger_servos()
         q = state.qpos @ jnp.asarray(c["read"]).T

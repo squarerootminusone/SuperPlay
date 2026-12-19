@@ -320,6 +320,25 @@ class HandplayConfig(BenchConfig):
     w_slip: float = opt(0.0, "reward=levels: penalty weight on the tool sliding in the hand while lifted: the mean step "
                         "displacement (cm) of its four keypoints in the palm's frame (the previous step's position held "
                         "fixed)", min=0.0, bitwise=True)
+    reach_to: str = opt("centre", "reward=levels: what the reach term measures the fingertips' and palm's distance to. "
+                        "centre: the tool's body origin (the handle's centre). surface: the tool's surface (handle cuboid "
+                        "or cylinder and head cuboid, pool objects), 0 on or inside it, so pressing deeper earns nothing",
+                        choices=("centre", "surface"), bitwise=True)
+    w_ftrack: float = opt(0.0, "reward=levels: target-force tracking (Closing the Reality Gap, arXiv 2601.02778): while the "
+                          "tool is lifted, the mean over the servos of touching fingers of exp(-(|load| - ftrack_e)^2 / "
+                          "(2 ftrack_sigma^2)), load = kp (target - angle) / force limit; 0 with no finger touching",
+                          min=0.0, bitwise=True)
+    ftrack_e: float = opt(0.1, "w_ftrack: the target load (share of the servo's force limit)", min=0.0, bitwise=True)
+    ftrack_sigma: float = opt(0.1, "w_ftrack: the width (the paper's 0.10)", min=1e-4, bitwise=True)
+    grip_ctrl: float = opt(0.0, "> 0: a low-level grip-force layer below the policy (after the slip-reflex controllers, "
+                           "arXiv 2602.16127, 2606.11767): while a finger's tip touches the tool, its servo targets stay "
+                           "close enough to the joint angles that the servo pushes at most cap x its force limit; cap is "
+                           "this value, raised on slip: cap = min(1, grip_ctrl (1 + grip_ctrl_slip x slip)), slip the mean "
+                           "motion of the tool's keypoints in the palm's frame over the last step (cm, tool lifted), and "
+                           "decays back by grip_ctrl_decay per step", min=0.0, bitwise=True)
+    grip_ctrl_slip: float = opt(4.0, "grip_ctrl: the cap's gain per cm of slip per step", min=0.0, bitwise=True)
+    grip_ctrl_decay: float = opt(0.9, "grip_ctrl: share of the cap above its base kept per step", min=0.0, max=1.0,
+                                 bitwise=True)
     w_vib: float = opt(0.0, "reward=levels: penalty weight on the tool vibrating: from the velocities of 12 points on it "
                        "(+-r and +-r/2 on its axes, r half the handle's length), their change per step dv; task.vib "
                        "picks the measure; charged as sqrt(1 + (x / vib_scale)^2) - 1 per step", min=0.0, bitwise=True)
@@ -727,6 +746,12 @@ class HandEnv(BenchEnv):
     def survival(self, state, tau=(0.02, 0.04)):
         import jax.numpy as jnp
         return jnp.ones(state.ts.qpos.shape[0])
+
+    def contact_cut(self, state, nxt):
+        """learner.window.contact_cut (the learner copy NablaPO-asm, from the assembly branch): a fingertip made or broke
+        contact with the object in this step (aux tipc, 0/1 per fingertip). An AHAC-style cut point."""
+        import jax.numpy as jnp
+        return jnp.any(jnp.abs(nxt.ts.aux["tipc"] - state.ts.aux["tipc"]) > 0.5, -1)
 
 
 class HandplayTask(BenchTask):
