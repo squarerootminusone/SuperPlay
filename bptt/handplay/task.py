@@ -325,6 +325,8 @@ class HandplayConfig(BenchConfig):
                         "collision capsule (and the palm point) and the tool's surface (handle cuboid, cylinder or capsule, "
                         "head cuboid; pool objects), 0 touching, so pressing deeper earns nothing",
                         choices=("centre", "surface"), bitwise=True)
+    reach_tip_r: float = opt(0.0125, "unused since 19 Dec (reach_to=surface now measures from the fingertips' collision "
+                             "capsules); kept so that older runs' configs still load", min=0.0, bitwise=True)
     w_ftrack: float = opt(0.0, "reward=levels: target-force tracking (Closing the Reality Gap, arXiv 2601.02778): while the "
                           "tool is lifted, the mean over the servos of touching fingers of exp(-(|load| - ftrack_e)^2 / "
                           "(2 ftrack_sigma^2)), load = kp (target - angle) / force limit; 0 with no finger touching",
