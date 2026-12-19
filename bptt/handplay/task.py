@@ -320,6 +320,16 @@ class HandplayConfig(BenchConfig):
     w_slip: float = opt(0.0, "reward=levels: penalty weight on the tool sliding in the hand while lifted: the mean step "
                         "displacement (cm) of its four keypoints in the palm's frame (the previous step's position held "
                         "fixed)", min=0.0, bitwise=True)
+    w_vib: float = opt(0.0, "reward=levels: penalty weight on the tool vibrating: from the velocities of 12 points on it "
+                       "(+-r and +-r/2 on its axes, r half the handle's length), their change per step dv; task.vib "
+                       "picks the measure; charged as sqrt(1 + (x / vib_scale)^2) - 1 per step", min=0.0, bitwise=True)
+    vib: str = opt("jerk", "w_vib's measure x. jerk: mean over the points of |dv(t) - dv(t-1)| (the change of the "
+                   "acceleration; smooth turning or travel gives ~0). reversal: mean of sqrt(max(0, -dv(t).dv(t-1))) "
+                   "(only an acceleration that flips direction from one step to the next, i.e. chatter)",
+                   choices=("jerk", "reversal"), bitwise=True)
+    vib_scale: float = opt(0.01, "w_vib: the measure's scale, m/s per step (quadratic below, linear above)", min=1e-6,
+                           bitwise=True)
+    vib_ramp: str = opt("", "w_vib brought in late, 'G0,G1', as grip_ramp", bitwise=True)
     grip_ramp: str = opt("", "w_grip brought in late, 'G0,G1': w_grip times clip((gema - G0) / (G1 - G0), 0, 1), gema the "
                          "batch's goals per finished episode (goals=p2p); empty: w_grip from the start", bitwise=True)
     obs_effort: bool = opt(False, "obs_set=p2p: the policy also sees each finger servo's effort, kp (target - angle) / force "

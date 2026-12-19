@@ -476,6 +476,8 @@ class HandPlay(Spec):
             extra = {**extra, "hforce": zero}
         if cfg.w_slip > 0:                             # the tool's keypoints in the palm's frame, last step (w_slip)
             extra = {**extra, "slip_rel": jnp.zeros((B, 12), F32), "slip_ok": zero}
+        if cfg.w_vib > 0:                              # the tool's 12 point velocities and their last change (w_vib)
+            extra = {**extra, "vib_v": jnp.zeros((B, 36), F32), "vib_dv": jnp.zeros((B, 36), F32), "vib_n": zero}
         ko = self.kp_world(env, extra["oid"]) if "oid" in extra else None
         gkp = (gpos[:, None, :] + mv(Rg[:, None], ko) if ko is not None
                else gpos[:, None, :] + mv(Rg[:, None], jnp.asarray(c["kp"])[None]))
@@ -544,7 +546,26 @@ class HandPlay(Spec):
             z = jax.lax.stop_gradient(self.obj_pose(env, F)[0][:, 2])
             a = {**a, "slip_rel": jax.lax.stop_gradient(self.tool_in_palm(env, F, s2)),
                  "slip_ok": (z > s2.aux["rest_z"] + 0.02).astype(F32)}
+        if self.cfg.w_vib > 0:
+            vk = jax.lax.stop_gradient(self.point_vel(env, s2).reshape(-1, 36))
+            a = {**a, "vib_dv": jnp.where(s2.aux["vib_n"][:, None] > 0, vk - s2.aux["vib_v"], 0.0), "vib_v": vk,
+                 "vib_n": s2.aux["vib_n"] + 1.0}
         return a
+
+    def point_vel(self, env, s, F=None):
+        """(B, 12, 3) world velocities of 12 points on the tool: +-r and +-r/2 on its body axes (r half the handle's
+        length, as the sphere12 keypoints), from the free joint's linear (world) and angular (body) velocity."""
+        F = env.frames(s) if F is None else F
+        _, R = self.obj_pose(env, F)
+        ov, pool = self.consts(env)["L"]["obj_v"], self.consts(env)["pool"]
+        if pool is not None:
+            r = 0.5 * 0.04 * jnp.asarray(pool["scale"])[jax.lax.stop_gradient(s.aux["oid"]).astype(jnp.int32), 0]
+        else:
+            r = jnp.full(R.shape[:1], self.cfg.half, F32)
+        K = np.concatenate([np.eye(3), -np.eye(3)]).astype(np.float32)
+        k = r[:, None, None] * jnp.asarray(np.concatenate([K, 0.5 * K]))[None]          # (B, 12, 3) body frame
+        v, w = s.qvel[:, ov:ov + 3], s.qvel[:, ov + 3:ov + 6]
+        return v[:, None, :] + mv(R[:, None], jnp.cross(jnp.broadcast_to(w[:, None, :], k.shape), k))
 
     def _after0(self, env, s2, tgt, tipc):
         """The bookkeeping part of the state after a step (no gradient): servo targets, fingertip contacts, the
@@ -917,6 +938,19 @@ class HandPlay(Spec):
             over = jnp.minimum(jnp.maximum(Fh - hi, 0.0) / hi, 3.0)
             under = jnp.minimum(jnp.maximum(lo - Fh, 0.0) / jnp.maximum(lo, 1e-3), 1.0)
             terms["band"] = -cfg.w_band * ok * (over - under) * load
+        if cfg.w_vib > 0:                             # the tool jerking or chattering (smooth turning and travel are free)
+            dv = self.point_vel(env, s2, F) - self.point_vel(env, s)
+            prev = jax.lax.stop_gradient(s.aux["vib_dv"]).reshape(dv.shape)
+            if cfg.vib == "jerk":
+                x = jnp.mean(norm(dv - prev), -1)
+            else:
+                x = jnp.mean(jnp.sqrt(jnp.maximum(-jnp.sum(dv * prev, -1), 0.0) + 1e-12) - 1e-6, -1)
+            wv = cfg.w_vib * (s.aux["vib_n"] >= 2.0).astype(F32)
+            if cfg.vib_ramp:
+                assert cfg.goals == "p2p", "task.vib_ramp: needs goals=p2p (its goals-per-episode mean)"
+                g0, g1 = (float(x_) for x_ in cfg.vib_ramp.split(","))
+                wv = wv * jnp.clip((jax.lax.stop_gradient(s2.aux["gema"]) - g0) / (g1 - g0), 0.0, 1.0)
+            terms["vib"] = -wv * (jnp.sqrt(1.0 + (x / cfg.vib_scale) ** 2) - 1.0)
         if cfg.w_slip > 0:                            # the tool sliding in the palm's frame while lifted, cm per step
             ok = s.aux["slip_ok"] * jax.lax.stop_gradient((op[:, 2] > rest + 0.02).astype(F32))
             dr = (self.tool_in_palm(env, F, s2) - s.aux["slip_rel"]).reshape(-1, 4, 3)
