@@ -230,7 +230,10 @@ class HandPlay(Spec):
             xml = scene.set_tip_pad(xml, [float(x) for x in self.cfg.tip_pad.replace(";", ",").split(",")])
         if self.soft is not None:
             xml = scene.set_soft_object(xml, *self.soft, self.cfg.obj_solimp + (";" + self.cfg.obj_solref if self.cfg.obj_solref else ""))
-        if self.cfg.obj_condim != 3:
+        if self.cfg.obj_condim != 3 and self.cfg.torsion_on == "tips":
+            assert self.cfg.hand == "sharpa", "task.torsion_on=tips: needs task.hand=sharpa"
+            xml = scene.set_tip_condim(xml, self.cfg.obj_condim, self.cfg.obj_torsion)
+        elif self.cfg.obj_condim != 3:
             xml = scene.set_obj_condim(xml, self.cfg.obj_condim, self.cfg.obj_torsion)
         if self.cfg.goals == "socket":
             c = self.cfg

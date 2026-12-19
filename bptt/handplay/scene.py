@@ -423,6 +423,26 @@ def set_friction(xml, rest, tip):
     return ET.tostring(root, encoding="unicode")
 
 
+def set_tip_condim(xml, condim, torsion):
+    """The scene's MJCF text with the five Sharpa fingertip geoms at this contact dimension and torsional friction (a
+    contact takes the larger condim and friction values of its two geoms: only the fingertips' contacts get the rows)."""
+    root = ET.fromstring(xml)
+    tips = set(json.loads(SHARPA_META.read_text())["tips"])
+    n = 0
+    for b in root.find("worldbody").iter():
+        if b.get("name") not in tips:
+            continue
+        for g in b.findall("geom"):
+            if g.get("class") == "sharpa_visual":
+                continue
+            g.set("condim", str(condim))
+            f = (g.get("friction") or "1 0.005 0.0001").split()
+            g.set("friction", f"{f[0]} {torsion} {f[2] if len(f) > 2 else 0.0001}")
+            n += 1
+    assert n == 5, f"set_tip_condim: {n} fingertip geoms"
+    return ET.tostring(root, encoding="unicode")
+
+
 def set_soft_object(xml, kind, p, obj_solimp=""):
     """The scene with its object body replaced by the deformable object kind (handplay.soft_objects) with parameters
     p, and that object's fixed tendons added; obj_solimp as compose's (obj_contact)."""

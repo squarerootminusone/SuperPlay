@@ -309,6 +309,9 @@ class HandplayConfig(BenchConfig):
                           bitwise=True)
     obj_torsion: float = opt(0.005, "obj_condim=4: the tool geoms' torsional friction, m (about mu x 2/3 of a contact patch's "
                              "radius)", min=0.0, bitwise=True)
+    torsion_on: str = opt("obj", "obj_condim=4 on which geoms: obj (the object's: its contacts with hand and table) or tips "
+                          "(the five Sharpa fingertips': only the fingertips' contacts, fewer constraint rows)",
+                          choices=("obj", "tips"), bitwise=True)
     finger_kp_scale: float = opt(1.0, "the finger servos' gains kp times this, their kv times its square root (the same "
                                  "damping ratio); force limits unchanged", min=0.0, bitwise=True)
     force_cap: float = opt(0.0, "> 0: while a finger's tip touches the tool, each of its servo targets stays close enough to "
