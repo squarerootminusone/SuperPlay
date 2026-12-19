@@ -91,13 +91,14 @@ class PyrAnchors:
                 if c.dim == 4:                         # the torsional row: its own position term on the spin offset
                     if self.spin_f0 > 0 and fnp > 0:   # the contact's torsional friction from its last normal force
                         g = min(max((fnp / self.spin_f0) ** (1 / 3), 0.25), 4.0)
-                        c.friction[2] *= g             # (the elliptic cone reads it; R_r scales as 1 / f3^2)
+                        d.contact.friction[i, 2] *= g  # (the elliptic cone reads it; R_r scales as 1 / f3^2)
+                        c = d.contact[i]
                         d.efc_R[a + 3] /= g * g
                         d.efc_D[a + 3] *= g * g
                     ks = self.spin_kappa * fnp * d.efc_R[a + 3] if self.spin_kappa > 0 else kk
                     d.efc_aref[a + 3] -= ks * th
             ks = (self.spin_kappa * fnp * d.efc_R[a + 3] if self.spin_kappa > 0 else kk) if (not pyr and c.dim == 4) else kk
-            self.cur.append((c.geom1, c.geom2, s, q1, a, kk, t, mu, pyr, c.dim, th, float(c.friction[2]), ks))
+            self.cur.append((c.geom1, c.geom2, s, q1, a, kk, t, mu, pyr, c.dim, th, float(d.contact.friction[i, 2]), ks))
 
     def after(self, m, d):
         import mujoco

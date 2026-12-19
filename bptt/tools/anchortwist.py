@@ -51,6 +51,8 @@ def analyse(ts, ang, tq, press, mu_spin, hold, slip_w):
     w = np.gradient(ang, H)
     hm = (ts > hold / 2) & (ts <= hold)
     creep = float(np.mean(w[hm]))
+    if SPIN_F0 > 0:   # the load-dependent torsional friction at this pinch
+        mu_spin = mu_spin * min(max((press / SPIN_F0) ** (1 / 3), 0.25), 4.0)
     limit = 2 * mu_spin * press
     tq = np.asarray(tq)
     early = (ts > hold) & (tq >= tq[0] + 0.05 * limit) & (tq <= tq[0] + 0.15 * limit)
