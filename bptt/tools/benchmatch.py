@@ -35,6 +35,7 @@ MU_KEY = {"tproll": "mu", "stressball": "mu", "spatula": "mu_blade"}
 # the fingers of the slip and twist rigs get the Sharpa fingertip's contact softness (assets/sharpa_left_hand.xml, class
 # sharpa_collision); the object keeps MuJoCo's default, as the P2P objects do, and MuJoCo mixes the two
 TIP_SOL = ' solref="0.005 1" solimp="0.5 0.99 0.0001"'
+SPIN_KAPPA = 0.0   # --spin_kappa: the spin spring per newton of normal force (m/rad), fitted from the twist stiffness
 TOL = dict(slip=0.05, twist=0.15, force=0.15, loop=0.25, set=0.25, creep_mm_s=0.1)
 
 
@@ -55,6 +56,7 @@ def sim_twist(mu, mu_spin, presses, anchor):
     """Slip torque (N m), twist stiffness (N m/rad) and twist creep per press: tools/anchortwist.py's pinch."""
     import anchortwist
     anchortwist.TIP_SOL = TIP_SOL
+    anchortwist.SPIN_KAPPA = SPIN_KAPPA
     a = SimpleNamespace(press=list(presses), mu=mu, mu_spin=mu_spin, rate=0.01, t0=0.5, hold=2.0, slip_w=0.01)
     a.rate = max(2 * mu_spin * max(presses) / 4.0, 1e-4)      # the limit reached in about 4 s
     a.seconds = a.hold + 1.5 * 2 * mu_spin * max(presses) / a.rate
@@ -185,7 +187,7 @@ def fit_anchor(mu, mu_spin, twist):
 
 # ---------------------------------------------------------------- the run
 
-def run(bench, objects, do_fit, iters, anchor_default):
+def run(bench, objects, do_fit, iters, anchor_default, spin_mode=False):
     from handplay import soft_objects
     report = dict(gates=[], fitted={})
     for kind in objects:
@@ -205,7 +207,13 @@ def run(bench, objects, do_fit, iters, anchor_default):
         # largest (a soft fingertip's patch grows with load, so the bench's ratio does too)
         mu_spin = float(2 * min(ms_) * max(ms_) / (min(ms_) + max(ms_))) if twist else None
         fit["mu_spin"] = mu_spin
-        k = fit_anchor(mu, mu_spin, twist) if (do_fit and mu_spin) else None
+        global SPIN_KAPPA
+        if spin_mode and twist and any(t.get("stiffness_Nm_rad") for t in twist):
+            # the twist stiffness per newton of pinch: two fingers in parallel, each kappa x its normal force
+            SPIN_KAPPA = float(np.median([t["stiffness_Nm_rad"] / (2 * t["press_N"]) for t in twist
+                                          if t.get("stiffness_Nm_rad")]))
+            fit["spin_kappa_m"] = SPIN_KAPPA
+        k = fit_anchor(mu, mu_spin, twist) if (do_fit and mu_spin and not spin_mode) else None
         fit["anchor_k_from_twist"] = k
         k_use = k if k else anchor_default
         fit["anchor_k_used"] = k_use
@@ -321,13 +329,15 @@ def main():
     ap.add_argument("--no_fit", action="store_true", help="check the current parameters, fit nothing")
     ap.add_argument("--iters", type=int, default=40, help="Nelder-Mead iterations per object")
     ap.add_argument("--anchor", type=float, default=3.0, help="task.anchor when the bench has no twist stiffness")
+    ap.add_argument("--spin_fn", action="store_true", help="the spin spring proportional to the normal force "
+                    "(anchorpyr spin_kappa), kappa fitted from the twist stiffness; the tangential anchor stays --anchor")
     ap.add_argument("--example", action="store_true", help="write a synthetic bench to BENCH and stop")
     a = ap.parse_args()
     if a.example:
         example(a.bench)
         return
     bench = json.load(open(a.bench))
-    rep = run(bench, a.objects, not a.no_fit, a.iters, a.anchor)
+    rep = run(bench, a.objects, not a.no_fit, a.iters, a.anchor, a.spin_fn)
     for g in rep["gates"]:
         print("GATE", json.dumps(g))
     for kind, f in rep["fitted"].items():

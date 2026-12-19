@@ -15,6 +15,7 @@ import numpy as np
 
 H = 1 / 450
 
+SPIN_KAPPA = 0.0   # > 0: the spin spring is SPIN_KAPPA x the normal force (anchorpyr spin_kappa)
 TIP_SOL = ""   # extra finger-geom attributes, e.g. the Sharpa fingertip's solref / solimp (tools/benchmatch.py sets them)
 
 
@@ -73,7 +74,7 @@ def run_mujoco(a, anchor, rule="formula"):
         anc = None
         if anchor > 0:
             from anchorpyr import PyrAnchors
-            anc = PyrAnchors(anchor, rule=rule)
+            anc = PyrAnchors(anchor, rule=rule, spin_kappa=SPIN_KAPPA)
         jt = m.jnt_qposadr[m.joint("tw").id]
         ts, ang, tq = [], [], []
         for i in range(int(a.seconds / H)):

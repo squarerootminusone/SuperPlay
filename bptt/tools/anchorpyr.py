@@ -47,8 +47,11 @@ class PyrAnchors:
     """Per-contact tangential offsets for the pyramidal cone (or the elliptic, as anchormj), matched across steps by
     geom pair and the nearest contact point in body 1's frame."""
 
-    def __init__(self, k, cap=True, rule="formula"):
+    def __init__(self, k, cap=True, rule="formula", spin_kappa=0.0):
+        """spin_kappa > 0 (m/rad): the torsional spring is spin_kappa x the contact's normal force from the last step,
+        a soft fingertip's twist stiffness (Lubkin: 16/3 G a^3, = R f_n for an incompressible Hertz contact)."""
         self.k, self.cap, self.rule, self.prev, self.cur = k, cap, rule, [], []
+        self.spin_kappa = spin_kappa
 
     def before(self, m, d):
         import mujoco
@@ -67,8 +70,9 @@ class PyrAnchors:
                     best, bd = j, np.linalg.norm(p[3] - q1)
             s = np.zeros(3) if best is None else self.prev[best][2]
             th = 0.0 if best is None else self.prev[best][4]   # the spin offset about the normal (condim 4), rad
+            fnp = 0.0 if best is None else self.prev[best][5]  # the normal force at the last step
             if best is not None:
-                self.prev[best] = (-1, -1, s, q1, th)
+                self.prev[best] = (-1, -1, s, q1, th, fnp)
             fr = c.frame.reshape(3, 3)
             n, t = fr[0], fr[1:]
             s = s - n * (s @ n)
@@ -84,8 +88,10 @@ class PyrAnchors:
                 d.efc_aref[a + 1] -= kk * st[0]
                 d.efc_aref[a + 2] -= kk * st[1]
                 if c.dim == 4:                         # the torsional row: its own position term on the spin offset
-                    d.efc_aref[a + 3] -= kk * th
-            self.cur.append((c.geom1, c.geom2, s, q1, a, kk, t, mu, pyr, c.dim, th, float(c.friction[2])))
+                    ks = self.spin_kappa * fnp * d.efc_R[a + 3] if self.spin_kappa > 0 else kk
+                    d.efc_aref[a + 3] -= ks * th
+            ks = (self.spin_kappa * fnp * d.efc_R[a + 3] if self.spin_kappa > 0 else kk) if (not pyr and c.dim == 4) else kk
+            self.cur.append((c.geom1, c.geom2, s, q1, a, kk, t, mu, pyr, c.dim, th, float(c.friction[2]), ks))
 
     def after(self, m, d):
         import mujoco
@@ -94,7 +100,7 @@ class PyrAnchors:
         if self.cur:
             mujoco.mj_mulJacVec(m, d, jv, d.qvel)
         nxt, offs = [], []
-        for g1, g2, s, q1, a, kk, t, mu, pyr, dim, th, mus in self.cur:
+        for g1, g2, s, q1, a, kk, t, mu, pyr, dim, th, mus, ks in self.cur:
             if pyr:
                 vt = np.array([(jv[a + 2 * j] - jv[a + 2 * j + 1]) / (2 * mu[j]) for j in range(2)])
                 f4 = d.efc_force[a:a + 4]
@@ -122,7 +128,7 @@ class PyrAnchors:
                 th = th + h * jv[a + 3]               # (f_t / mu, f_spin / mu_spin) against f_n, the springs' forces
                 if self.cap and kk > 0:
                     ft = kk * (t @ s) / d.efc_R[a + 1:a + 3]
-                    fs = kk * th / d.efc_R[a + 3]
+                    fs = ks * th / d.efc_R[a + 3]
                     nrm = float(np.sqrt(np.sum((ft / mu) ** 2) + (fs / mus) ** 2))
                     if nrm > max(fn, 0.0):
                         sc = max(fn, 0.0) / nrm
@@ -132,7 +138,7 @@ class PyrAnchors:
                 if self.cap and ns > smax:
                     s = s * (smax / ns) if ns > 0 else s
             offs.append(float(np.linalg.norm(s)))
-            nxt.append((g1, g2, s, q1, th))
+            nxt.append((g1, g2, s, q1, th, float(d.efc_force[a]) if not pyr else float(d.efc_force[a:a + 4].sum())))
         self.prev = nxt
         return offs
 
