@@ -55,6 +55,9 @@ def main():
     tc = np.asarray(s.ts.aux["tipc"]) > 0
     out["touch_tip_dist_mm"] = [round(float(np.percentile(tipd[tc], p)) * 1e3, 2) for p in (50, 90)] if tc.any() else None
     out["touch_tips"] = int(tc.sum())
+    raw = np.asarray(sp.surface_dist(tk, s.ts, F, sp.tips(tk, F)))
+    out["touch_tip_raw_mm"] = [round(float(np.percentile(raw[tc], p)) * 1e3, 2) for p in (5, 50, 90, 99)] if tc.any() else None
+    out["free_tip_raw_mm"] = [round(float(np.percentile(raw[~tc], p)) * 1e3, 2) for p in (5, 50)]
     ok &= tc.any() and np.percentile(tipd[tc], 90) < 0.005
     # 2. w_ftrack
     cfg, env = build(["task.w_ftrack=1.0", "task.ftrack_e=0.1"])
