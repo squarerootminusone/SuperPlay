@@ -28,9 +28,9 @@ DEFAULTS = {
                    k=400.0, c=2.0, floss=0.3, travel=0.02, out=0.003, limit_tc=0.01, k_nb=200.0, k_sum=50.0,
                    armature=0.02, mu=0.6),
     # foam stress ball: radius, mass, 12 spokes along an icosahedron's vertices; core_hit 0: the core sphere does not
-    # collide (the spokes cover it even at full travel), which saves a geom in every hand and table pair test
+    # collide (the spokes cover it even at full travel); measured only 0.6% faster at 2,048 worlds, so it stays on
     "stressball": dict(radius=0.035, mass=0.04, core=0.012, spoke=0.016, k=150.0, c=0.5, floss=0.02,
-                       travel=0.012, out=0.004, limit_tc=0.01, k_vol=20.0, armature=0.02, mu=0.8, core_hit=0),
+                       travel=0.012, out=0.004, limit_tc=0.01, k_vol=20.0, armature=0.02, mu=0.8, core_hit=1),
     # wooden spatula: handle half extents (x along the handle), mass; a rubber blade of n_blade hinged plates
     "spatula": dict(handle_x=0.11, handle_y=0.012, handle_z=0.004, mass=0.045, blade_x=0.035, blade_y=0.024,
                     blade_z=0.0025, blade_mass=0.012, n_blade=2, k_bend=0.4, c_bend=0.004, travel=0.6,
