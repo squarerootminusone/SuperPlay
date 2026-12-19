@@ -47,11 +47,12 @@ class PyrAnchors:
     """Per-contact tangential offsets for the pyramidal cone (or the elliptic, as anchormj), matched across steps by
     geom pair and the nearest contact point in body 1's frame."""
 
-    def __init__(self, k, cap=True, rule="formula", spin_kappa=0.0):
+    def __init__(self, k, cap=True, rule="formula", spin_kappa=0.0, spin_f0=0.0):
         """spin_kappa > 0 (m/rad): the torsional spring is spin_kappa x the contact's normal force from the last step,
         a soft fingertip's twist stiffness (Lubkin: 16/3 G a^3, = R f_n for an incompressible Hertz contact)."""
         self.k, self.cap, self.rule, self.prev, self.cur = k, cap, rule, [], []
         self.spin_kappa = spin_kappa
+        self.spin_f0 = spin_f0   # > 0 (N): torsional friction x cbrt(f_n / spin_f0), f_n the last step's (engine DK_ANCHOR_SPIN)
 
     def before(self, m, d):
         import mujoco
@@ -88,6 +89,11 @@ class PyrAnchors:
                 d.efc_aref[a + 1] -= kk * st[0]
                 d.efc_aref[a + 2] -= kk * st[1]
                 if c.dim == 4:                         # the torsional row: its own position term on the spin offset
+                    if self.spin_f0 > 0 and fnp > 0:   # the contact's torsional friction from its last normal force
+                        g = min(max((fnp / self.spin_f0) ** (1 / 3), 0.25), 4.0)
+                        c.friction[2] *= g             # (the elliptic cone reads it; R_r scales as 1 / f3^2)
+                        d.efc_R[a + 3] /= g * g
+                        d.efc_D[a + 3] *= g * g
                     ks = self.spin_kappa * fnp * d.efc_R[a + 3] if self.spin_kappa > 0 else kk
                     d.efc_aref[a + 3] -= ks * th
             ks = (self.spin_kappa * fnp * d.efc_R[a + 3] if self.spin_kappa > 0 else kk) if (not pyr and c.dim == 4) else kk

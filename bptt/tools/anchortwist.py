@@ -15,6 +15,7 @@ import numpy as np
 
 H = 1 / 450
 
+SPIN_F0 = 0.0   # > 0: torsional friction x cbrt(f_n / SPIN_F0) (anchorpyr spin_f0)
 SPIN_KAPPA = 0.0   # > 0: the spin spring is SPIN_KAPPA x the normal force (anchorpyr spin_kappa)
 TIP_SOL = ""   # extra finger-geom attributes, e.g. the Sharpa fingertip's solref / solimp (tools/benchmatch.py sets them)
 
@@ -74,7 +75,7 @@ def run_mujoco(a, anchor, rule="formula"):
         anc = None
         if anchor > 0:
             from anchorpyr import PyrAnchors
-            anc = PyrAnchors(anchor, rule=rule, spin_kappa=SPIN_KAPPA)
+            anc = PyrAnchors(anchor, rule=rule, spin_kappa=SPIN_KAPPA, spin_f0=SPIN_F0)
         jt = m.jnt_qposadr[m.joint("tw").id]
         ts, ang, tq = [], [], []
         for i in range(int(a.seconds / H)):
@@ -178,7 +179,16 @@ def main():
     ap.add_argument("--no_mujoco", action="store_true")
     ap.add_argument("--grad", type=int, default=0, help="engine: this many random directions of a one-step VJP check")
     ap.add_argument("--grad_eps", type=float, default=1e-2)
+    ap.add_argument("--spin", default="", help="kappa,f0 for the MuJoCo prototype's load-dependent twist (the engine "
+                    "reads $DK_ANCHOR_SPIN; set both alike)")
+    ap.add_argument("--tip_sol", action="store_true", help="the fingers get the Sharpa fingertip's solref / solimp")
     a = ap.parse_args()
+    global SPIN_KAPPA, SPIN_F0, TIP_SOL
+    if a.spin:
+        sp = [float(x) for x in a.spin.split(",")]
+        SPIN_KAPPA, SPIN_F0 = sp[0], (sp[1] if len(sp) > 1 else 0.0)
+    if a.tip_sol:
+        TIP_SOL = ' solref="0.005 1" solimp="0.5 0.99 0.0001"'
     a.seconds = a.hold + 1.5 * 2 * a.mu_spin * max(a.press) / a.rate
     res = [] if a.no_engine else run_engine(a)
     if not a.no_mujoco:
