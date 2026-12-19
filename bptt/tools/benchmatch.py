@@ -31,7 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 G = 9.81
 FIT = {"tproll": ("k", "c", "floss"), "stressball": ("k", "c", "floss"), "spatula": ("k_bend", "c_bend")}
-FIT_ETA = {"tproll": ("k", "eta", "c", "travel", "limit_tc", "limit_w"), "stressball": ("k", "eta", "c")}    # --eta: the proportional friction loss
+FIT_ETA = {"tproll": ("k", "eta", "c", "travel", "limit_tc", "limit_w"), "stressball": ("k", "eta", "c", "travel", "limit_tc", "limit_w")}    # --eta: the proportional friction loss
 ZERO_START = {"eta": 0.3, "limit_w": 0.003}           # a fitted parameter whose default is 0 starts here (the fit is in log space)
 MU_KEY = {"tproll": "mu", "stressball": "mu", "spatula": "mu_blade"}
 # the fingers of the slip and twist rigs get the Sharpa fingertip's contact softness (assets/sharpa_left_hand.xml, class
