@@ -562,9 +562,10 @@ class HandPlay(Spec):
                  "vib_n": s2.aux["vib_n"] + 1.0}
         return a
 
-    def surface_dist(self, env, s, F, pts):
+    def surface_dist(self, env, s, F, pts, rad=0.0):
         """(B, P) distance (m) of world points pts (B, P, 3) to the tool's surface: its handle (cuboid, or cylinder along
-        x) and head (cuboid centred head_x along x), 0 on or inside; smoothed at 0 (sqrt(d^2 + 1e-6) - 1e-3)."""
+        x) and head (cuboid centred head_x along x), less rad (P,) (a sphere's radius around each point), 0 on or
+        inside; smoothed at 0 (sqrt(d^2 + 1e-8) - 1e-4)."""
         pool = self.consts(env)["pool"]
         assert pool is not None, "task.reach_to=surface: needs the object pool (shapes)"
         P = pool["P"]
@@ -580,7 +581,8 @@ class HandPlay(Spec):
         hand2 = jnp.where(g("cyl")[:, None] > 0.5, cyl, box)
         ph = p - jnp.stack([g("head_x"), jnp.zeros_like(oid, F32), jnp.zeros_like(oid, F32)], -1)[:, None, :]
         head2 = jnp.where(g("head_on")[:, None] > 0.5, sq(jnp.abs(ph) - g("head")[:, None, :]), 1e6)
-        return jnp.sqrt(jnp.minimum(hand2, head2) + 1e-6) - 1e-3
+        d = jnp.maximum(jnp.sqrt(jnp.minimum(hand2, head2) + 1e-12) - rad, 0.0)
+        return jnp.sqrt(d * d + 1e-8) - 1e-4
 
     def point_vel(self, env, s, F=None):
         """(B, 12, 3) world velocities of 12 points on the tool: +-r and +-r/2 on its body axes (r half the handle's
@@ -924,7 +926,8 @@ class HandPlay(Spec):
         op, _ = self.obj_pose(env, F)
         palm = F.site_xpos(c["L"]["palm_site"])
         if cfg.reach_to == "surface":
-            sd = self.surface_dist(env, s2, F, jnp.concatenate([self.tips(env, F), palm[:, None, :]], 1))
+            sd = self.surface_dist(env, s2, F, jnp.concatenate([self.tips(env, F), palm[:, None, :]], 1),
+                                   jnp.asarray([cfg.reach_tip_r] * 5 + [0.0], F32))
             d_reach = jnp.sum(sd, -1) / 6.0
         else:
             d_tips = norm(self.tips(env, F) - op[:, None, :])

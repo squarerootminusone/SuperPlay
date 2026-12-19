@@ -45,22 +45,22 @@ def main():
     oid = np.asarray(s.ts.aux["oid"]).astype(int)
     hx = np.where(P["cyl"][oid], P["cyl_size"][oid, 1], P["box"][oid, 0])
     hy = np.where(P["cyl"][oid], P["cyl_size"][oid, 0], P["box"][oid, 1])
-    want = np.array([0.003, 0.01, 0.03], np.float32)
-    loc = np.stack([np.stack([-(hx + w), 0 * hx, 0 * hx], -1) for w in want] +
-                   [np.stack([0 * hx, hy + w, 0 * hx], -1) for w in want], 1).astype(np.float32)   # (B, 6, 3)
+    want = np.array([0.003, 0.01, 0.03], np.float32)                 # along -x: the head (at +x) is farther
+    loc = np.stack([np.stack([-(hx + w), 0 * hx, 0 * hx], -1) for w in want], 1).astype(np.float32)   # (B, 3, 3)
     pts = op[:, None, :] + jnp.einsum("bij,bkj->bki", R, jnp.asarray(loc))
     d = np.asarray(sp.surface_dist(tk, s.ts, F, pts))
-    err = np.abs(d - np.concatenate([want, want])[None]).max()
+    err = np.abs(d - want[None]).max()
     out["surf_err_mm"] = round(float(err) * 1e3, 3); ok &= err < 5e-4
-    tipd = np.asarray(sp.surface_dist(tk, s.ts, F, sp.tips(tk, F)))
+    tipd = np.asarray(sp.surface_dist(tk, s.ts, F, sp.tips(tk, F), cfg.reach_tip_r))
     tc = np.asarray(s.ts.aux["tipc"]) > 0
     out["touch_tip_dist_mm"] = [round(float(np.percentile(tipd[tc], p)) * 1e3, 2) for p in (50, 90)] if tc.any() else None
     out["touch_tips"] = int(tc.sum())
-    ok &= tc.any() and np.percentile(tipd[tc], 90) < 0.01
+    ok &= tc.any() and np.percentile(tipd[tc], 90) < 0.005
     # 2. w_ftrack
     cfg, env = build(["task.w_ftrack=1.0", "task.ftrack_e=0.1"])
     tk = env.task
     s = roll(env, 1)
+    s = s._replace(ts=s.ts._replace(aux={**s.ts.aux, "rest_z": s.ts.aux["rest_z"] - 0.2}))   # counted as lifted
     a0 = jax.random.uniform(jax.random.PRNGKey(7), (3, N, env.action_dim), minval=-1, maxval=1)
 
     def f(a):
@@ -71,7 +71,8 @@ def main():
     g = np.asarray(jax.grad(f)(a0))
     x2 = env.batch_step(s, a0[0]); _, terms = tk.reward(x2.ts, a0[0], s.ts); v = np.asarray(terms["ftrack"])
     out["ftrack_range"] = [round(float(v.min()), 4), round(float(v.max()), 4)]; out["ftrack_grad_finite"] = bool(np.isfinite(g).all())
-    ok &= v.min() >= 0 and v.max() <= 1.0 + 1e-6 and out["ftrack_grad_finite"]
+    out["ftrack_grad_norm"] = float(np.linalg.norm(g))
+    ok &= v.min() >= 0 and v.max() <= 1.0 + 1e-6 and v.max() > 0 and out["ftrack_grad_finite"] and out["ftrack_grad_norm"] > 0
     # 3. grip_ctrl
     for name, extra in (("default", []), ("gripctrl", ["task.grip_ctrl=0.15"])):
         cfg, env = build(extra)

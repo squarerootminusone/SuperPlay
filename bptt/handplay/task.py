@@ -324,6 +324,9 @@ class HandplayConfig(BenchConfig):
                         "centre: the tool's body origin (the handle's centre). surface: the tool's surface (handle cuboid "
                         "or cylinder and head cuboid, pool objects), 0 on or inside it, so pressing deeper earns nothing",
                         choices=("centre", "surface"), bitwise=True)
+    reach_tip_r: float = opt(0.011, "reach_to=surface: the fingertip's radius around its tip point (touching tips sit "
+                             "11.6 mm median, 14.4 p90 from the surface, forcecheck), so a touching tip reads about 0",
+                             min=0.0, bitwise=True)
     w_ftrack: float = opt(0.0, "reward=levels: target-force tracking (Closing the Reality Gap, arXiv 2601.02778): while the "
                           "tool is lifted, the mean over the servos of touching fingers of exp(-(|load| - ftrack_e)^2 / "
                           "(2 ftrack_sigma^2)), load = kp (target - angle) / force limit; 0 with no finger touching",
