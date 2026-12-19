@@ -96,16 +96,20 @@ def run(kind, p, depth, speed, timestep=0.002, hold=1.0, gap=0.003):
     for _ in range(int(1.0 / timestep)):                 # settle, plate held up
         mujoco.mj_step(m, d)
     xprobe = float(d.geom_xpos[pg][0]) if kind == "spatula" else None
-    eta = float(p.get("eta", 0.0))
-    if eta > 0:     # friction loss proportional to the joint's spring force (soft_objects: eta)
+    eta, k3 = float(p.get("eta", 0.0)), float(p.get("k3", 0.0))
+    if eta > 0 or k3 > 0:     # friction loss proportional to the spring force, a hardening spring (soft_objects)
         sj = [j for j in range(m.njnt) if m.joint(j).name.startswith("soft_")]
         e_dof = np.array([m.jnt_dofadr[j] for j in sj])
         e_qad = np.array([m.jnt_qposadr[j] for j in sj])
         e_k = np.array([m.jnt_stiffness[j] for j in sj])
         e_f0 = m.dof_frictionloss[e_dof].copy()
     def step():
-        if eta > 0:
-            m.dof_frictionloss[e_dof] = e_f0 + eta * e_k * np.abs(d.qpos[e_qad])
+        if eta > 0 or k3 > 0:
+            q = d.qpos[e_qad]
+            if k3 > 0:
+                d.qfrc_applied[e_dof] = -k3 * q ** 3
+            if eta > 0:
+                m.dof_frictionloss[e_dof] = e_f0 + eta * np.abs(e_k * q + k3 * q ** 3)
         mujoco.mj_step(m, d)
     top0 = object_top(m, d, pg, xprobe)
     start = top0 + gap                                   # plate bottom heights: start, then down to top0 - depth
