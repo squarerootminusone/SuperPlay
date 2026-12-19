@@ -1293,7 +1293,8 @@ class HandTask(EngineTask):
         """(force, torque) (B, 3) on the tool in this control step (task.push_*): each fires with the world's chance
         aux["push_p"], drawn from the world's seed and the step, so a stored state always gets the same; only once the
         tool has been lifted: a latch, set once its centre is 15 cm above its rest height, until the episode ends
-        (Play2Perfect's lift latch at 15 cm, from the previous step)."""
+        (Play2Perfect's lift latch at 15 cm, from the previous step), and only while a fingertip touches the tool (its
+        contact in the previous step's last substep; Play2Perfect also pushes a dropped tool lying on the table)."""
         cfg = self.spec.cfg
         a = state.aux
 
@@ -1304,8 +1305,7 @@ class HandTask(EngineTask):
                     jax.random.normal(k[2], (3,), F32), jax.random.normal(k[3], (3,), F32))
         uf, ut, nf, nt = jax.vmap(draw)(jax.lax.stop_gradient(a["gseed"]), state.t)
         on = jax.lax.stop_gradient(a["plift"]) > 0.5
-        if cfg.push_touch:                            # only while a fingertip touches the tool (task.push_touch)
-            on = on & (jax.lax.stop_gradient(a["tipc"]).sum(-1) > 0)
+        on = on & (jax.lax.stop_gradient(a["tipc"]).sum(-1) > 0)   # and a fingertip touches it: no pushes on a dropped tool
         m = jax.lax.stop_gradient(mass)[:, None]
         p = jax.lax.stop_gradient(a["push_p"])
         f = jnp.where((on & (uf < p))[:, None], cfg.push_force * m * nf, 0.0)

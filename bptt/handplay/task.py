@@ -427,7 +427,8 @@ class HandplayConfig(BenchConfig):
                             "delay_obs (Play2Perfect: 9)", min=0, bitwise=True)
     noise_obj_pos: float = opt(0.0, "the object position in the policy's observation: normal noise of this standard "
                                     "deviation per axis, m, new at every step (Play2Perfect: 0.01)", min=0.0, bitwise=True)
-    push_force: float = opt(0.0, "pushes on a lifted tool (Play2Perfect's force DR): in a step where a push fires, a force "
+    push_force: float = opt(0.0, "pushes on a lifted tool while a fingertip touches it (Play2Perfect's force DR, which also "
+                                 "pushes a dropped tool): in a step where a push fires, a force "
                                  "drawn per axis as normal x this x the tool's mass (N per kg) acts on its centre of mass "
                                  "for the whole control step. Play2Perfect: 20 for 1/60 s, i.e. 16.7 at our 20 ms for the "
                                  "same impulse. Needs task.objects=p2p and goals=p2p", min=0.0, bitwise=True)
@@ -437,9 +438,6 @@ class HandplayConfig(BenchConfig):
                                    "and push_p_hi, drawn at reset; force and torque fire independently (Play2Perfect: "
                                    "0.001 to 0.1 per 1/60 s step, i.e. 0.0012 to 0.12 per 20 ms)", min=1e-6, bitwise=True)
     push_p_hi: float = opt(0.12, "pushes: see push_p_lo", min=1e-6, bitwise=True)
-    push_touch: bool = opt(False, "pushes only in steps where a fingertip touches the tool (its contact in the previous "
-                                  "step's last substep), on top of the lift latch: no pushes on a dropped tool lying on "
-                                  "the table. Play2Perfect pushes whenever the latch is set", bitwise=True)
     noise_obj_rot: float = opt(0.0, "the object rotation in the policy's observation: turned about a random axis by an angle "
                                     "uniform within +- this, degrees, new at every step (Play2Perfect: 5)", min=0.0, bitwise=True)
     act_hist: int = opt(0, "> 0: the actor's input also holds its last this many actions as sent, newest first, before "
