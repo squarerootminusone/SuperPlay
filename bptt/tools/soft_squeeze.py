@@ -111,12 +111,14 @@ def run(kind, p, depth, speed, timestep=None, hold=1.0, gap=0.003, settle=None):
         e_k = np.array([m.jnt_stiffness[j] for j in sj])
         e_f0 = m.dof_frictionloss[e_dof].copy()
         e_c0 = m.dof_damping[e_dof].copy()
+        e_lo = np.array([m.jnt_range[j][0] if m.jnt_limited[j] else -np.inf for j in sj])
+        e_hi = np.array([m.jnt_range[j][1] if m.jnt_limited[j] else np.inf for j in sj])
     def step():
         if eta > 0 or k3 > 0:
             q, v = d.qpos[e_qad].copy(), d.qvel[e_dof].copy()
             # the engine's soft spring (DK_SOFT_JOINT): backward Euler linearized at d_p = q + h v, force -F(d_p) and
             # h^2 k_t(d_p) in M + h D; MuJoCo's own spring -k q and the damping's extra -h k_t v are undone
-            dp = q + timestep * v
+            dp = np.clip(q + timestep * v, e_lo, e_hi)       # held inside the joint's range (the engine's)
             kt = e_k + 3 * k3 * dp ** 2
             d.qfrc_applied[e_dof] = -(e_k * dp + k3 * dp ** 3) + e_k * q + timestep * kt * v
             m.dof_damping[e_dof] = e_c0 + timestep * kt
