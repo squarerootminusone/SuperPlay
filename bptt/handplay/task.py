@@ -166,6 +166,10 @@ class HandplayConfig(BenchConfig):
                         "grip stops creeping and slips at the friction limit; needs task.cone=elliptic and float32; 0 "
                         "(default): off. Sets $DK_ANCHOR and turns $DK_FFI_CMDBUF off (its CUDA graphs fail with it)",
                         min=0.0, bitwise=True)
+    max_contacts: int = opt(0, "the engine's contact capacity per world ($DK_MAXCON); 0 (default): its own rule (32 up to "
+                            "64 contact pairs, else 64). A soft object's many segment geoms push the pair count over 64 "
+                            "although a grasp touches at most 12 to 20 of them (tools/smoke.py --checks contacts); 32 "
+                            "makes the stress ball's step 10% faster", min=0)
     anchor_spin: str = opt("", "with task.anchor and condim-4 contacts: a soft fingertip's load-dependent twist, "
                            "\"kappa,f0\" ($DK_ANCHOR_SPIN): the spin spring is kappa (m/rad) x the contact's normal "
                            "force, and the torsional friction x cbrt(f_n / f0) (N); kappa = the contact's relative "

@@ -961,6 +961,8 @@ class HandTask(EngineTask):
     (Play2Perfect's hand action, upstream isaacsimenvs/tasks/play/utils/action_utils.py)."""
 
     def __init__(self, spec, **kw):
+        if spec.cfg.max_contacts > 0:                  # task.max_contacts: the engine's contact capacity
+            os.environ["DK_MAXCON"] = str(int(spec.cfg.max_contacts))
         if spec.cfg.anchor > 0:                        # task.anchor: the engine reads these when it builds
             assert spec.cfg.cone == "elliptic", "task.anchor: the engine's anchors need task.cone=elliptic"
             assert os.environ.get("DK_FP64", "0") in ("", "0"), "task.anchor: float32 builds only"
