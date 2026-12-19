@@ -56,8 +56,7 @@ for e in eps:
     flips = np.array([len(keys[i] ^ keys[i - 1]) for i in range(1, F)])
     print(f"  hand contacts (body, geom) switching on or off per frame: mean {flips.mean():.2f}; frames with a switch {np.mean(flips > 0):.2f}")
     # spikes: the hand force over 1.5x its 9-frame median and over 10 N above it
-    from numpy.lib.stride_tricks import sliding_window_view as sw
-    med = np.median(sw(np.pad(hand, 4, mode="edge"), 9), -1)
+    hp = np.pad(hand, 4, mode="edge"); med = np.median(np.stack([hp[i:i + F] for i in range(9)]), 0)
     sp = np.flatnonzero((hand > 1.5 * med) & (hand - med > 10))
     print(f"  spikes {len(sp)}: share with a contact switching on that frame {np.mean([any(k not in keys[i - 1] for k in keys[i]) for i in sp if i > 0]):.2f}; "
           f"against all frames {np.mean([any(k not in keys[i - 1] for k in keys[i]) for i in range(1, F)]):.2f}")
