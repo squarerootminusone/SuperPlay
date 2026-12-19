@@ -96,6 +96,17 @@ def run(kind, p, depth, speed, timestep=0.002, hold=1.0, gap=0.003):
     for _ in range(int(1.0 / timestep)):                 # settle, plate held up
         mujoco.mj_step(m, d)
     xprobe = float(d.geom_xpos[pg][0]) if kind == "spatula" else None
+    eta = float(p.get("eta", 0.0))
+    if eta > 0:     # friction loss proportional to the joint's spring force (soft_objects: eta)
+        sj = [j for j in range(m.njnt) if m.joint(j).name.startswith("soft_")]
+        e_dof = np.array([m.jnt_dofadr[j] for j in sj])
+        e_qad = np.array([m.jnt_qposadr[j] for j in sj])
+        e_k = np.array([m.jnt_stiffness[j] for j in sj])
+        e_f0 = m.dof_frictionloss[e_dof].copy()
+    def step():
+        if eta > 0:
+            m.dof_frictionloss[e_dof] = e_f0 + eta * e_k * np.abs(d.qpos[e_qad])
+        mujoco.mj_step(m, d)
     top0 = object_top(m, d, pg, xprobe)
     start = top0 + gap                                   # plate bottom heights: start, then down to top0 - depth
     q_of = lambda b: b - bottom0                         # slide position for a plate bottom height
@@ -106,7 +117,7 @@ def run(kind, p, depth, speed, timestep=0.002, hold=1.0, gap=0.003):
             tt = k * timestep
             b = {"down": start - speed * tt, "hold": top0 - depth, "up": top0 - depth + speed * tt, "rest": start}[ph]
             d.ctrl[0] = q_of(b)
-            mujoco.mj_step(m, d)
+            step()
             bot = bottom0 + float(d.qpos[m.jnt_qposadr[m.joint("plate").id]])
             rows.append((ph, bot, plate_force(m, d, pg)))
             if ph == "hold" and k == int(round(dur / timestep)) - 1:   # the soft joints and contacts at the deepest point

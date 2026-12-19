@@ -31,6 +31,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 G = 9.81
 FIT = {"tproll": ("k", "c", "floss"), "stressball": ("k", "c", "floss"), "spatula": ("k_bend", "c_bend")}
+FIT_ETA = {"tproll": ("k", "eta", "c"), "stressball": ("k", "eta", "c")}    # --eta: the proportional friction loss
+ZERO_START = {"eta": 0.3}           # a fitted parameter whose default is 0 starts here (the fit is in log space)
 MU_KEY = {"tproll": "mu", "stressball": "mu", "spatula": "mu_blade"}
 # the fingers of the slip and twist rigs get the Sharpa fingertip's contact softness (assets/sharpa_left_hand.xml, class
 # sharpa_collision); the object keeps MuJoCo's default, as the P2P objects do, and MuJoCo mixes the two
@@ -112,6 +114,8 @@ def compare_squeeze(bench, sim):
     peak = max(max(f for _, f in bench["down"]), 1e-9)
     for br in ("down", "up"):
         xs, fs = _branch(sim[br])
+        if br == "up" and bench.get("up_gate") is False:     # an unloading shape no source gives: its loop only
+            continue
         for x, f in bench.get(br, []):
             if f >= 0.1 * peak and x <= xs.max() + 1e-9:
                 errs.append((float(np.interp(x, xs, fs)) - f) / f)
@@ -151,11 +155,12 @@ def nelder_mead(f, x0, step=0.3, iters=40):
 
 
 SOFT_START = {}
+USE_ETA = False
 
 
 def fit_springs(kind, base, tests, iters):
-    names = FIT[kind]
-    x0 = np.log([base[k] for k in names])
+    names = (FIT_ETA if USE_ETA else FIT).get(kind, FIT[kind])
+    x0 = np.log([base[k] or ZERO_START.get(k, 1e-3) for k in names])
 
     def params(x):
         p = dict(base)
@@ -274,7 +279,7 @@ def run(bench, objects, do_fit, iters, anchor_default, spin_mode=False):
         if tests and do_fit:
             p, cost = fit_springs(kind, p, tests, iters)
             fit["squeeze_cost"] = cost
-        fit["soft_params"] = {x: round(p[x], 6) for x in FIT[kind] + (MU_KEY[kind],)}
+        fit["soft_params"] = {x: round(p[x], 6) for x in dict.fromkeys(FIT[kind] + (FIT_ETA if USE_ETA else FIT).get(kind, ()) + (MU_KEY[kind],))}
         for t in tests:
             sim = sim_squeeze(kind, p, max(d for d, _ in t["down"]), t["speed_mm_s"])
             if sim is None:
@@ -359,12 +364,16 @@ def main():
     ap.add_argument("--spin_fn", action="store_true", help="the spin spring proportional to the normal force "
                     "(anchorpyr spin_kappa), kappa fitted from the twist stiffness; the tangential anchor stays --anchor")
     ap.add_argument("--example", action="store_true", help="write a synthetic bench to BENCH and stop")
+    ap.add_argument("--eta", action="store_true", help="fit the proportional friction loss eta (roll, ball) with k "
+                    "and c in place of floss")
     ap.add_argument("--start", nargs="*", default=[], help="KIND:name=value,... the springs to start the fit from "
                     "(or to check, with --no_fit) in place of soft_objects.DEFAULTS")
     a = ap.parse_args()
     for s in a.start:
         k, v = s.split(":", 1)
         SOFT_START[k] = v
+    global USE_ETA
+    USE_ETA = a.eta
     if a.example:
         example(a.bench)
         return

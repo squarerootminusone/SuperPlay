@@ -21,6 +21,9 @@ measured in the papers below, put through each object's geometry in the squeeze 
                (Hoster et al. 2026 eq. 13, measured silicone; Gent 1958 gives 2.46 MPa). Loop: 1 - rebound
                resilience of Shore A 50 silicones (ISO 4662, Wacker ELASTOSIL datasheets).
 
+The roll's and the spatula's unloading shapes are not in their sources (only the work they return), so their `up`
+branches carry up_gate: false: benchmatch checks their loop, not their unloading force point by point.
+
 No source gives the height lost 10 s after the squeeze (the protocol's set) for any of the three, so set_mm is left
 out and the set gate does not run.
 """
@@ -181,13 +184,13 @@ def build():
     sq = []
     for s in SPEEDS:
         down, up, info = roll_curve(12.0)
-        sq.append(dict(speed_mm_s=s, down=down, up=up))
+        sq.append(dict(speed_mm_s=s, down=down, up=up, up_gate=False))
     objs["tproll"] = {"squeeze": sq}
     notes["tproll"] = info
     sq = []
     for s in SPEEDS:
         down, up, info = spatula_curve(15.0, soft_objects.params("spatula"))
-        sq.append(dict(speed_mm_s=s, down=down, up=up))
+        sq.append(dict(speed_mm_s=s, down=down, up=up, up_gate=False))
     objs["spatula"] = {"squeeze": sq}
     notes["spatula"] = info
     return {

@@ -140,7 +140,8 @@
        0.0,
        0.0
       ]
-     ]
+     ],
+     "up_gate": false
     },
     {
      "speed_mm_s": 10.0,
@@ -219,7 +220,8 @@
        0.0,
        0.0
       ]
-     ]
+     ],
+     "up_gate": false
     }
    ],
    "mu_source": "Liu and Howe (silicone fingertip on paper: 1 to 2, never slips below 0.89, always above 1.55)",
@@ -538,7 +540,8 @@
        0.0,
        0.0
       ]
-     ]
+     ],
+     "up_gate": false
     },
     {
      "speed_mm_s": 10.0,
@@ -633,7 +636,8 @@
        0.0,
        0.0
       ]
-     ]
+     ],
+     "up_gate": false
     }
    ],
    "mu_source": "Sharpa model fingertip friction 1.0 (no published silicone-on-wood value found)",
