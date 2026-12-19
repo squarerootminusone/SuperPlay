@@ -150,6 +150,9 @@ def nelder_mead(f, x0, step=0.3, iters=40):
     return pts[i], val[i]
 
 
+SOFT_START = {}
+
+
 def fit_springs(kind, base, tests, iters):
     names = FIT[kind]
     x0 = np.log([base[k] for k in names])
@@ -266,7 +269,7 @@ def run(bench, objects, do_fit, iters, anchor_default, spin_mode=False):
                                                     status="pass" if abs(e) <= TOL["twist"] else "FAIL"))
         # squeeze
         tests = [t for t in ob.get("squeeze", []) if len(t.get("down", [])) >= 2]
-        p = soft_objects.params(kind)
+        p = soft_objects.params(kind, SOFT_START.get(kind, ""))
         p[MU_KEY[kind]] = mu
         if tests and do_fit:
             p, cost = fit_springs(kind, p, tests, iters)
@@ -279,6 +282,9 @@ def run(bench, objects, do_fit, iters, anchor_default, spin_mode=False):
                 continue
             c = compare_squeeze(t, sim)
             fm = c["force_err_max"]
+            report.setdefault("curves", []).append(dict(object=kind, speed_mm_s=t["speed_mm_s"], **{
+                br: [[x, f, round(float(np.interp(x, *_branch(sim[br]))), 4)] for x, f in t.get(br, [])]
+                for br in ("down", "up")}))
             report["gates"].append(dict(object=kind, gate="squeeze force", speed_mm_s=t["speed_mm_s"],
                                         err_max=round(fm, 4) if fm is not None else None,
                                         status="pass" if fm is not None and fm <= TOL["force"] else "FAIL"))
@@ -353,7 +359,12 @@ def main():
     ap.add_argument("--spin_fn", action="store_true", help="the spin spring proportional to the normal force "
                     "(anchorpyr spin_kappa), kappa fitted from the twist stiffness; the tangential anchor stays --anchor")
     ap.add_argument("--example", action="store_true", help="write a synthetic bench to BENCH and stop")
+    ap.add_argument("--start", nargs="*", default=[], help="KIND:name=value,... the springs to start the fit from "
+                    "(or to check, with --no_fit) in place of soft_objects.DEFAULTS")
     a = ap.parse_args()
+    for s in a.start:
+        k, v = s.split(":", 1)
+        SOFT_START[k] = v
     if a.example:
         example(a.bench)
         return
