@@ -76,6 +76,8 @@ def main():
     ap.add_argument("--noslip", type=int, default=0, help="task.noslip (MuJoCo's noslip_iterations, both simulators)")
     ap.add_argument("--noslip_tol", type=float, default=-1.0, help="task.noslip_tol (0: every sweep, converged)")
     ap.add_argument("--noslip_pairs", default="", choices=("", "objects"), help="task.noslip_pairs")
+    ap.add_argument("--obj_condim", type=int, default=3, help="task.obj_condim (4: torsional friction on the tool)")
+    ap.add_argument("--obj_torsion", type=float, default=0.005, help="task.obj_torsion, m")
     ap.add_argument("--grad_ref_tight", action="store_true", help="also central differences of the same engine built "
                     "with a tight GJK/EPA (1e-12, 200 iterations): a smooth direction that fails against its own build "
                     "but passes against the tight one is the default tolerance's slope error (pass_vs_tight). The "
@@ -114,7 +116,7 @@ def main():
 
     if not a.invweight:
         a.invweight = "model" if (a.cube or a.sizes) else "per_world"
-    kw = dict(ccd_tol=a.ccd_tol, ccd_iters=a.ccd_iters, nativeccd=bool(a.nativeccd), cone=a.cone, timestep=a.timestep, control_dt=a.control_dt, goal_angle_min=0.0, goal_angle_max=180.0, invweight=a.invweight, noslip=a.noslip, noslip_tol=a.noslip_tol, noslip_pairs=a.noslip_pairs)
+    kw = dict(ccd_tol=a.ccd_tol, ccd_iters=a.ccd_iters, nativeccd=bool(a.nativeccd), cone=a.cone, timestep=a.timestep, control_dt=a.control_dt, goal_angle_min=0.0, goal_angle_max=180.0, invweight=a.invweight, noslip=a.noslip, noslip_tol=a.noslip_tol, noslip_pairs=a.noslip_pairs, obj_condim=a.obj_condim, obj_torsion=a.obj_torsion)
     if a.tight_worker:
         kw.update(ccd_tol=1e-12, ccd_iters=200)
     if a.arm:
