@@ -30,9 +30,12 @@ def squeeze_xml(kind, p, timestep):
         body = re.sub(r'<body name="obj" pos="[^"]*"', f'<body name="obj" pos="0 0 {p["r_out"]}" quat="{LYING}"', body, 1)
         plate = dict(size="0.12 0.12 0.005", x=0.0, top=2 * p["r_out"])
     elif kind == "stressball":
-        if BALL_VERTEX_UP:   # an icosahedron vertex on the squeeze axis: one spoke per side, then the ring of five
+        if BALL_VERTEX_UP:   # an icosahedron vertex on the squeeze axis: one spoke per side, then the ring of five;
+            # the ball held to the vertical (a vertex-balanced 12-spoke ball tips over in a slow squeeze, which a real
+            # round ball centred between plates does not)
             body = re.sub(r'<body name="obj" pos="([^"]*)"', r'<body name="obj" pos="\1" quat="0.96193836 -0.27326653 0 0"',
                           body, 1)
+            body = body.replace('<freejoint name="obj"/>', '<joint name="obj_z" type="slide" axis="0 0 1"/>')
         plate = dict(size="0.12 0.12 0.005", x=0.0, top=2 * p["radius"])
     else:
         body = body.replace('<freejoint name="obj"/>', "")
