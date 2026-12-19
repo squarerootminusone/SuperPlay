@@ -130,7 +130,8 @@ def run(kind, p, depth, speed, timestep=0.002, hold=1.0, gap=0.003):
     curve = [dict(defl_mm=round(1e3 * x, 2), f_down=round(float(np.interp(x, dd, fd)), 3),
                   f_up=round(float(np.interp(x, du, fu)), 3)) for x in bins]
     loop = float(np.sum(0.5 * (f[1:] + f[:-1]) * -np.diff(bot)))   # net work put in over the cycle
-    return dict(kind=kind, params=p, depth_mm=1e3 * depth, speed_mm_s=1e3 * speed, curve=curve,
+    raw = dict(down=np.c_[1e3 * dd, fd].round(4).tolist(), up=np.c_[1e3 * du, fu].round(4).tolist())
+    return dict(kind=kind, params=p, depth_mm=1e3 * depth, speed_mm_s=1e3 * speed, curve=curve, raw=raw,
                 peak_N=round(float(f.max()), 3), loop_mJ=round(1e3 * loop, 4), set_mm=round(1e3 * (top0 - top1), 3),
                 contact_at_mm=round(1e3 * (z0 - top0), 3), joints_at_hold=js, contacts_at_hold=cs)
 
