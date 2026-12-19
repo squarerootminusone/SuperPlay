@@ -1,0 +1,6 @@
+# Final self-contact validation (18 Dec, 1 h): the default config with all 93 hand-hand pairs (enclosing shapes, side
+# slabs, trimmed shapes for the links close in the open hand), 42 min each, three seeds, and seed 0 with the clear start.
+0 v_s0 nm run.seed=0|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 42
+1 v_s1 nm run.seed=1|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 42
+2 v_s2 nm run.seed=2|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 42
+3 v_clear nm run.seed=0|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.reset_clear=0.002 bench 42

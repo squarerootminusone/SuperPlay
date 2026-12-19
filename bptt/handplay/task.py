@@ -91,6 +91,10 @@ class HandplayConfig(BenchConfig):
                         "one farthest from the joint limits. p2p: the one next to Play2Perfect's start pose (its base is "
                         "at arm_x = -0.8, arm_z = -0.53)", choices=("free", "p2p"), bitwise=True)
     reset_arm_noise: float = opt(0.05, "start: arm joint noise, rad", bitwise=True)
+    reset_clear: float = opt(0.0, "start: > 0, the object's placement is redrawn (up to 8 draws, the first clear one) "
+                             "until the hand's mesh-enclosing shapes (<body>_e in sharpa_left_hand.xml, after the finger and arm "
+                             "noise) are this far (m) from its handle and head; 0: one draw, which can start the hand inside "
+                             "the object (about 2% of the starts)", min=0, bitwise=True)
     arm_servo: str = opt("menagerie", "the arm's position servos. menagerie: the published iiwa 14 model's (gain 2000 "
                          "N m/rad, damping 200 N m s/rad on every joint, no torque limit). p2p: Play2Perfect's "
                          "(robots.py: gains 600, 600, 500, 400, 200, 200, 200, dampings 27.0, 27.0, 24.7, 22.1, 9.75, "
@@ -159,6 +163,14 @@ class HandplayConfig(BenchConfig):
                         "Play2Perfect's 1.5 on tips and 0.5 elsewhere are averaged, which makes 1.0 at a fingertip", min=0.0,
                         bitwise=True)
     self_collide: bool = opt(False, "hand parts collide with each other", bitwise=True)
+    self_pairs: str = opt("", "Sharpa: explicit hand-hand contact pairs (scene.sharpa_self_pairs: 'p2p' on the collision shapes, 'env' on shapes enclosing the meshes; '': none)",
+                          bitwise=True)
+    self_margin: float = opt(0.0, "Sharpa: contact margin of the self_pairs, m (the shapes are held about this far apart)",
+                             min=0.0, bitwise=True)
+    hand_shapes: str = opt("fit", "Sharpa: the hand's contact shapes with object and table. fit: a box or capsule fitted to each "
+                           "link's collision mesh (tools/sharpa_mjcf.py; the visual mesh sticks out by up to 4 mm). enclose: "
+                           "shapes that enclose each link's visual mesh (<body>_e in sharpa_left_hand.xml)", choices=("fit", "enclose"),
+                           bitwise=True)
     nativeccd: bool = opt(False, "MuJoCo's native CCD on in the scene (box-box by GJK/EPA); off: box-box by the "
                           "separating-axis routine, and MuJoCo C (the evaluator, the checks) collides cylinder pairs "
                           "with libccd, unlike the engine (native CCD); on is the setting that matches with cylinders",
@@ -414,6 +426,19 @@ class HandplayConfig(BenchConfig):
     obj_solref: str = opt("", "solref of every contact of the object (with priority 1, like obj_solimp), e.g. "
                           "'0.0134,1': time constant (s, at least 2 physics substeps) and damping ratio (empty: the "
                           "model's, 0.02 and 1)", bitwise=True)
+    hand_pad: float = opt(0.0, "Sharpa: the hand's contacts with the object and the table by its enclosing shapes this much "
+                          "(m) larger all round (<body>_w; the self pairs keep the unpadded ones), so that a contact's give "
+                          "under load stays outside the visible meshes (needs hand_shapes=enclose)", min=0, bitwise=True)
+    hand_margin: float = opt(0.0, "Sharpa: contact margin (m) of the hand's contacts with the object and the table: the push "
+                             "starts this far before touch, so a contact's give under load stays in the gap (0: none; needs "
+                             "NablaEngine m15 with feat/margin-planebox; 18 Dec: there it disagrees with MuJoCo C by up to 49 mm after one "
+                             "step on this scene, and 1-2 mm trained worse: not used)", min=0, bitwise=True)
+    hand_solimp: str = opt("", "Sharpa: solimp of every contact of the hand with the object and the table (its geoms get "
+                          "priority 2, over the object's 1), e.g. '0.95,0.999,0.001'; steady penetration under a load goes "
+                          "as (1 - dmax) / dmax (empty: the model's, 0.9 0.95 0.001)", bitwise=True)
+    hand_solref: str = opt("", "Sharpa: solref of every contact of the hand (with hand_solimp's priority) (empty: the model's)",
+                          bitwise=True)
+    self_solimp: str = opt("", "self_pairs: the pairs' solimp (empty: 0.5 0.99 0.0001)", bitwise=True)
     memory: int = opt(0, "> 0: an LSTM of this many units in front of the actor's MLP (Play2Perfect: 1024); needs the "
                          "learner copy with bptt/nablapo_patches/memory.patch", min=0, bitwise=True)
     obs_barrier: bool = opt(False, "compute the policy's and critic's observation pieces (and the poses they share) once "

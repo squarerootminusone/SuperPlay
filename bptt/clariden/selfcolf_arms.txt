@@ -1,0 +1,7 @@
+# Final self-contact validation (18 Dec, 1 h): the 2 h default (p2p_tools.toml) 50 min each, 1,024 environments, code-sc3:
+# no pairs; env self pairs (mesh-enclosing shapes for thumb and palm pairs, fitted ring-pinky); env plus the
+# mesh-enclosing shapes as the hand's contact shapes with object and table (hand_shapes=enclose), two seeds.
+0 f_off nm eval.every=100|run.seed=0|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 50
+1 f_env nm eval.every=100|run.seed=0|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.self_pairs=env bench 50
+2 f_enc nm eval.every=100|run.seed=0|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.self_pairs=env|task.hand_shapes=enclose bench 50
+3 f_enc_s1 nm eval.every=100|run.seed=1|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.self_pairs=env|task.hand_shapes=enclose bench 50

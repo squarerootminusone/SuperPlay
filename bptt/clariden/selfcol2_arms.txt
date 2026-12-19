@@ -1,0 +1,5 @@
+# Self-collision round 2 (17-18 Dec): explicit hand-hand pairs (task.self_pairs=p2p, 61 frictionless pairs) against
+# none, the 2 h default (absabl_i.txt noise01), 1,024 environments, 20 min each, code-sc (branch self-collision).
+0 sp_off nm eval.every=100|run.seed=0|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 20
+1 sp_p2p nm eval.every=100|run.seed=0|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.self_pairs=p2p bench 20
+2 sp_p2p_s1 nm eval.every=100|run.seed=1|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.self_pairs=p2p bench 20
