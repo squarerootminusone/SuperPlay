@@ -15,6 +15,7 @@ import numpy as np
 
 
 LYING = "0.70710678 0 0.70710678 0"
+SETTLE = 1.0           # s the object rests before the press (it must be still: soft_squeeze reports still_m_s)
 OBJ_CONTACT = ""        # "SOLIMP[;SOLREF]" of the object's contacts, as P2P's task.obj_solimp / task.obj_solref
 
 
@@ -85,7 +86,7 @@ def object_top(m, d, pg, x=None):
     return z
 
 
-def run(kind, p, depth, speed, timestep=0.002, hold=1.0, gap=0.003):
+def run(kind, p, depth, speed, timestep=0.002, hold=1.0, gap=0.003, settle=None):
     """Press to depth past first contact at speed, hold, release, rest. Deflection is plate travel past the point
     where the contact force first exceeds 0.02 N."""
     import mujoco
@@ -94,8 +95,9 @@ def run(kind, p, depth, speed, timestep=0.002, hold=1.0, gap=0.003):
     d = mujoco.MjData(m)
     pg = m.geom("plate").id
     mujoco.mj_forward(m, d)
-    for _ in range(int(1.0 / timestep)):                 # settle, plate held up
+    for _ in range(int((SETTLE if settle is None else settle) / timestep)):   # settle, plate held up
         mujoco.mj_step(m, d)
+    still = float(np.abs(d.qvel).max())                 # the object's fastest dof when the press starts
     xprobe = float(d.geom_xpos[pg][0]) if kind == "spatula" else None
     eta, k3 = float(p.get("eta", 0.0)), float(p.get("k3", 0.0))
     if eta > 0 or k3 > 0:     # friction loss proportional to the spring force, a hardening spring (soft_objects)
@@ -163,7 +165,8 @@ def run(kind, p, depth, speed, timestep=0.002, hold=1.0, gap=0.003):
     raw = dict(down=np.c_[1e3 * dd, fd].round(4).tolist(), up=np.c_[1e3 * du, fu].round(4).tolist())
     return dict(kind=kind, params=p, depth_mm=1e3 * depth, speed_mm_s=1e3 * speed, curve=curve, raw=raw,
                 peak_N=round(float(f.max()), 3), loop_mJ=round(1e3 * loop, 4), set_mm=round(1e3 * (top0 - top1), 3),
-                contact_at_mm=round(1e3 * (z0 - top0), 3), joints_at_hold=js, contacts_at_hold=cs)
+                contact_at_mm=round(1e3 * (z0 - top0), 3), joints_at_hold=js, contacts_at_hold=cs,
+                still_m_s=round(still, 6))
 
 
 def engine_check(kind, params_text):
@@ -197,13 +200,14 @@ def main():
     ap.add_argument("--depth", type=float, default=0.015)
     ap.add_argument("--speed", type=float, default=0.01)
     ap.add_argument("--params", nargs="*", default=[], help="kind:name=value,... overrides")
+    ap.add_argument("--settle", type=float, default=1.0, help="s the object rests before the press")
     ap.add_argument("--obj_contact", default="", help="SOLIMP[;SOLREF] of the object's contacts (P2P task.obj_solimp/solref)")
     ap.add_argument("--engine", action="store_true")
     a = ap.parse_args()
     from handplay import soft_objects
     over = dict(x.split(":", 1) for x in a.params)
-    global OBJ_CONTACT
-    OBJ_CONTACT = a.obj_contact
+    global OBJ_CONTACT, SETTLE
+    OBJ_CONTACT, SETTLE = a.obj_contact, a.settle
     res = []
     for k in a.kinds:
         p = soft_objects.params(k, over.get(k, ""))
