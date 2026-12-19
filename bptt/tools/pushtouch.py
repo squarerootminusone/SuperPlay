@@ -47,10 +47,10 @@ def main():
                 return s2, dict(qpos=s.ts.qpos, fired=fired, touch=s.ts.aux["tipc"].sum(-1) > 0, goals=s.ts.aux["goals"])
             return jax.lax.scan(body, s, None, length=T)[1]
         tr = {k: np.asarray(v) for k, v in jax.device_get(go(actor, jax.random.PRNGKey(1))).items()}
-        fired, touch = tr["fired"], tr["touch"]
+        fired, tc = tr["fired"], tr["touch"]
         n = min(T, Q.shape[0] - 1)
         print(f"push_touch={touch}: world {E} vs recording max |qpos diff| {float(np.abs(tr['qpos'][:n, E] - Q[:n, K]).max()):.3g}; "
-              f"pushes per 20 s episode {fired.sum(0).mean():.1f}; share with no fingertip on the tool {(fired & ~touch).sum() / max(fired.sum(), 1):.3f}; "
+              f"pushes per 20 s episode {fired.sum(0).mean():.1f}; share with no fingertip on the tool {(fired & ~tc).sum() / max(fired.sum(), 1):.3f}; "
               f"world {E} pushes from step {S} on {int(fired[S:, E].sum())}; goals in 20 s {tr['goals'][-1].mean():.2f}", flush=True)
 
 
