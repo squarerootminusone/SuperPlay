@@ -1304,6 +1304,8 @@ class HandTask(EngineTask):
                     jax.random.normal(k[2], (3,), F32), jax.random.normal(k[3], (3,), F32))
         uf, ut, nf, nt = jax.vmap(draw)(jax.lax.stop_gradient(a["gseed"]), state.t)
         on = jax.lax.stop_gradient(a["plift"]) > 0.5
+        if cfg.push_touch:                            # only while a fingertip touches the tool (task.push_touch)
+            on = on & (jax.lax.stop_gradient(a["tipc"]).sum(-1) > 0)
         m = jax.lax.stop_gradient(mass)[:, None]
         p = jax.lax.stop_gradient(a["push_p"])
         f = jnp.where((on & (uf < p))[:, None], cfg.push_force * m * nf, 0.0)
