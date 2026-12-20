@@ -18,10 +18,12 @@ fi
 echo "TRAIN_DONE $(date +%T)"
 srun --overlap --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "source $ENVF && export DK_FP64=0 XLA_PYTHON_CLIENT_PREALLOCATE=false && cd \$HP_CODE
   for line in \$(grep -v '^#' $CODE/bptt/$ARMS_FILE | awk '{print \$1 \":\" \$2}'); do g=\${line%%:*}; n=\${line##*:}
-    CUDA_VISIBLE_DEVICES=\$g python tools/rattle.py $RUN/\$n $RUN/\$n final --repeat 1 > $RUN/\$n/rattle.log 2>&1 &
+    (CUDA_VISIBLE_DEVICES=\$g python tools/rattle.py $RUN/\$n $RUN/\$n final --repeat ${RATTLE_REPEAT:-1} > $RUN/\$n/rattle.log 2>&1
+     [ -n \"${RATTLE_TRAINSTEP:-}\" ] && CUDA_VISIBLE_DEVICES=\$g python tools/rattle.py $RUN/\$n $RUN/\$n final_train_step --repeat ${RATTLE_REPEAT:-1} --set task.play_timestep=0 > $RUN/\$n/rattle_ts.log 2>&1) &
   done; wait" < /dev/null 2>&1 | grep -v skybox
 for n in $(grep -v '^#' $CODE/bptt/$ARMS_FILE | awk '{print $2}'); do
   echo "== $n $(grep -c '' $RUN/$n/log.jsonl 2>/dev/null) log lines"; grep -a RATTLE $RUN/$n/rattle.log | cut -c1-700 || tail -8 $RUN/$n/rattle.log
+  [ -f $RUN/$n/rattle_ts.log ] && grep -a RATTLE $RUN/$n/rattle_ts.log | cut -c1-700
 done
 if [ -n "${RECORD:-}" ]; then
   srun --overlap --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "source $ENVF && export DK_FP64=0 XLA_PYTHON_CLIENT_PREALLOCATE=false && cd \$HP_CODE
