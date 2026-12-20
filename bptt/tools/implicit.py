@@ -214,8 +214,10 @@ class Implicit:
         # linearized in v (phi = phi_0 - h J_n (v - v_0)) and the contact set, frames, Jacobians and m_eff kept
         if o["frozen"] and self.geo is not None:
             g_ = self.geo
-            nc, Jn, Jt, mu, keys, pos, frames, ht, meff = (g_[x] for x in ("nc", "Jn", "Jt", "mu", "keys", "pos", "frames", "ht", "meff"))
-            phi = g_["phi"] - h * (Jn @ (v - g_["vref"])) if nc else None
+            nc = g_["nc"]
+            if nc:
+                Jn, Jt, mu, keys, pos, frames, ht, meff = (g_[x] for x in ("Jn", "Jt", "mu", "keys", "pos", "frames", "ht", "meff"))
+                phi = g_["phi"] - h * (Jn @ (v - g_["vref"]))
         else:
             nc = d.ncon
             if nc:
