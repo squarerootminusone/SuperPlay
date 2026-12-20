@@ -32,4 +32,63 @@ it was built for a few worlds per SM: no occupancy target, so ptxas takes the re
 
 ## Measurements
 
-(filled in from job o-xspeed)
+Clariden debug job 4240089 (one node, all four GPUs, 33 min), root `/iopsstor/scratch/cscs/paulmist/p2p-xspeed-20261220`,
+run `runs/x1`; scripts `bptt/clariden/xspeed/` (code copy 67b2256), copies in `bptt/results/xspeed/x1`. Engine
+`feat/xmimic-speed` b11bb94 with env-m18.sh's switches; learner NablaPO-mem; `p2p_tools.toml` at 1,024 worlds.
+
+### Bitwise checks
+
+`tools/bitcheck.py` with deterministic XLA ops: 150 forward steps, then a 16-step window's gradient, 1,024 worlds.
+
+| variant | against main's build |
+|---|---|
+| m18, the P2P default's engine (ne-bbb7741) | bitwise equal (so m24 / main computes P2P exactly as the default) |
+| two-warp `k_adjoint` (`DK_ADJ2W=1`) | bitwise equal |
+| XLA told an L40S's memory bandwidth (`libxmdev.so`; the hook took: memory clock 2,619 -> 9,001 MHz, bus 6,144 -> 384 bits) | bitwise equal |
+| a run under MPS beside another (twice, base and two-warp) | bitwise equal to the same build alone |
+| main again | bitwise equal |
+| two-warp `k_pre`, fitted to 8 worlds per SM / without the target / with the two-warp adjoint | different from the first step on (after 150 steps 56% of the positions differ, the gradient up to 1.5) |
+
+The two-warp `k_pre` is deterministic (its runs repeat each other exactly) but not bitwise main. Its documented "same
+bits" do not hold on this scene: in the one-warp collision, contacts enter the world's table through `atomicAdd` from
+divergent lanes, so another compilation of the same code can change their order, and with them the solver's row order;
+`-fmad=true` contraction in the plain-float smooth phase is the other route (18 Dec, `DK_CONTACT_ROLL=2`).
+
+### Seconds per update
+
+Six minutes each, four runs at a time, two of each:
+
+| variant | s per update |
+|---|---|
+| main (knobs off) | 0.1936, 0.1940, 0.1939, 0.1935 |
+| two-warp `k_pre`, 8 worlds per SM | 0.1938, 0.1933 |
+| XLA told an L40S's bandwidth | 0.1961, 0.2002 |
+
+Eight minutes, GPU 0 and 1 one run each, GPU 2 and 3 two runs each under one MPS daemon:
+
+| packing | s per update per run | updates per second per GPU |
+|---|---|---|
+| one run (main / two-warp `k_pre`) | 0.1937 / 0.1929 | 5.16 |
+| two runs under MPS (main, both) | 0.3249, 0.3250 | 6.15 (1.19x) |
+| two runs under MPS (two-warp `k_pre`) | 0.3277, 0.3281 | 6.10 |
+
+The two runs under MPS compute the same losses as the run alone (actor loss at update 1,460 identical to the last
+digit), as the bitcheck says.
+
+### Where an update goes now (Nsight Systems, updates 30-33)
+
+GPU time per update, main, 1,024 worlds (193 ms busy; nsys adds idle):
+
+| part | ms per update | one launch |
+|---|---|---|
+| `k_adjoint` | 50.7 | 1,583 us, 32 per update, 255 registers, 8 per SM |
+| `k_pre` | 40.0 | 386 us, 103 per update, 128 registers |
+| `k_post` | 31.7 | 306 us, 103 per update, 168 registers |
+| matmuls (top 15 kernels) | 17.5 | |
+| everything else (XLA fusions, small kernels) | 54 | 17,762 kernels per update in all |
+
+`k_pre` was 17.5 ms per update in the 17 Dec profile (m17, before the 93 hand self pairs and the padded hand shapes),
+so most of the 27 ms the self pairs added sit in `k_pre`. The two-warp `k_pre` takes the same 385-386 us per launch as
+the one-warp kernel, with and without the occupancy target, so putting the collision on its own warp beside the smooth
+dynamics hides nothing: one of the two branches is far longer than the other. The two-warp `k_adjoint` is 12% slower
+per launch (1,769 us: two warps per world at 255 registers fit 4 worlds per SM, two waves for 1,024).

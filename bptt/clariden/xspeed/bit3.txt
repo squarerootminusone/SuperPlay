@@ -1,0 +1,10 @@
+# Round 3 (engine feat/xmimic-speed 78d228b): k_pre's contact code (box-box, capsule-box over RF, the self pairs' cost)
+# in less machine code. base: env-m18.sh's DK_CONTACT_ROLL=1 (the adjoint's D1 copies rolled); roll3: the forward's RF
+# copies rolled too and the box clip out of line (RF rounds explicitly: expected bitwise); roll3div: roll3 and RF division
+# out of line (DK_RF_DIV_OOL=1, expected bitwise); roll2: every copy rolled, plain float too (known to change rounding on
+# 18 Dec: the upper bound of what rolling gives).
+# Bitwise: tools/bitcheck.py, deterministic XLA ops, 1,024 worlds, everything against base.
+0 base XLA_FLAGS=--xla_gpu_deterministic_ops=true
+1 roll3 XLA_FLAGS=--xla_gpu_deterministic_ops=true DK_CONTACT_ROLL=3
+2 roll3div XLA_FLAGS=--xla_gpu_deterministic_ops=true DK_CONTACT_ROLL=3 DK_RF_DIV_OOL=1
+3 roll2 XLA_FLAGS=--xla_gpu_deterministic_ops=true DK_CONTACT_ROLL=2

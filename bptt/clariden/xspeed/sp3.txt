@@ -1,0 +1,10 @@
+# Round 3 (engine feat/xmimic-speed 78d228b): k_pre's contact code (box-box, capsule-box over RF, the self pairs' cost)
+# in less machine code. base: env-m18.sh's DK_CONTACT_ROLL=1 (the adjoint's D1 copies rolled); roll3: the forward's RF
+# copies rolled too and the box clip out of line (RF rounds explicitly: expected bitwise); roll3div: roll3 and RF division
+# out of line (DK_RF_DIV_OOL=1, expected bitwise); roll2: every copy rolled, plain float too (known to change rounding on
+# 18 Dec: the upper bound of what rolling gives).
+# Seconds per update, 6 min each, four at once.
+0 s_base nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 6
+1 s_roll3 nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%DK_CONTACT_ROLL=3 bench 6
+2 s_roll3div nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%DK_CONTACT_ROLL=3|%DK_RF_DIV_OOL=1 bench 6
+3 s_roll2 nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%DK_CONTACT_ROLL=2 bench 6

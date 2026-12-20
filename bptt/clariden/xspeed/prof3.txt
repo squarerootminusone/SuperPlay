@@ -1,0 +1,10 @@
+# Round 3 (engine feat/xmimic-speed 78d228b): k_pre's contact code (box-box, capsule-box over RF, the self pairs' cost)
+# in less machine code. base: env-m18.sh's DK_CONTACT_ROLL=1 (the adjoint's D1 copies rolled); roll3: the forward's RF
+# copies rolled too and the box clip out of line (RF rounds explicitly: expected bitwise); roll3div: roll3 and RF division
+# out of line (DK_RF_DIV_OOL=1, expected bitwise); roll2: every copy rolled, plain float too (known to change rounding on
+# 18 Dec: the upper bound of what rolling gives).
+# Nsight Systems over updates 30-33: per-kernel time.
+0 p_base nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%PROFX=nsys|%NSYSX=--trace=cuda,nvtx+--sample=none+--cpuctxsw=none+--cuda-graph-trace=node nsysq 10
+1 p_roll3 nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%PROFX=nsys|%NSYSX=--trace=cuda,nvtx+--sample=none+--cpuctxsw=none+--cuda-graph-trace=node|%DK_CONTACT_ROLL=3 nsysq 10
+2 p_roll3div nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%PROFX=nsys|%NSYSX=--trace=cuda,nvtx+--sample=none+--cpuctxsw=none+--cuda-graph-trace=node|%DK_CONTACT_ROLL=3|%DK_RF_DIV_OOL=1 nsysq 10
+3 p_roll2 nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%PROFX=nsys|%NSYSX=--trace=cuda,nvtx+--sample=none+--cpuctxsw=none+--cuda-graph-trace=node|%DK_CONTACT_ROLL=2 nsysq 10
