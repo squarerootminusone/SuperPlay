@@ -6,19 +6,20 @@
 #   phase 1, side by side: GPU 0 tools/g1envcheck.py in float64 (engine against MuJoCo C on scripted two-hand grasps,
 #   gradient check), GPU 1 the same in float32 (it also builds the float32 engine for the scene), GPU 2 a 4 min training
 #   smoke of the tools-only arm (its own scene: the pool's bounds differ), GPU 3 the KUKA default's bitwise check
-#   (tools/bitcheck.py, configs/p2p_tools.toml) against p2p-xspeed-20261220/runs/ref1/bitref/m18d.npz;
+#   (tools/bitcheck.py, configs/p2p_tools.toml) of this code against main before it (codes/$BASE), and against
+#   p2p-xspeed-20261220/runs/ref1/bitref/m18d.npz (branch xspeed's code) for reference;
 #   phase 2, once GPU 1's build is there: 6 min smokes of configs/g1_play.toml (GPU 1) and of the right-hand-off arm
 #   (GPU 3), evaluation every 100 updates. Arms as round 1's (timing/nabla_runs.sh, 1,024 worlds).
 set -uo pipefail
 R=/iopsstor/scratch/cscs/paulmist/p2p-g1-20261220
-CODE=$R/codes/${CODE:?}; ENVF=$CODE/bptt/clariden/env-m18d.sh
+CODE=$R/codes/${CODE:?}; ENVF=$CODE/bptt/clariden/env-m18d.sh; BASE=$R/codes/${BASE:?}
 O=$R/runs/${RUNDIR:-check1}; mkdir -p $O
 REACH=$R/dev/out/reach_main.npz
 echo "job $SLURM_JOB_ID $(hostname) $(date +%T) code=$(cat $CODE/COMMIT)"
 UE="uenv --repo /iopsstor/scratch/cscs/wkim/.uenv-images run pytorch/v2.9.1:v2 --view=default --"
-run() {  # run GPU NAME FP64 command...
+run() {  # run GPU NAME FP64 command... (ENV=another env file: another code copy)
   local g=$1 n=$2 f=$3; shift 3
-  srun --overlap --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "source $ENVF && export DK_FP64=$f CUDA_VISIBLE_DEVICES=$g XLA_PYTHON_CLIENT_PREALLOCATE=false && cd \$HP_CODE && $* > $O/$n.log 2>&1;
+  srun --overlap --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "source ${ENV:-$ENVF} && export DK_FP64=$f CUDA_VISIBLE_DEVICES=$g XLA_PYTHON_CLIENT_PREALLOCATE=false && cd \$HP_CODE && $* > $O/$n.log 2>&1;
     echo \"$n rc=\$? \$(date +%T)\"; grep '^{\"check\"' $O/$n.log | cut -c1-1500; grep -m3 -E 'Traceback|Error' $O/$n.log | cut -c1-300" < /dev/null
 }
 arms() {  # arms "LINES" (timing/nabla_runs.sh)
@@ -30,11 +31,12 @@ run 0 check64 1 python tools/g1envcheck.py configs/g1_play.toml $O/check64.json 
 run 1 check32 0 python tools/g1envcheck.py configs/g1_play.toml $O/check32.json --reach $REACH --per_kind 2 --grad 0 &
 P1=$!
 arms "2 smoke_tools nm $A|task.g1_kinds=tool bench 4" &
-run 3 bitkuka 0 "python tools/bitcheck.py configs/p2p_tools.toml --out $O/bitkuka.npz --n 1024 && python tools/bitcheck.py --compare /iopsstor/scratch/cscs/paulmist/p2p-xspeed-20261220/runs/ref1/bitref/m18d.npz $O/bitkuka.npz" &
+( ENV=$BASE/bptt/clariden/env-m18d.sh run 3 bitbase 0 python tools/bitcheck.py configs/p2p_tools.toml --out $O/bitbase.npz --n 1024
+  run 3 bitkuka 0 "python tools/bitcheck.py configs/p2p_tools.toml --out $O/bitkuka.npz --n 1024 && python tools/bitcheck.py --compare $O/bitbase.npz $O/bitkuka.npz; python tools/bitcheck.py --compare /iopsstor/scratch/cscs/paulmist/p2p-xspeed-20261220/runs/ref1/bitref/m18d.npz $O/bitkuka.npz" ) &
 P3=$!
 wait $P1
 arms "1 smoke_g1 nm $A bench 6" &
-wait $P3; tail -12 $O/bitkuka.log
+wait $P3; tail -26 $O/bitkuka.log
 arms "3 smoke_left nm $A|task.g1_hands=left bench 6" &
 wait
 for n in smoke_tools smoke_g1 smoke_left; do
