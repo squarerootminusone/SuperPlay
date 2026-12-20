@@ -232,6 +232,29 @@ def export(a):
     print("EXPORT_OK", flush=True)
 
 
+def curves(a):
+    """Goals reached and the share of episodes with at least one goal, against seconds into the episode, per run and
+    object kind, from rollouts' goals_all / live_all (an ended episode keeps its final count). Writes --out (JSON)."""
+    from handplay import two_hand_objects as tho
+    t = np.arange(0.0, a.seconds + 1e-9, a.step)
+    out = dict(t=t.round(3).tolist(), lines=[])
+    for spec in a.runs:
+        path, label = spec.split(":", 1)
+        z = np.load(Path(path) / "rollout.npz")
+        info = json.loads((Path(path) / "rollout.json").read_text())
+        g, live, kind = z["goals_all"].astype(float), z["live_all"], z["kind_all"]
+        final = np.array([w["goals"] for w in info["worlds"]], float)
+        end = live.sum(0)                               # steps each episode lived
+        idx = np.minimum(np.round(t / info["dt"]).astype(int), g.shape[0] - 1)
+        G = np.where(idx[:, None] < end[None], g[idx], final[None])
+        for k in sorted(set(kind.tolist())):
+            m = kind == k
+            out["lines"].append(dict(run=label, kind=tho.KINDS[int(k)], n=int(m.sum()),
+                                     goals=G[:, m].mean(1).round(3).tolist(), share=(G[:, m] >= 1).mean(1).round(4).tolist()))
+    Path(a.out).write_text(json.dumps(out))
+    print("CURVES " + json.dumps([(l["run"], l["kind"], l["n"], l["goals"][-1]) for l in out["lines"]]), flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -248,8 +271,13 @@ def main():
     p.add_argument("--desc", default="")
     p.add_argument("--per_kind", type=int, default=6)
     p.add_argument("--every", type=int, default=2)
+    p = sub.add_parser("curves")
+    p.add_argument("out")
+    p.add_argument("runs", nargs="+", help="DIR:label (a rollout folder)")
+    p.add_argument("--seconds", type=float, default=40.0)
+    p.add_argument("--step", type=float, default=0.25)
     a = ap.parse_args()
-    {"rollout": rollout, "export": export}[a.cmd](a)
+    {"rollout": rollout, "export": export, "curves": curves}[a.cmd](a)
 
 
 if __name__ == "__main__":
