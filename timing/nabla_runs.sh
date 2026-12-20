@@ -42,7 +42,7 @@ PROF_START=${PROF_START:-60}; PROF_N=${PROF_N:-4}
 
 arm() {  # arm GPU NAME LEARNER CHANGES MODE MIN
   local g=$1 nm=$2 lr=$3 ch=$4 mode=$5 min=$6 dev=${1%%.*}
-  local sets=() envs=() unsets=() tok
+  local sets=() envs=() unsets=() tok ncu_skip=${NCU_SKIP:-400}
   case $lr in nm) sets+=($NM);; ref) sets+=($REF);; shnm) sets+=($SHADOW $NM);; shref) sets+=($SHADOW $REF);; esac
   sets+=($PHYS)
   if [ "$ch" != - ]; then
@@ -50,6 +50,7 @@ arm() {  # arm GPU NAME LEARNER CHANGES MODE MIN
     for tok in "${toks[@]}"; do
       case $tok in
         %XLA=*) envs+=("XLA_FLAGS=$(xla_preset ${tok#%XLA=})");;
+        %NCU_SKIP=*) ncu_skip=${tok#%NCU_SKIP=};;  # (the ncu_* modes' launch skip; read here, not by the child)
         %-*) unsets+=(-u "${tok#%-}");;
         %*) envs+=("${tok#%}");;
         *) sets+=("$tok");;
@@ -67,7 +68,7 @@ arm() {  # arm GPU NAME LEARNER CHANGES MODE MIN
            # source lines (-lineinfo: its own engine build) and per-line stall sampling
            local kn=${mode#ncu_}; [ $kn = adj ] && kn=k_adjoint || kn=k_$kn
            envs+=(DK_NVCC_EXTRA=-lineinfo)
-           pre=(ncu --target-processes all --kernel-name-base function -k "regex:^${kn}\$" --launch-skip ${NCU_SKIP:-400}
+           pre=(ncu --target-processes all --kernel-name-base function -k "regex:^${kn}\$" --launch-skip $ncu_skip
                 --launch-count 1 --set full --import-source yes --graph-profiling node -o $RUN/$nm -f);;
     timers) envs+=(NABLAPO_STAGE_TIMERS=1);;
     plain) case $lr in *nm) sets+=(eval.every=50);; *) sets+=(eval.every=200);; esac;;  # success curve (eval time is

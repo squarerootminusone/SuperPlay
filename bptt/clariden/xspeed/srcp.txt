@@ -1,0 +1,8 @@
+# Where k_pre's 40 ms per update go (17.5 ms on 17 Dec, before the 93 hand self pairs). GPUs 0 and 1: Nsight Compute,
+# source level (an engine build with -lineinfo whose build folder is kept: own kernel cache), of one k_pre launch near
+# update 30, with and without the self pairs. GPU 2: per-kernel times without the self pairs. GPU 3: per-kernel times with
+# the box-box and capsule-box pairs in the deferred collision kernel (DK_DEFER_BOX=1: a diagnostic, not bitwise).
+0 src_pre_def nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%DK_KEEP_WORK=1|%DK_CACHE_DIR=/iopsstor/scratch/cscs/paulmist/p2p-xspeed-20261220/cache/dk-keep-def|%NCU_SKIP=3110 ncu_pre 10
+1 src_pre_noself nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.self_pairs=|%DK_KEEP_WORK=1|%DK_CACHE_DIR=/iopsstor/scratch/cscs/paulmist/p2p-xspeed-20261220/cache/dk-keep-noself|%NCU_SKIP=3110 ncu_pre 10
+2 p_noself nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.self_pairs=|%PROFX=nsys|%NSYSX=--trace=cuda,nvtx+--sample=none+--cpuctxsw=none+--cuda-graph-trace=node nsysq 10
+3 p_deferbox nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%DK_DEFER_BOX=1|%PROFX=nsys|%NSYSX=--trace=cuda,nvtx+--sample=none+--cpuctxsw=none+--cuda-graph-trace=node nsysq 10

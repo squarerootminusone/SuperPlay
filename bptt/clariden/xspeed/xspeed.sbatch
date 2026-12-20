@@ -56,6 +56,8 @@ srun --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "
   for so in \$DK_CACHE_DIR/*.so; do echo \"== \$so\"; cuobjdump -res-usage \$so 2>&1 | grep -A1 -E 'k_(adjoint|post|pre|pre_a|ccd)[^a-z_]' ; done > $RUN/resusage.txt
   cd $RUN && for r in \$(ls */*.nsys-rep 2>/dev/null); do n=\${r%.nsys-rep}; $NSYS export --type sqlite --force-overwrite true -o \$n.sqlite \$r > /dev/null 2>&1 &&
     python $U/analyze.py \$n.sqlite > \${n}_prof.json 2> \${n}_prof.err; echo \"\$n analysed\"; done
+  for r in */*.ncu-rep; do [ -s \$r ] || continue; n=\${r%.ncu-rep}; ncu --import \$r --csv --page details > \$n.csv 2>&1; ncu --import \$r --csv --page raw > \${n}_raw.csv 2>&1
+    case \$r in */src_*) ncu --import \$r --csv --page source --print-source sass > \${n}_sass.csv 2>&1; ncu --import \$r --csv --page source --print-source cuda > \${n}_cuda.csv 2>&1;; esac; echo \"\$n exported\"; done
 " < /dev/null 2>&1 | grep -v skybox
 python3 $U/speed.py $RUN
 echo "XSPEED_DONE $(date +%T)"

@@ -1,0 +1,12 @@
+# Packing, 8 min, 1,024 worlds: GPU 0 one run (reference); GPU 1 two runs WITHOUT MPS (time slicing, the control for
+# the 1.19x of two runs under MPS); GPU 2 three runs under MPS; GPU 3 four runs under MPS.
+0 k_one nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 8
+1.a k_ts_a nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 8
+1.b k_ts_b nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 8
+2.a k_m3_a nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%CUDA_MPS_PIPE_DIRECTORY=/tmp/p2pmps/pipe|%CUDA_MPS_LOG_DIRECTORY=/tmp/p2pmps/log bench 8
+2.b k_m3_b nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%CUDA_MPS_PIPE_DIRECTORY=/tmp/p2pmps/pipe|%CUDA_MPS_LOG_DIRECTORY=/tmp/p2pmps/log bench 8
+2.c k_m3_c nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%CUDA_MPS_PIPE_DIRECTORY=/tmp/p2pmps/pipe|%CUDA_MPS_LOG_DIRECTORY=/tmp/p2pmps/log bench 8
+3.a k_m4_a nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%CUDA_MPS_PIPE_DIRECTORY=/tmp/p2pmps/pipe|%CUDA_MPS_LOG_DIRECTORY=/tmp/p2pmps/log bench 8
+3.b k_m4_b nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%CUDA_MPS_PIPE_DIRECTORY=/tmp/p2pmps/pipe|%CUDA_MPS_LOG_DIRECTORY=/tmp/p2pmps/log bench 8
+3.c k_m4_c nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%CUDA_MPS_PIPE_DIRECTORY=/tmp/p2pmps/pipe|%CUDA_MPS_LOG_DIRECTORY=/tmp/p2pmps/log bench 8
+3.d k_m4_d nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%CUDA_MPS_PIPE_DIRECTORY=/tmp/p2pmps/pipe|%CUDA_MPS_LOG_DIRECTORY=/tmp/p2pmps/log bench 8
