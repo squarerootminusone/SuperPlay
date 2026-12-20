@@ -73,10 +73,15 @@ def tools(n, per_type=100):
     return recs
 
 
+# no bars by default: no scripted grip lifted one (tools/g1script.py; lying on the table a 5-7 cm beam leaves the
+# fingers no room to wrap it, and the palms do not reach low enough at its ends to squeeze it lengthwise)
+DEFAULT_COUNTS = dict(ball=150, bigbox=150, bar=0, tool=150)
+
+
 def pool(counts=None, seed=SEED):
-    """The pool: counts {kind: n} (default 150 of each), kinds in KINDS order, then shuffled with the seed so that the
-    worlds of a batch (world i gets object (i + offset) % N) mix the kinds."""
-    counts = dict({k: 150 for k in KINDS}, **(counts or {}))
+    """The pool: counts {kind: n} (default DEFAULT_COUNTS), kinds in KINDS order, then shuffled with the seed so that
+    the worlds of a batch (world i gets object (i + offset) % N) mix the kinds."""
+    counts = dict(DEFAULT_COUNTS, **(counts or {}))
     rs = np.random.RandomState(seed)
     recs, kind = [], []
     for k in KINDS:

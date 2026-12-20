@@ -91,6 +91,7 @@ def _mirrored_parts(defaults, hand, acts, pairs):
     (MjSpec), then every name, class, joint and geom reference prefixed "right_"."""
     import mujoco
     mini = ET.Element("mujoco", model="hand")
+    ET.SubElement(mini, "compiler", angle="radian")   # without it MjSpec reads the joint ranges as degrees
     if defaults:
         d = ET.SubElement(mini, "default")
         d.extend(copy.deepcopy(defaults))

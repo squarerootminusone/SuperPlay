@@ -71,7 +71,25 @@ class Hand:
         self.acts = np.array([next(i for i in range(m.nu) if m.actuator_trntype[i] == mujoco.mjtTrn.mjTRN_JOINT
                                    and m.actuator_trnid[i, 0] == j) for j in jid])
         self.site = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, g1.palm_site(side))
-        self.k, self.t0, self.start, self.goal = -1, 0.0, None, None
+        self.k, self.t0, self.start, self.goal, self.fsign = -1, 0.0, None, None, None
+        self.d2 = mujoco.MjData(m)
+
+    def pick_sign(self, d, ctrl, g_plus, g_minus):
+        """+1 or -1: the first targeted phase's two versions (fingers one way or the other, the palm moved to match),
+        whichever the arm reaches better (the G1's wrist yaw has a short range, so one of the two is often out of
+        reach). Kept for the rest of the script."""
+        err = []
+        for pos, n, f in (g_plus, g_minus):
+            pos = np.asarray(pos, float)
+            R = palm_R(self.side, n, f)
+            q = bimanual.ik(self.m, d, self.dofs, self.site, np.asarray(pos), R, iters=40, q0=ctrl[self.acts])
+            self.d2.qpos[:] = d.qpos
+            self.d2.qpos[[self.m.jnt_qposadr[self.m.dof_jntid[v]] for v in self.dofs]] = q
+            mujoco.mj_kinematics(self.m, self.d2)
+            Rs = self.d2.site_xmat[self.site].reshape(3, 3)
+            ang = np.arccos(np.clip((np.trace(R @ Rs.T) - 1) / 2, -1, 1))
+            err.append(np.linalg.norm(self.d2.site_xpos[self.site] - pos) + 0.05 * ang)
+        return 1.0 if err[0] <= err[1] else -1.0
 
     def step(self, t, d, ctrl, rate=0.06):
         ends = np.cumsum([p[0] for p in self.phases])
@@ -83,7 +101,12 @@ class Hand:
             self.k, self.t0 = k, (ends[k - 1] if k > 0 else 0.0)
             self.start = d.site_xpos[self.site].copy()
             c, R = obj_pose(self.m, d)
-            self.goal = fn(c, R, self.start) if fn is not None else None
+            sg = self.fsign or 1.0
+            if fn is not None and self.fsign is None:
+                gp, gm = fn(c, R, self.start, 1.0), fn(c, R, self.start, -1.0)
+                if not (np.allclose(gp[0], gm[0]) and np.allclose(gp[2], gm[2])):   # the first phase it matters
+                    self.fsign = sg = self.pick_sign(d, ctrl, gp, gm)
+            self.goal = fn(c, R, self.start, sg) if fn is not None else None
         if self.goal is not None:
             pos, n, f = self.goal
             s = np.clip((t - self.t0) / max(dur, 1e-6), 0, 1)
@@ -97,25 +120,25 @@ class Hand:
 
 
 def park(side, dur=0.8):
-    return (dur, lambda c, R, p: (PARK[side], [0, 0, -1], [1, 0, 0]), 0.0)
+    return (dur, lambda c, R, p, sg=1.0: (PARK[side], [0, 0, -1], [1, 0, 0]), 0.0)
 
 
 def hold(dur, frac):
     return (dur, None, frac)
 
 
-def squeeze_two(c_fn, n_fn, f_fn, top_fn, pre=0.08, inn=0.03, lift=0.12, frac=0.35):
+def squeeze_two(c_fn, n_fn, f_fn, top_fn, pre=0.08, inn=0.03, lift=0.12, frac=0.0):
     """Phases of both hands for a squeeze: the palms at c_fn(c, R) +- (h + pre) n facing in, then (h - inn), then the
     lift. n_fn(c, R) -> (unit n towards the left palm, h): the half size along n."""
     out = {}
     for side, s in (("left", 1.0), ("right", -1.0)):
         def at(gap, up=0.0, s=s, over=False):
-            def fn(c, R, p):
+            def fn(c, R, p, sg=1.0):
                 n, h = n_fn(c, R)
                 q = c_fn(c, R) + s * (h + gap) * n + up * EZ
                 if over:                                # high above: 12 cm over the object's top
                     q[2] = c[2] + top_fn(c, R) + 0.12
-                return q, -s * n, f_fn(c, R, n)
+                return q, -s * n, sg * f_fn(c, R, n)
             return fn
         # the lift keeps the squeeze: its target is the squeeze target raised (the palm stops short of it on contact)
         out[side] = [(1.0, at(pre, over=True), 0.1), (0.8, at(pre), 0.1), (0.9, at(-inn), frac),
@@ -126,8 +149,8 @@ def squeeze_two(c_fn, n_fn, f_fn, top_fn, pre=0.08, inn=0.03, lift=0.12, frac=0.
 def top_one(h_fn, lift=0.12):
     """One hand on top: above, down onto the top, fingers closing, the lift."""
     def at(gap):
-        return lambda c, R, p: (c + (h_fn(c, R) + gap) * EZ, [0, 0, -1], [1, 0, 0])
-    def up(c, R, p):
+        return lambda c, R, p, sg=1.0: (c + (h_fn(c, R) + gap) * EZ, [0, 0, -1], [1, 0, 0])
+    def up(c, R, p, sg=1.0):
         return c + (h_fn(c, R) - 0.006 + lift) * EZ, [0, 0, -1], [1, 0, 0]
     return [(1.0, at(0.15), 0.0), (0.8, at(0.06), 0.0), (0.9, at(-0.006), 0.0), (0.6, None, 1.0), (1.4, up, 1.0),
             hold(1.2, 1.0)]
@@ -150,8 +173,8 @@ def top_grip(off_fn, up, lift=0.12, frac=1.0):
     above, the palm `up` over the axis with the object under the finger bases (UNDER), the fingers closing, the lift
     (from the grip target, so the palm keeps its hold)."""
     def at(h, extra=0.0):
-        def fn(c, R, p):
-            f = across(R)
+        def fn(c, R, p, sg=1.0):
+            f = sg * across(R)
             return c + off_fn(c, R) * R[:, 0] - UNDER * f + (h + extra) * EZ, [0, 0, -1], f
         return fn
     return [(1.0, at(up, 0.15), FLAT), (0.8, at(up, 0.06), FLAT), (0.8, at(up), FLAT), (0.8, at(up - 0.004), frac),
@@ -191,38 +214,80 @@ def plans(kind, P, k, mode, goal=None, first=None):
                                    lift=0.10)
                     for side, s in (("left", 1.0), ("right", -1.0))}
         return {"left": top_grip(lambda c, R: 0.0, hz + 0.006, lift=0.10), "right": [park("right")]}
-    # tool: pick by hand A (first), handover to B, carry to goal (in B's zone)
+    # tool: pick by hand A (first), handover to B, carry to goal (in B's zone). The handover goes through the middle of
+    # the table, which both hands reach: A sets the tool down there and lets go, B picks it up with the same grip.
     hl = float(P["cyl_size"][k][1] if P["cyl"][k] else P["box"][k][0])
     A = first
     B = "right" if A == "left" else "left"
-    def grasp(off, up):
-        def fn(c, R, p):
-            f = across(R)
-            return c + off * hl * R[:, 0] - UNDER * f + up * EZ, [0, 0, -1], f
+    st = {"left": {}, "right": {}}
+
+    def grasp(hand, up):
+        def fn(c, R, p, sg=1.0):
+            f = sg * across(R)
+            st[hand]["f_tool"] = R.T @ f
+            st[hand].setdefault("z0", float(c[2]))
+            return c - 0.35 * hl * R[:, 0] - UNDER * f + up * EZ, [0, 0, -1], f
         return fn
-    H = np.array([0.0, 0.0, 0.20])
-    def carry_to(target):
-        return lambda c, R, p: (p + (np.asarray(target) - c), [0, 0, -1], None)
-    def keep_f(fn):                                   # the fingers' direction as at the phase start
-        def g(c, R, p):
-            pos, n, f = fn(c, R, p)
-            if f is None:
-                f = np.cross(EZ, R[:, 0])
-                f = f if f[0] >= 0 else -f
-            return pos, n, f
-        return g
-    tA = [(1.0, grasp(-0.35, 0.15), FLAT), (0.8, grasp(-0.35, 0.06), FLAT), (0.8, grasp(-0.35, 0.022), FLAT),
-          (0.8, None, 1.0),
-          (1.0, keep_f(lambda c, R, p: (p + 0.12 * EZ, [0, 0, -1], None)), 1.0)]
-    if mode == "one":
-        tA += [(2.5, keep_f(carry_to(goal)), 1.0), hold(1.5, 1.0)]
-        return {A: tA, B: [park(B)]}
-    tA += [(1.4, keep_f(carry_to(H)), 1.0), hold(2.2, 1.0), hold(0.5, 0.0),
-           (1.0, lambda c, R, p: (p + 0.10 * EZ, [0, 0, -1], [1, 0, 0]), 0.0), park(A, 1.0), hold(2.5, 0.0)]
-    t_wait = 1.0 + 0.8 + 0.8 + 0.8 + 1.0 + 1.4
-    tB = [park(B, t_wait), (1.2, grasp(0.25, 0.10), FLAT), (0.8, grasp(0.25, 0.022), FLAT), (0.8, None, 1.0),
-          hold(1.6, 1.0), (1.8, keep_f(carry_to(goal)), 1.0), hold(1.5, 1.0)]
+
+    def f_now(hand, R):
+        f = R @ st[hand]["f_tool"]
+        f[2] = 0.0
+        return f / max(np.linalg.norm(f), 1e-9)
+
+    def lift(hand, dz):
+        return lambda c, R, p, sg=1.0: (p + dz * EZ, [0, 0, -1], f_now(hand, R))
+
+    def carry_to(hand, target, z_of=None):
+        def fn(c, R, p, sg=1.0):
+            t = np.array(target, float)
+            if z_of is not None:
+                t[2] = st[hand]["z0"] + z_of
+            return p + (t - c), [0, 0, -1], f_now(hand, R)
+        return fn
+
+    M = (0.0, 0.0, 0.0)                    # the middle of the table: both hands reach it
+    tA = [(1.0, grasp(A, 0.15), FLAT), (0.8, grasp(A, 0.06), FLAT), (0.8, grasp(A, 0.022), FLAT), (0.8, None, 1.0),
+          (1.0, lift(A, 0.12), 1.0)]
+    if mode == "one":                      # the other arm parked: the same pick, then the carry to B's goal
+        tA += [(3.5, carry_to(A, goal), 1.0), hold(1.5, 1.0)]
+        return {A: tA, B: [park(B), hold(8.0, 0.0)]}
+    tA += [(3.0, carry_to(A, M, 0.10), 1.0), (1.0, carry_to(A, M, 0.004), 1.0), hold(0.5, 0.0),
+           (0.8, lift(A, 0.12), 0.0), park(A, 1.0), hold(6.0, 0.0)]
+    t_wait = sum(x[0] for x in tA[:-2])
+    tB = [park(B, t_wait), (1.0, grasp(B, 0.15), FLAT), (0.8, grasp(B, 0.06), FLAT), (0.8, grasp(B, 0.022), FLAT),
+          (0.8, None, 1.0), (1.0, lift(B, 0.12), 1.0), (3.0, carry_to(B, goal), 1.0), hold(1.5, 1.0)]
     return {A: tA, B: tB}
+
+
+def tool_start(reach, P, k, rng, tries=400):
+    """(pos, R, side) for a scripted tool pick: lying roughly crosswise (axis within 25 degrees of y) where at 15 cm only one hand reaches (its own
+    zone, its grip (0.35 of the handle's half length from the centre) reached by that hand palm down 2 and 6 cm above.
+    The sampler's starts (tools/g1goals.py) also take tools at the edge of the reach, where the scripted grip, whose
+    yaw is fixed by the tool's, often stops short."""
+    hl = float(P["cyl_size"][k][1] if P["cyl"][k] else P["box"][k][0])
+    down = np.array([[0, 0, -1.0]])
+    for _ in range(tries):
+        side = "left" if rng.rand() < 0.5 else "right"
+        sy = 1.0 if side == "left" else -1.0
+        R = g1goals_tool.yaw_R(np.pi / 2 + rng.uniform(-0.45, 0.45) + (np.pi if rng.rand() < 0.5 else 0.0))
+        c = np.array([rng.uniform(-0.08, 0.08), sy * rng.uniform(0.20, 0.40), float(P["rest_z"][k])])
+        grip = c - 0.35 * hl * R[:, 0]
+        if abs(grip[1]) > g1.TABLE["half_y"] - 0.05 or reach.zone(np.array([[c[0], c[1], 0.15]]))[0] != (1 if side == "left" else 2):
+            continue
+        if all(reach.ok(side, (grip + [0, 0, dz])[None], down)[0] for dz in (0.02, 0.06)):
+            return c, R, side
+    raise RuntimeError(f"no tool start for object {k}")
+
+
+def own_zone_goal(reach, side, z=0.15):
+    """A goal for the tool's centre that only `side`'s hand reaches (palm facing down, DEX directions), the one
+    nearest (0, +-0.36, z)."""
+    sy = 1.0 if side == "left" else -1.0
+    xs, ys = np.meshgrid(np.arange(-0.12, 0.121, 0.01), sy * np.arange(0.20, 0.481, 0.01), indexing="ij")
+    pts = np.stack([xs.ravel(), ys.ravel(), np.full(xs.size, z)], 1)
+    zone = reach.zone(pts)
+    own = pts[zone == (1 if side == "left" else 2)]
+    return own[np.argmin(np.linalg.norm(own - [0.0, sy * 0.36, z], axis=1))]
 
 
 def obj_glb(mk, ghost=False):
@@ -268,7 +333,8 @@ def main():
     ap.add_argument("--per_kind", type=int, default=3)
     ap.add_argument("--chains", type=int, default=2)
     ap.add_argument("--seed", type=int, default=0)
-    ap.add_argument("--kinds", default=",".join(tho.KINDS))
+    ap.add_argument("--kinds", default="ball,bigbox,tool")
+    ap.add_argument("--trace", default="", help="an attempt's name (tool_7_two): print its state every 0.3 s")
     a = ap.parse_args()
     reach = gg.Reach(a.reach)
     P = tho.pool()
@@ -303,13 +369,12 @@ def main():
         ks = np.flatnonzero(P["kind"] == kind)[:a.per_kind]
         for k in ks:
             k = int(k)
-            p0, R0, ok0 = g1goals_tool.start(reach, P, k, kind, rng)
+            p0, R0, ok0 = g1goals_tool.start(reach, P, k, kind, np.random.RandomState(1000 * a.seed + k))
             first = None
             goal = None
             if name == "tool":
-                q = p0 + np.array([0, 0, 0.03])
-                first = "left" if reach.ok("left", q[None], np.array([[0, 0, -1.0]]))[0] else "right"
-                goal = np.array([0.0, -0.36 if first == "left" else 0.36, 0.15])
+                p0, R0, first = tool_start(reach, P, k, np.random.RandomState(1000 * a.seed + k))
+                goal = own_zone_goal(reach, "right" if first == "left" else "left")
             for mode in ("two", "one"):
                 mk = scene.p2p_model(m, P, k)
                 d = mujoco.MjData(mk)
@@ -346,6 +411,10 @@ def main():
                             for s in g1.SIDES:
                                 nc[s] += o in hand_bodies[s]
                     lift = 100 * (obj_pose(mk, d)[0][2] - z_rest)
+                    if a.trace and a.trace == f"{name}_{k}_{mode}" and t % 15 == 0:
+                        print(f"t={t * DT:5.2f} obj {np.round(obj_pose(mk, d)[0], 3)} " + " ".join(
+                            f"{h.side}:ph{h.k} palm {np.round(d.site_xpos[h.site], 3)} con {nc[h.side]}" for h in hands),
+                              flush=True)
                     lift_max = max(lift_max, lift)
                     w.frame(qpos=d.qpos.copy(), contacts=sources.from_mujoco(mk, d),
                             scalars={"obj_lift_cm": lift, "left_contacts": nc["left"], "right_contacts": nc["right"]})
