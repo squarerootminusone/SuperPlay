@@ -190,9 +190,10 @@ class HandplayConfig(BenchConfig):
     control_dt: float = opt(0.02, "control step, s (physics step 0.002 s)", bitwise=True)
     timestep: float = opt(0.002, "physics substep, s; control_dt must be a whole multiple of it", min=1e-5,
                           bitwise=True)
-    play_timestep: float = opt(0.0, "physics substep while the policy plays rather than trains: the evaluations (inside "
-                               "training too), recordings and the play tools (tools/record.py, dropforce.py, rattle.py, "
-                               "evalrun.py) build their environment with it; 0: task.timestep. A step shorter than the "
+    play_timestep: float = opt(0.0, "physics substep while the policy plays rather than trains: evaluations run on their own "
+                               "(nablapo's eval runner, tools/evalrun.py), recordings and the play tools (tools/record.py, "
+                               "dropforce.py, rattle.py) build their environment with it; the evaluation inside training "
+                               "stays at task.timestep (the engine holds one model per process); 0: task.timestep. A step shorter than the "
                                "training one steadies held tools (fewer contacts switching per substep, no step-to-step "
                                "spin flip of the tool) at no training cost", min=0.0, bitwise=True)
     episode_s: float = opt(4.0, "episode length, s", bitwise=True)
@@ -841,8 +842,8 @@ class HandplayTask(BenchTask):
         return HandEnv(self.make_task(), self.cfg)
 
     def evaluator(self, protocol, ctx):
-        env = (self.make_env(eval_mode=True) if self.cfg.play_timestep > 0     # not the training env: its own step
-               else ctx.get("env") or self.make_env())
+        # inside training: the training env (the engine holds one model per process, its timestep compiled in)
+        env = ctx.get("env") or self.make_env(eval_mode=True)
         if str(protocol.get("scenario", "")).startswith("p2p_chain"):
             return ChainEvaluator(self, env, protocol, ctx["actor_spec"])
         if protocol.get("physics", "engine") == "mujoco":
