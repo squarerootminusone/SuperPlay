@@ -148,6 +148,24 @@ class RollRig:
             out.append(dict(F=F, rad=np.array(rad), bulge=bulge, nact=int((f > 0).sum())))
         return out
 
+    def press_at(self, cens_fn, radii, deltas_list):
+        """Spheres whose centres are cens_fn(deltas) (a list of points) with the given radii: total force on each, patch
+        radius (the largest distance from the sphere's first touch point among loaded points)."""
+        dmax = np.max(np.array(deltas_list), 0)
+        cand, Cc, A = self._solve(None, self.sphere_gap(cens_fn(dmax), radii))
+        X = self.P["X"][cand]
+        c0 = cens_fn(np.zeros(len(radii)))
+        own = np.argmin(np.stack([np.linalg.norm(X - c, axis=1) for c in c0]), 0)
+        out = []
+        for deltas in deltas_list:
+            g0 = self.sphere_gap(cens_fn(deltas), radii)(X)
+            f, w, _ = lcp(Cc, g0, A, reg=1e-9)
+            F = np.array([f[own == k].sum() for k in range(len(radii))])
+            rad = [np.linalg.norm(X[(own == k) & (f > 0)] - X[(own == k)][np.argmin(g0[own == k])], axis=1).max()
+                   if ((own == k) & (f > 0)).any() else 0.0 for k in range(len(radii))]
+            out.append(dict(F=F, rad=np.array(rad)))
+        return out
+
     def stiffness(self, fingers, delta0, eps=0.05e-3):
         k = len(fingers)
         sets = []
