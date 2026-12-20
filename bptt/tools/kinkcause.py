@@ -90,6 +90,17 @@ def variant(name):
                 m.geom_priority[g] = 1
                 m.geom_solref[g] = [0.0125, 1.0]
                 m.geom_solimp[g] = [0.7, 0.97, 0.00055, 0.5, 2.0]
+        elif part == "sm":                  # solmix 1e4 on the tool with the default pairs' own values: hand-tool pairs as
+            for g in og:                    # in base (friction by the larger), only the tool-table pairs change (control)
+                m.geom_solmix[g] = 1e4
+                m.geom_solref[g] = [0.0125, 1.0]
+                m.geom_solimp[g] = [0.7, 0.97, 0.00055, 0.5, 2.0]
+        elif part.startswith("smsi"):       # smsiD0_W: as sm with solimp (D0, 0.97, W mm): only the onset changes
+            a_, w_ = part[4:].split("_")
+            for g in og:
+                m.geom_solmix[g] = 1e4
+                m.geom_solref[g] = [0.0125, 1.0]
+                m.geom_solimp[g] = [float(a_.replace("p", ".")), 0.97, float(w_) * 1e-3, 0.5, 2.0]
         elif part.startswith("si") or part.startswith("msi"):
             # siD0_W: priority 1 and solimp (D0, 0.95, W mm, 0.5, 2), the force ramping in over the first W mm of
             # penetration (D0 written 0p1 for 0.1); msiD0_W: the same keeping the default pairs' solref 0.0125 and dmax 0.97
@@ -126,7 +137,8 @@ def variant(name):
                         continue
                     if (con.geom1 in og and con.geom2 in hg) or (con.geom2 in og and con.geom1 in hg):
                         if not params:
-                            params.update(solref=np.round(con.solref, 5).tolist(), solimp=np.round(con.solimp, 5).tolist())
+                            params.update(solref=np.round(con.solref, 5).tolist(), solimp=np.round(con.solimp, 5).tolist(),
+                                          mu=round(float(con.friction[0]), 3))
                         mujoco.mj_contactForce(m, d, c, f6)
                         a += abs(f6[0]); b += np.hypot(f6[1], f6[2]); on.add((con.geom1, con.geom2))
                 if prev is not None:
@@ -163,4 +175,4 @@ if __name__ == "__main__":
               f"step: Fn {r['fn_step']:5.2f} change {r['jump50']:5.2f} {r['jump95']:5.1f} N, p50 {r['f50']:5.1f} N | switch {r['toggles']:.2f} | {off:4.1f} cm",
               flush=True)
     for k in V_:
-        print(f"{k:18s} hand-tool contact solref {res[k]['params'].get('solref')} solimp {res[k]['params'].get('solimp')}")
+        print(f"{k:18s} first hand-tool contact solref {res[k]['params'].get('solref')} solimp {res[k]['params'].get('solimp')} mu {res[k]['params'].get('mu')}")

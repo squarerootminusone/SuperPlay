@@ -429,6 +429,10 @@ class HandplayConfig(BenchConfig):
                           "'0,0.95,0.001,0.5,2' (commas or spaces): d0 = 0 removes the force jump at contact onset "
                           "(empty: the model's)",
                           bitwise=True)
+    obj_solmix: float = opt(0.0, "with obj_solimp / obj_solref: give the object geoms this solmix instead of priority 1, "
+                            "so that their solref/solimp win the object's contacts (by weight solmix : 1) while condim and "
+                            "friction stay MuJoCo's equal-priority rule (the larger: the fingertips keep their 1.0); 0: priority 1, "
+                            "which also hands the object's friction (0.5) to every contact", min=0.0, bitwise=True)
     obj_solref: str = opt("", "solref of every contact of the object (with priority 1, like obj_solimp), e.g. "
                           "'0.0134,1': time constant (s, at least 2 physics substeps) and damping ratio (empty: the "
                           "model's, 0.02 and 1)", bitwise=True)

@@ -160,12 +160,15 @@ def add_socket(xml, lp, clear, depth, wall, at, mu, arm_table=False):
 
 
 def obj_contact(spec):
-    """The object geoms' contact attributes from "SOLIMP[;SOLREF]" (HandplayConfig.obj_solimp and obj_solref, joined
-    by env.py): priority 1, so that every contact of the object takes them, the hand's and the table's alike."""
+    """The object geoms' contact attributes from "SOLIMP[;SOLREF[;SOLMIX]]" (HandplayConfig.obj_solimp, obj_solref and
+    obj_solmix, joined by env.py): priority 1, so that every contact of the object takes them, the hand's and the
+    table's alike (friction and condim too); with SOLMIX, solmix instead (solref/solimp mixed SOLMIX : 1 towards the
+    object's, friction and condim by the equal-priority rule)."""
     if not spec:
         return ""
-    si, _, sr = spec.partition(";")
-    return (' priority="1"' + (f' solimp="{si.replace(",", " ")}"' if si else "")
+    si, _, rest = spec.partition(";")
+    sr, _, sm = rest.partition(";")
+    return ((f' solmix="{sm}"' if sm else ' priority="1"') + (f' solimp="{si.replace(",", " ")}"' if si else "")
             + (f' solref="{sr.replace(",", " ")}"' if sr else ""))
 
 

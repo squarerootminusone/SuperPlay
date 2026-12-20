@@ -156,7 +156,7 @@ class HandPlay(Spec):
                                hand_contact=cfg.hand_solimp + (";" + cfg.hand_solref if cfg.hand_solref else ""),
                                self_contact=cfg.self_solimp, hand_margin=cfg.hand_margin, hand_pad=cfg.hand_pad, obj_first=cfg.obj_first,
                                arm=cfg.arm, arm_x=cfg.arm_x, arm_z=cfg.arm_z, cone=cfg.cone,
-                               obj_solimp=cfg.obj_solimp + (";" + cfg.obj_solref if cfg.obj_solref else ""), hand=cfg.hand, arm_table=cfg.arm_table,
+                               obj_solimp=cfg.obj_solimp + (";" + cfg.obj_solref if cfg.obj_solref or cfg.obj_solmix else "") + (f";{cfg.obj_solmix:g}" if cfg.obj_solmix else ""), hand=cfg.hand, arm_table=cfg.arm_table,
                                nativeccd=cfg.nativeccd, **box)
         self._kd = None                                # the arm's dampings where task.arm_damping_ratio sets them
         self.xml = self._servo(self._table(scene.compose(**self.compose_kw)))
