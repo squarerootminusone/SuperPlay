@@ -97,9 +97,10 @@ BALL_FACE_UP = False   # --ball_face_up: the stress ball rests on an icosahedron
 BALL_HOLD = False      # --ball_hold: the ball on a vertical slide instead of free
 
 
-def run(kind, p, depth, speed, timestep=None, hold=1.0, gap=0.003, settle=None):
+def run(kind, p, depth, speed, timestep=None, hold=1.0, gap=0.003, settle=None, on_step=None):
     """Press to depth past first contact at speed, hold, release, rest. Deflection is plate travel past the point
-    where the contact force first exceeds 0.02 N."""
+    where the contact force first exceeds 0.02 N. on_step(m, d, phase, plate bottom, plate force) after each press
+    step (tools/soft_clips.py records clips with it)."""
     import mujoco
     timestep = TIMESTEP if timestep is None else timestep
     xml, bottom0 = squeeze_xml(kind, p, timestep)
@@ -152,6 +153,8 @@ def run(kind, p, depth, speed, timestep=None, hold=1.0, gap=0.003, settle=None):
             bot = bottom0 + float(d.qpos[m.jnt_qposadr[m.joint("plate").id]])
             fp = plate_force(m, d, pg)
             rows.append((ph, bot, fp))
+            if on_step is not None:
+                on_step(m, d, ph, bot, fp)
             if ph == "down":
                 if z_on is None and fp > 0.02:
                     z_on = bot
