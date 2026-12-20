@@ -285,6 +285,52 @@ def rig(a):
     write_dent(a.out, {rid: info})
 
 
+def settle(a):
+    """The object alone on the table (box or plane) for a.seconds from its rest pose: height, the table contacts' depth
+    and force every 0.1 s (a check that it comes to rest)."""
+    import os
+    import jax
+    import mujoco
+    from handplay import scene, soft_objects
+    if os.environ.get("DK_FP64") == "1":
+        jax.config.update("jax_enable_x64", True)
+    import jax.numpy as jnp
+    from nablaengine import engines, jax_ffi
+    from nablaengine.envs import convert
+    from nablaengine.forest_engine import dent
+    kind = a.kind
+    p = soft_objects.params(kind, a.params)
+    body, tendons = soft_objects.body_xml(kind, p, scene.obj_contact(f"{a.solimp};{a.solref}"))
+    tab = ('<geom name="table" type="box" size="0.15 0.15 0.02" pos="0 0 -0.02"' if a.table == "box" else
+           '<geom name="table" type="plane" size="1 1 0.05"')
+    xml = f"""<mujoco><compiler angle="radian"/>{soft_objects.SIZE_USER if soft_objects.needs_user(p) else ""}
+<option timestep="{a.h}" integrator="implicitfast" cone="pyramidal"/><custom>{soft_objects.custom_xml(kind, p)}</custom>
+<worldbody>{tab} friction="0.5 0.005 0.0001" contype="0" conaffinity="2"/>{body}</worldbody>
+{f"<tendon>{tendons}</tendon>" if tendons else ""}</mujoco>"""
+    m = convert.to_engine(xml, {}).model
+    dent.prepare(m)
+    engines.prefer_forest(m)
+    jax_ffi.init(model=m, foot_pairs=[], contact_forces=True)
+    RD = jax_ffi.real_dtype()
+    q, v = jnp.asarray(m.qpos0[None], RD), jnp.zeros((1, m.nv), RD)
+    w = jnp.zeros((1, jax_ffi.warm_words()), RD)
+    fr, com = jnp.ones((1,), RD), jnp.zeros((1, jax_ffi._com_words()), RD)
+    ctrl = jnp.zeros((1, max(m.nu, 0)), RD)
+    step = jax.jit(lambda q, v, w: jax_ffi.step(q, v, w, ctrl, fr, com, iterations=ITERS, substeps=1, contacts=True))
+    n, every, zs = int(a.seconds / a.h), max(1, int(round(0.1 / a.h))), []
+    for t in range(n):
+        q, v, w, ctab = step(q, v, w)
+        zs.append(float(q[0, 2]))
+        if t % every == 0 or t < 6:
+            c = {k: np.asarray(x)[0] for k, x in jax_ffi.contact_table(ctab).items()}
+            ok = c["pair"] >= 0
+            print(f"t {(t + 1) * a.h:.3f} z mm {1e3 * float(q[0, 2]):.3f} vz {float(v[0, 2]):+.4f} con "
+                  f"{[(round(1e3 * float(d), 3), round(float(f), 3)) for d, f in zip(c['dist'][ok], c['force_normal'][ok])]}",
+                  flush=True)
+    z = np.asarray(zs[len(zs) // 2:])
+    print("SETTLE", kind, a.params or "-", a.table, "last half z mm min %.3f max %.3f" % (1e3 * z.min(), 1e3 * z.max()), flush=True)
+
+
 def write_dent(out, d):
     p = Path(out) / "dent.json"
     cur = json.loads(p.read_text()) if p.exists() else {}
@@ -375,11 +421,19 @@ def main():
     q.add_argument("--label", required=True)
     q.add_argument("--trained", default="2.4-minute training smoke")
     q.add_argument("--seconds", type=float, default=20.0, help="length of each episode's clip")
+    t = sp.add_parser("settle")
+    t.add_argument("kind", choices=sorted(REF_KIND))
+    t.add_argument("--params", default="")
+    t.add_argument("--table", default="box", choices=("box", "plane"))
+    t.add_argument("--h", type=float, default=H)
+    t.add_argument("--seconds", type=float, default=2.0)
+    t.add_argument("--solimp", default=SOLIMP)
+    t.add_argument("--solref", default=SOLREF)
     g = sp.add_parser("merge")
     g.add_argument("out")
     g.add_argument("inputs", nargs="+")
     a = ap.parse_args()
-    {"rig": rig, "p2p": p2p, "merge": merge}[a.cmd](a)
+    {"rig": rig, "p2p": p2p, "merge": merge, "settle": settle}[a.cmd](a)
 
 
 if __name__ == "__main__":
