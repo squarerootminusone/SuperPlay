@@ -25,10 +25,11 @@ HAND_KW = dict(timestep=1 / 150, self_pairs="env", hand_shapes="enclose", hand_p
 MU_REST, MU_TIP = 0.5, 1.0
 
 
-def make(P, cross="tips", table=None):
+def make(P, cross="tips", table=None, robot_x=g1.ROBOT_X, robot_z=g1.ROBOT_Z, lean=g1.LEAN):
     b = dict(scene.p2p_bounds(P), capsule=True)
     hand = scene.set_friction(scene.compose(hand="sharpa", **HAND_KW), MU_REST, MU_TIP)
-    xml = g1.build(scene.p2p_body(b, MU_REST), hand, mu=MU_REST, cross=cross, table=table)
+    xml = g1.build(scene.p2p_body(b, MU_REST), hand, mu=MU_REST, cross=cross, table=table, robot_x=robot_x,
+                   robot_z=robot_z, lean=lean)
     return xml, mujoco.MjModel.from_xml_string(xml)
 
 

@@ -35,8 +35,11 @@ from handplay import bimanual, scene
 SIDES = ("left", "right")
 ARM = ("shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow", "wrist_roll", "wrist_pitch", "wrist_yaw")
 # the table: half extents (m); its top's centre is the origin
-TABLE = dict(half_x=0.20, half_y=0.60, half_z=0.38)
-ROBOT_X, ROBOT_Z = -0.44, 0.033          # pelvis position: 0.24 m behind the table's near edge, 3.3 cm above its top
+TABLE = dict(half_x=0.15, half_y=0.50, half_z=0.38)
+# pelvis 0.15 m behind the table's near edge, 3.3 cm above its top (as the standing G1 at a 0.76 m table), the locked
+# torso leaning forward 20 deg: the arms (0.45 m from shoulder to palm) then reach the whole table at goal heights
+# (tools/g1reach.py: 1-4% of the table area unreached at 0.15-0.4 m above it; without the lean 10-30%)
+ROBOT_X, ROBOT_Z, LEAN = -0.30, 0.033, 0.35
 # the start pose of the arms before the palms are placed (hoiscript's G1_POSE)
 POSE = {"shoulder_pitch": -0.45, "left_shoulder_roll": 0.15, "right_shoulder_roll": -0.15, "elbow": 1.0}
 CROSS_BODIES = ("hand_C_MC", "_DP", "wrist_yaw_link", "wrist_pitch_link")   # cross="tips": these bodies' shapes
@@ -131,9 +134,9 @@ def _mirrored_parts(defaults, hand, acts, pairs):
     return defs, hand2, acts2, pairs2
 
 
-def _strip(root):
+def _strip(root, lean=0.0):
     """g1_mjlab.xml without visuals, sensors, camera, imu site, keyframes, its contact excludes, the legs, the free
-    joint and the waist joints."""
+    joint and the waist joints; the torso locked leaning forward by lean (rad, about the waist's pitch axis)."""
     bimanual._strip_g1(root)
     for tag in ("keyframe", "contact"):
         for el in root.findall(tag):
@@ -149,6 +152,9 @@ def _strip(root):
         if b.get("name") in ("waist_yaw_link", "waist_roll_link", "torso_link"):
             for j in list(b.findall("joint")):
                 b.remove(j)
+            if b.get("name") == "torso_link" and lean:
+                assert b.get("quat") is None and b.get("euler") is None, "torso_link has its own orientation"
+                b.set("quat", f"{np.cos(lean / 2):.9g} 0 {np.sin(lean / 2):.9g} 0")
     return pelvis
 
 
@@ -157,7 +163,7 @@ def _side(name):
 
 
 def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT_Z, cross="tips", arm_kp=5.0,
-          mount_roll=0.0, visual=False):
+          mount_roll=0.0, lean=LEAN, visual=False):
     """MJCF text of the G1 with two Sharpa hands at the table with one object.
 
     obj_body: the object's MJCF <body name="obj"> (text or element), placed by the caller's state (here on the table at
@@ -165,12 +171,12 @@ def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT
     whose hand, servos, explicit self pairs and option element are taken over. mu: sliding friction of the G1's shapes
     and the table (the object's own comes with obj_body). table: TABLE's keys. cross: "tips", "all" or "none" (the
     module's docstring). arm_kp: the arm servos this much stiffer than G1_GAINS (kv by its root). mount_roll: the hands'
-    turn about the forearm (rad)."""
+    turn about the forearm (rad). lean: the locked torso's forward lean (rad)."""
     assert cross in ("tips", "all", "none"), cross
     assert not visual, "visual meshes of the G1: not yet"
     tb = dict(TABLE, **(table or {}))
     root = ET.parse(bimanual.G1_XML).getroot()
-    pelvis = _strip(root)
+    pelvis = _strip(root, lean)
     pelvis.set("pos", f"{robot_x} 0 {robot_z}")
     # the floating-hand scene's option (timestep, integrator, iterations, cone, impratio, nativeccd flag)
     defaults_l, hand_l, acts_l, pairs_l, opt_h = _hand_parts(hand_xml)
