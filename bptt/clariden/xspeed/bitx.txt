@@ -1,0 +1,13 @@
+# Bitwise checks (tools/bitcheck.py, deterministic XLA ops, 1,024 worlds, p2p_tools.toml), everything against "base"
+# (feat/xmimic-speed with its knobs off = main e952cb3, env-m18.sh's switches). m18: the P2P default's engine (ne-bbb7741).
+# pre2w8: two-warp k_pre fitted to 8 worlds per SM; pre2w0: the same without the occupancy target; lat8: both halves of
+# the latency mode (k_pre and k_adjoint two warps) with the k_pre target; adj2w: two-warp k_adjoint only; xbw: XLA told the
+# memory bandwidth of an L40S (XMimic's device-description trick, libxmdev.so); base2: base again.
+0 base XLA_FLAGS=--xla_gpu_deterministic_ops=true
+0 m18 XLA_FLAGS=--xla_gpu_deterministic_ops=true PYTHONPATH=/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/NablaPO-mem/src:/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/engines/ne-bbb7741/src:. DK_CACHE_DIR=/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/cache/dk-bbb7741
+1 pre2w8 XLA_FLAGS=--xla_gpu_deterministic_ops=true DK_PRE2W=1 DK_PRE2W_MINB=8
+1 pre2w0 XLA_FLAGS=--xla_gpu_deterministic_ops=true DK_PRE2W=1
+2 lat8 XLA_FLAGS=--xla_gpu_deterministic_ops=true DK_FOREST_LATENCY=1 DK_PRE2W_MINB=8
+2 adj2w XLA_FLAGS=--xla_gpu_deterministic_ops=true DK_ADJ2W=1
+3 xbw XLA_FLAGS=--xla_gpu_deterministic_ops=true LD_PRELOAD=/iopsstor/scratch/cscs/paulmist/p2p-xspeed-20261220/xmdev/libxmdev.so XS_CUATTR_ON=1 XS_CUATTR_36=9001000 XS_CUATTR_37=384 JAX_COMPILATION_CACHE_DIR=/iopsstor/scratch/cscs/paulmist/p2p-xspeed-20261220/cache/jax-xbw NABLAPO_JAX_CACHE=/iopsstor/scratch/cscs/paulmist/p2p-xspeed-20261220/cache/jax-xbw
+3 base2 XLA_FLAGS=--xla_gpu_deterministic_ops=true

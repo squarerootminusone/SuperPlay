@@ -1,0 +1,7 @@
+# Two runs per GPU under CUDA MPS, 8 min: GPUs 0 and 1 one run each (base, pre2w8), GPUs 2 and 3 two runs each.
+0 m_base nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 8
+1 m_p8 nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%DK_PRE2W=1|%DK_PRE2W_MINB=8 bench 8
+2.a m_mbase_a nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%CUDA_MPS_PIPE_DIRECTORY=/tmp/p2pmps/pipe|%CUDA_MPS_LOG_DIRECTORY=/tmp/p2pmps/log bench 8
+2.b m_mbase_b nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%CUDA_MPS_PIPE_DIRECTORY=/tmp/p2pmps/pipe|%CUDA_MPS_LOG_DIRECTORY=/tmp/p2pmps/log bench 8
+3.a m_mp8_a nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%DK_PRE2W=1|%DK_PRE2W_MINB=8|%CUDA_MPS_PIPE_DIRECTORY=/tmp/p2pmps/pipe|%CUDA_MPS_LOG_DIRECTORY=/tmp/p2pmps/log bench 8
+3.b m_mp8_b nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%DK_PRE2W=1|%DK_PRE2W_MINB=8|%CUDA_MPS_PIPE_DIRECTORY=/tmp/p2pmps/pipe|%CUDA_MPS_LOG_DIRECTORY=/tmp/p2pmps/log bench 8

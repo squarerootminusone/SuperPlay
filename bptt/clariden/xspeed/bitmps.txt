@@ -1,0 +1,7 @@
+# Under CUDA MPS: two bitchecks side by side on GPU 2 (base) and on GPU 3 (pre2w8), against base and pre2w8 alone.
+0 alone XLA_FLAGS=--xla_gpu_deterministic_ops=true
+1 p8alone XLA_FLAGS=--xla_gpu_deterministic_ops=true DK_PRE2W=1 DK_PRE2W_MINB=8
+2.a mpsa XLA_FLAGS=--xla_gpu_deterministic_ops=true CUDA_MPS_PIPE_DIRECTORY=/tmp/p2pmps/pipe CUDA_MPS_LOG_DIRECTORY=/tmp/p2pmps/log
+2.b mpsb XLA_FLAGS=--xla_gpu_deterministic_ops=true CUDA_MPS_PIPE_DIRECTORY=/tmp/p2pmps/pipe CUDA_MPS_LOG_DIRECTORY=/tmp/p2pmps/log
+3.a mpsp8a XLA_FLAGS=--xla_gpu_deterministic_ops=true DK_PRE2W=1 DK_PRE2W_MINB=8 CUDA_MPS_PIPE_DIRECTORY=/tmp/p2pmps/pipe CUDA_MPS_LOG_DIRECTORY=/tmp/p2pmps/log
+3.b mpsp8b XLA_FLAGS=--xla_gpu_deterministic_ops=true DK_PRE2W=1 DK_PRE2W_MINB=8 CUDA_MPS_PIPE_DIRECTORY=/tmp/p2pmps/pipe CUDA_MPS_LOG_DIRECTORY=/tmp/p2pmps/log

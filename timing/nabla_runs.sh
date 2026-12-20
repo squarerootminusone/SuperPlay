@@ -3,6 +3,8 @@
 # touching the table, 180 deg goals), one chain per GPU. Source the cluster's nabla_env.sh first; cwd = $HP_CODE.
 #   RUN   output folder; NSYS nsys binary; CONFIG config file (default configs/bptt.toml)
 #   ARMS  lines "<gpu> <name> <learner nm|ref> <changes or -> <mode nsys|timers|plain> <minutes>"
+#         <gpu>: a device index, or index.tag (e.g. 2.a, 2.b): each distinct token is its own chain, so two tokens on one
+#                device run side by side (two processes on one GPU, e.g. under CUDA MPS)
 #         learner nm  = NablaMimic's recipe (round-1 arm "nablamimic"): 2,048 windows of 32 steps (64 in the recipe;
 #                       32 is the default since 14 Dec 2026), replay collector
 #                       (4,096 envs, 1,000 steps), Muon/muP, bf16 actor, action targets with step 0.03
@@ -39,7 +41,7 @@ xla_preset() {  # named XLA flag sets (a token "%XLA=<name>")
 PROF_START=${PROF_START:-60}; PROF_N=${PROF_N:-4}
 
 arm() {  # arm GPU NAME LEARNER CHANGES MODE MIN
-  local g=$1 nm=$2 lr=$3 ch=$4 mode=$5 min=$6
+  local g=$1 nm=$2 lr=$3 ch=$4 mode=$5 min=$6 dev=${1%%.*}
   local sets=() envs=() unsets=() tok
   case $lr in nm) sets+=($NM);; ref) sets+=($REF);; shnm) sets+=($SHADOW $NM);; shref) sets+=($SHADOW $REF);; esac
   sets+=($PHYS)
@@ -71,10 +73,10 @@ arm() {  # arm GPU NAME LEARNER CHANGES MODE MIN
     plain) case $lr in *nm) sets+=(eval.every=50);; *) sets+=(eval.every=200);; esac;;  # success curve (eval time is
   esac                                                                                   # not training time)
   local out=$RUN/$nm t0=$SECONDS bind=()
-  [ "${BIND_NUMA:-0}" = 1 ] && bind=(numactl --cpunodebind=$g --membind=$g)
+  [ "${BIND_NUMA:-0}" = 1 ] && bind=(numactl --cpunodebind=$dev --membind=$dev)
   rm -rf $out
   echo "arm $nm gpu $g start $(date +%T) learner=$lr changes=[$ch] mode=$mode min=$min"
-  "${bind[@]}" env "${unsets[@]}" CUDA_VISIBLE_DEVICES=$g "${envs[@]}" timeout --kill-after=30 $(python -c "print(int($min * 90 + 900))") \
+  "${bind[@]}" env "${unsets[@]}" CUDA_VISIBLE_DEVICES=$dev "${envs[@]}" timeout --kill-after=30 $(python -c "print(int($min * 90 + 900))") \
     "${pre[@]}" nablapo-train ${CONFIG:-configs/bptt.toml} --out $out \
     --set run.hours=$(python -c "print($min / 60)") $TASK $COMMON "${sets[@]}" > $out.log 2>&1 < /dev/null
   echo "arm $nm gpu $g rc=$? $((SECONDS - t0)) s $(date +%T) $(grep -m1 'compiled the update' $out.log)"

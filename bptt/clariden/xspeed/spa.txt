@@ -1,0 +1,5 @@
+# Seconds per update, 6 min each, four at once: base against the two-warp k_pre fitted to 8 worlds per SM, two of each.
+0 a_base1 nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 6
+1 a_p8_1 nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%DK_PRE2W=1|%DK_PRE2W_MINB=8 bench 6
+2 a_base2 nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 6
+3 a_p8_2 nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%DK_PRE2W=1|%DK_PRE2W_MINB=8 bench 6
