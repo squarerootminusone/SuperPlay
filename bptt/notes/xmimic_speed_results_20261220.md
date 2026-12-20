@@ -203,6 +203,18 @@ The split forward gives the box pairs to `k_ccd`, where each warp takes pairs of
 narrow phases no longer serialise inside a world's warp and `k_pre` no longer carries their code. It removes most of
 what the self pairs added to `k_pre` (round 2).
 
+## Validation set: the parity chain (job 4240591, 26 min)
+
+The chain's quarter subset (147 scenes, validate: one step and a free run against MuJoCo C, float64, 16 worlds per
+scene from step 3) on 6d6d32e with `DK_SORT_CONTACTS=1 DK_CONTACT_ROLL=3 DK_RF_DIV_OOL=1`, parity code of 3a46bfd,
+out dir `nablaengine-parity/out/6d6d32e403b5-fp1-w16-q4-sortroll3`, against the reference `3a46bfdd7d99-fp1-w16-q4`:
+
+- 138 of 147 pass, as the reference; every one of the 147 verdicts is the same (138 match, 6 differ, 2 within solver
+  tolerance, 1 within collision tolerance).
+- `parity/bitcmp.py`: 117 scenes bit for bit identical, 30 different. The 30 are the scenes where several lanes add
+  contacts in one substep (pushed and gripped boxes, stacks, doors, ramps and steps), where the sort reorders the
+  solver's rows; `s6_ramp_slide_cube`'s positions move by 1e-16.
+
 ## What to take from this
 
 The XMimic/XSoma ideas that carry over unchanged give little here: their two-warp kernels are slower or not bitwise
