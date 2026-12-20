@@ -149,7 +149,7 @@ class Implicit:
         mujoco.mj_fwdPosition(m, d)
         mujoco.mj_fwdVelocity(m, d)
         mujoco.mj_fwdActuation(m, d)
-        mujoco.mj_fullM(m, self.M, d.qM)
+        mujoco.mj_fullM(m, d, self.M)
         M = self.M.copy()
         f = d.qfrc_passive + d.qfrc_actuator - d.qfrc_bias
         Cv, Kq = np.diag(m.dof_damping.copy()), np.zeros((nv, nv))
