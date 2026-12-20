@@ -129,7 +129,10 @@ def rollout(a):
         kpts_e = (pool["kp_obs"][oid[idx]] if pool["kp_scaled"] else np.broadcast_to(np.asarray(c["kp"]), (len(idx), 4, 3)))
     else:
         kpts_e = np.broadcast_to(np.asarray(c["kp"]), (len(idx), 4, 3))
-    np.savez_compressed(out / "record.npz", qpos=cat("qpos"), qvel=cat("qvel"), ctrl=tr["ctrl"][:, idx],
+    extra, pairs = ({}, None)
+    if a.engine_contacts:
+        extra, pairs = engine_contacts(tk, cat("qpos")[:T], cat("qvel")[:T], tr["ctrl"][:, idx], n)
+    np.savez_compressed(out / "record.npz", **extra, qpos=cat("qpos"), qvel=cat("qvel"), ctrl=tr["ctrl"][:, idx],
                         goal_pos=cat("goal_pos"), goal_R=cat("goal_R").reshape(T + 1, len(idx), 3, 3),
                         act=tr["act"][:, idx], rew=tr["rew"][:, idx], terms=tr["terms"][:, idx], kp=cat("kp"),
                         kpmax=cat("kpmax"), pos=cat("pos"), rot=cat("rot"), succ=cat("succ"), goals=cat("goals"),
@@ -144,8 +147,45 @@ def rollout(a):
                               oid=int(oid[e]), kind=(TYPES[int(kind[e])] if pool is not None else "cube"),
                               first_success_step=int(np.argmax(tr["succ"][:, e] > 0)) if ok[e] else None)
                          for i, e in enumerate(idx)])
+    if pairs is not None:
+        rec["engine_pairs"], rec["engine_pair_ids"] = pairs
     (out / "record.json").write_text(json.dumps(rec, indent=1))
     print("RECORD " + json.dumps(rec)[:600], flush=True)
+
+
+def engine_contacts(tk, Q, V, U, chunk):
+    """The engine's contact table of each recorded control step (its last substep): one step from the recorded qpos,
+    qvel under ctrl (warm start zero, so the forces of a cold solve). CSR over rows t * E + e: con_start, and flat
+    con_pair, con_dist, con_pos, con_normal, con_force(_normal); and each engine pair's geoms (names, ids) in the
+    engine's order (normal from the first to the second, force on the second)."""
+    import jax
+    import jax.numpy as jnp
+    from nablaengine.forest_engine.step import pair_order
+    T, E = Q.shape[:2]
+    q, v, u = (np.asarray(x).reshape(T * E, -1) for x in (Q, V, U))
+    W, sub = int(tk._ffi.warm_words()), int(tk.n_sub * getattr(tk, "refine", 1))
+    keys = ("pair", "dist", "pos", "normal", "force", "force_normal")
+
+    @jax.jit
+    def f(qq, vv, uu):
+        con = tk.physics(qq, vv, jnp.zeros((qq.shape[0], W), qq.dtype), uu, sub, contacts=True)[3]
+        return {k: con[k] for k in keys if k in con}
+    parts = []
+    for i in range(0, T * E, chunk):
+        j = min(T * E, i + chunk)
+        pad = chunk - (j - i)
+        sl = lambda x: np.concatenate([x[i:j], np.repeat(x[j - 1:j], pad, 0)]) if pad else x[i:j]
+        r = jax.device_get(f(jnp.asarray(sl(q)), jnp.asarray(sl(v)), jnp.asarray(sl(u))))
+        parts.append({k: np.asarray(x)[:j - i] for k, x in r.items()})
+    con = {k: np.concatenate([p_[k] for p_ in parts]) for k in parts[0]}
+    ok = con["pair"] >= 0
+    out = dict(con_start=np.concatenate([[0], np.cumsum(ok.sum(1))]).astype(np.int64))
+    for k, x in con.items():
+        out["con_" + k] = x[ok].astype(np.int32 if k == "pair" else np.float32)
+    me = tk.model
+    ids = [list(pair_order(me, int(me.pair_geom1[k]), int(me.pair_geom2[k]))) for k in range(me.npair)]
+    print("ENGINE_CONTACTS rows", T * E, "contacts", int(ok.sum()), "pairs", me.npair, flush=True)
+    return out, ([[me.geom(g).name for g in gg] for gg in ids], [[int(g) for g in gg] for gg in ids])
 
 
 def geom_rgba(m, g):
@@ -286,6 +326,8 @@ def main():
     p.add_argument("--set", nargs="*", default=[])
     p.add_argument("--pick", type=int, nargs="*", default=[], help="export these worlds instead")
     p.add_argument("--steps", type=int, default=0, help="roll this many control steps (default: the episode)")
+    p.add_argument("--engine_contacts", action="store_true",
+                   help="also the engine's own contact table per control step (record.npz con_*; tools/dent_clips.py)")
     p = sub.add_parser("export")
     p.add_argument("out")
     p.add_argument("--every", type=int, default=1)
