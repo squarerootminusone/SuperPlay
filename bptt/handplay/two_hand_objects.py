@@ -5,7 +5,8 @@ geoms (box handle, capsule handle, box head) hold every kind:
 - ball: a football-sized sphere, a round handle of BALL_HL half length (a capsule as good as a sphere: 0.1 mm), radius
   9-12 cm (a size 4 football is 10.3 cm, size 5 11 cm, a basketball 12 cm), 0.35-0.62 kg, a thin shell's inertia. One
   Sharpa hand cannot close around it: lifting or turning it takes both palms.
-- bigbox: a box of 20-34 cm sides, 0.5-1.8 kg, solid inertia. Wider than a hand opens, so it is held between the
+- bigbox: a box of 18-26 cm sides (the table is 30 cm deep), 0.5-1.8 kg, solid inertia. Wider than a hand opens,
+  so it is held between the
   palms. Not heavier: a palm squeezes through the G1's wrist (5 N m in pitch and yaw, about half of it taken by holding
   the 1.3 kg Sharpa hand), about 25 N at the palm, which caps a two-palm lift near 2.5 kg at the palm's friction 0.5
   (tools/g1script.py: 1-3 kg boxes rose 2-5 cm and slipped).
@@ -28,7 +29,7 @@ BALL_HL = 1e-4
 SEED = 7
 RANGES = dict(
     ball=dict(r=(0.09, 0.12), mass=(0.35, 0.62)),
-    bigbox=dict(half=((0.10, 0.17),) * 3, mass=(0.5, 1.8)),
+    bigbox=dict(half=((0.09, 0.13),) * 3, mass=(0.5, 1.8)),
     bar=dict(half=((0.25, 0.40), (0.025, 0.035), (0.025, 0.035)), mass=(1.2, 2.5)),
 )
 

@@ -419,7 +419,9 @@ def main():
                     w.frame(qpos=d.qpos.copy(), contacts=sources.from_mujoco(mk, d),
                             scalars={"obj_lift_cm": lift, "left_contacts": nc["left"], "right_contacts": nc["right"]})
                 c_end = obj_pose(mk, d)[0]
-                if name == "tool":
+                if c_end[2] < 0:                        # below the table top: on the floor
+                    ok, tag = False, "fell off the table"
+                elif name == "tool":
                     miss = float(np.linalg.norm(c_end - goal))
                     ok = miss < 0.05
                     tag = f"{100 * miss:.0f} cm from goal"

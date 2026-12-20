@@ -86,6 +86,8 @@ def main():
     out = dict(reach=reach.meta, vol=[gg.VOL_LO, gg.VOL_HI], p_cross=a.p_cross, kinds={})
     for kind, name in enumerate(tho.KINDS):
         ks = np.flatnonzero(P["kind"] == kind)
+        if not len(ks):                   # a kind the pool leaves out (bars by default)
+            continue
         st = dict(starts_ok=0, goals=0, held=0, cross=0, zone=[0, 0, 0, 0], step_m=[], turn_deg=[], handover_goals=0)
         sample = []
         for c in range(a.chains):
