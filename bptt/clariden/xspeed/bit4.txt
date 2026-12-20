@@ -1,0 +1,15 @@
+# Round 4 (engine feat/xmimic-speed 6d6d32e): the contact table's order. Round 3 showed that rolling the forward's RF
+# contact code (DK_CONTACT_ROLL=3), arithmetic that rounds the same in any layout, still changes P2P from step 1: the
+# lanes arrive at add_contact in an order the compiled box_pair decides, so the contacts (the solver's rows) permute.
+# sort: DK_SORT_CONTACTS=1, the fused forward's table in the canonical (pair, slot) order of the split forward. Expected,
+# if that is the only cause: sort+roll3, sort+roll3+RF division out of line, and the split forward with the box pairs in
+# k_ccd (DK_DEFER_BOX=1, sorted already) all bitwise equal to sort. env-m18.sh's DK_CONTACT_ROLL=1 under all of them.
+# Bitwise: tools/bitcheck.py, deterministic XLA ops, 1,024 worlds, everything against sort (sortb: sort again;
+# base: unsorted, for the size of the change).
+0 sort XLA_FLAGS=--xla_gpu_deterministic_ops=true DK_SORT_CONTACTS=1
+1 sortroll3 XLA_FLAGS=--xla_gpu_deterministic_ops=true DK_SORT_CONTACTS=1 DK_CONTACT_ROLL=3
+2 defer XLA_FLAGS=--xla_gpu_deterministic_ops=true DK_DEFER_BOX=1
+3 deferroll3 XLA_FLAGS=--xla_gpu_deterministic_ops=true DK_DEFER_BOX=1 DK_CONTACT_ROLL=3
+1 sortdiv XLA_FLAGS=--xla_gpu_deterministic_ops=true DK_SORT_CONTACTS=1 DK_CONTACT_ROLL=3 DK_RF_DIV_OOL=1
+2 sortb XLA_FLAGS=--xla_gpu_deterministic_ops=true DK_SORT_CONTACTS=1
+3 base XLA_FLAGS=--xla_gpu_deterministic_ops=true

@@ -1,0 +1,11 @@
+# Round 4 (engine feat/xmimic-speed 6d6d32e): the contact table's order. Round 3 showed that rolling the forward's RF
+# contact code (DK_CONTACT_ROLL=3), arithmetic that rounds the same in any layout, still changes P2P from step 1: the
+# lanes arrive at add_contact in an order the compiled box_pair decides, so the contacts (the solver's rows) permute.
+# sort: DK_SORT_CONTACTS=1, the fused forward's table in the canonical (pair, slot) order of the split forward. Expected,
+# if that is the only cause: sort+roll3, sort+roll3+RF division out of line, and the split forward with the box pairs in
+# k_ccd (DK_DEFER_BOX=1, sorted already) all bitwise equal to sort. env-m18.sh's DK_CONTACT_ROLL=1 under all of them.
+# Nsight Systems over updates 30-33: per-kernel time.
+0 p_sort nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%PROFX=nsys|%NSYSX=--trace=cuda,nvtx+--sample=none+--cpuctxsw=none+--cuda-graph-trace=node|%DK_SORT_CONTACTS=1 nsysq 10
+1 p_defer nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%PROFX=nsys|%NSYSX=--trace=cuda,nvtx+--sample=none+--cpuctxsw=none+--cuda-graph-trace=node|%DK_DEFER_BOX=1 nsysq 10
+2 p_sortroll3 nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%PROFX=nsys|%NSYSX=--trace=cuda,nvtx+--sample=none+--cpuctxsw=none+--cuda-graph-trace=node|%DK_SORT_CONTACTS=1|%DK_CONTACT_ROLL=3 nsysq 10
+3 p_deferroll3 nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%PROFX=nsys|%NSYSX=--trace=cuda,nvtx+--sample=none+--cpuctxsw=none+--cuda-graph-trace=node|%DK_DEFER_BOX=1|%DK_CONTACT_ROLL=3 nsysq 10
