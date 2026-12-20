@@ -4,7 +4,7 @@ JSON of sample chains for the task page:
   python tools/g1goals.py --reach out/reach_main.npz --out out/g1goals.json [--chains 200] [--p_cross 0.5]
 
 Per object kind, `chains` objects of the pool (in turn), each from a start on the table: a pose the hands can hold
-(ball, bigbox, plank) or, for a tool, a spot one palm reaches facing down 3 cm above the tool and only one hand reaches
+(ball, bigbox, bar) or, for a tool, a spot one palm reaches facing down 3 cm above the tool and only one hand reaches
 (so that the first cross-zone goal asks for a handover). Then 50 goals: Play2Perfect's steps, and for tools with
 probability p_cross a goal in the other hand's zone."""
 import argparse
@@ -15,7 +15,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from handplay import g1goals as gg, two_hand_objects as tho  # noqa: E402
+from handplay import g1, g1goals as gg, two_hand_objects as tho  # noqa: E402
 
 
 def quat(R):
@@ -40,9 +40,19 @@ def start(reach, P, k, kind, rng, tries=400):
     lo, hi = np.array(gg.VOL_LO[:2]), np.array(gg.VOL_HI[:2])
     down = np.array([0.0, 0.0, -1.0])
     best = None
+    # the footprint stays on the table, 1.5 cm in from the rim: half extents in the table plane after the yaw
+    half = np.array([P["box"][k][0] if not P["cyl"][k] else P["cyl_size"][k][1] + P["cyl_size"][k][0],
+                     P["box"][k][1] if not P["cyl"][k] else P["cyl_size"][k][0]])
+    reach_x = float(P["head_x"][k] + P["head"][k][0]) if P["head_on"][k] else 0.0
+    half[0] = max(half[0], reach_x)
+    room = np.array([g1.TABLE["half_x"], g1.TABLE["half_y"]]) - 0.015
     for _ in range(tries):
-        xy = rng.uniform(lo, hi)
-        R = yaw_R(rng.uniform(-np.pi, np.pi))
+        yaw = rng.uniform(-np.pi, np.pi)
+        R = yaw_R(yaw)
+        ext = np.abs(R[:2, :2]) @ half
+        if (ext >= room).any():
+            continue
+        xy = rng.uniform(-(room - ext), room - ext)
         p = np.array([xy[0], xy[1], float(P["rest_z"][k])])
         if kind == tho.KINDS.index("tool"):
             q = p + np.array([0, 0, 0.03])
@@ -54,6 +64,8 @@ def start(reach, P, k, kind, rng, tries=400):
         if good:
             return p, R, True
         best = best or (p, R)
+    if best is None:
+        return np.array([0.0, 0.0, float(P['rest_z'][k])]), yaw_R(0.0), False
     return best[0], best[1], False
 
 

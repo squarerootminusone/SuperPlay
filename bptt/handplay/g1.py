@@ -40,6 +40,10 @@ TABLE = dict(half_x=0.15, half_y=0.50, half_z=0.38)
 # torso leaning forward 20 deg: the arms (0.45 m from shoulder to palm) then reach the whole table at goal heights
 # (tools/g1reach.py: 1-4% of the table area unreached at 0.15-0.4 m above it; without the lean 10-30%)
 ROBOT_X, ROBOT_Z, LEAN = -0.30, 0.033, 0.35
+PELVIS_H = 0.793                         # the standing G1's pelvis height (g1_mjlab.xml)
+RIM, RIM_T = 0.02, 0.01                  # a 2 cm rim, 1 cm thick, round the table (no rolling friction:
+                                         # a ball let go anywhere would roll off a bare table)
+HOME = {"left": (-0.08, 0.24, 0.30), "right": (-0.08, -0.24, 0.30)}   # palms at the start: above any object
 # the start pose of the arms before the palms are placed (hoiscript's G1_POSE)
 POSE = {"shoulder_pitch": -0.45, "left_shoulder_roll": 0.15, "right_shoulder_roll": -0.15, "elbow": 1.0}
 CROSS_BODIES = ("hand_C_MC", "_DP", "wrist_yaw_link", "wrist_pitch_link")   # cross="tips": these bodies' shapes
@@ -163,7 +167,7 @@ def _side(name):
 
 
 def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT_Z, cross="tips", arm_kp=5.0,
-          mount_roll=0.0, lean=LEAN, visual=False):
+          mount_roll=0.0, lean=LEAN, rim=RIM, visual=False):
     """MJCF text of the G1 with two Sharpa hands at the table with one object.
 
     obj_body: the object's MJCF <body name="obj"> (text or element), placed by the caller's state (here on the table at
@@ -171,7 +175,8 @@ def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT
     whose hand, servos, explicit self pairs and option element are taken over. mu: sliding friction of the G1's shapes
     and the table (the object's own comes with obj_body). table: TABLE's keys. cross: "tips", "all" or "none" (the
     module's docstring). arm_kp: the arm servos this much stiffer than G1_GAINS (kv by its root). mount_roll: the hands'
-    turn about the forearm (rad). lean: the locked torso's forward lean (rad)."""
+    turn about the forearm (rad). lean: the locked torso's forward lean (rad). rim: height of the rim round the table
+    (m, 1 cm thick; 0: none), which keeps a dropped ball on the table."""
     assert cross in ("tips", "all", "none"), cross
     assert not visual, "visual meshes of the G1: not yet"
     tb = dict(TABLE, **(table or {}))
@@ -261,6 +266,18 @@ def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT
     hx, hy, hz = tb["half_x"], tb["half_y"], tb["half_z"]
     wb.append(ET.fromstring(f'<geom name="table" type="box" size="{hx} {hy} {hz}" pos="0 0 {-hz}" '
                             f'friction="{mu} 0.005 0.0001" contype="0" conaffinity="3" rgba="0.75 0.77 0.8 1"/>'))
+    if rim > 0:
+        t = RIM_T / 2
+        for nm, pos, size in (("rim_far", (hx + t, 0, rim / 2), (t, hy + 2 * t, rim / 2)),
+                              ("rim_near", (-hx - t, 0, rim / 2), (t, hy + 2 * t, rim / 2)),
+                              ("rim_left", (0, hy + t, rim / 2), (hx, t, rim / 2)),
+                              ("rim_right", (0, -hy - t, rim / 2), (hx, t, rim / 2))):
+            wb.append(ET.fromstring(f'<geom name="{nm}" type="box" size="{size[0]} {size[1]} {size[2]}" '
+                                    f'pos="{pos[0]} {pos[1]} {pos[2]}" friction="{mu} 0.005 0.0001" contype="0" '
+                                    f'conaffinity="3" rgba="0.6 0.62 0.66 1"/>'))
+    # the floor the G1 stands on (its legs removed): catches a dropped object (it touches the object only)
+    wb.append(ET.fromstring(f'<geom name="floor" type="plane" size="2 2 0.05" pos="0 0 {robot_z - PELVIS_H}" '
+                            f'friction="{mu} 0.005 0.0001" contype="0" conaffinity="2" rgba="0.82 0.84 0.86 1"/>'))
     wb.append(ET.fromstring('<light pos="0.0 -0.6 1.8" dir="0.1 0.4 -1" diffuse="0.6 0.6 0.6"/>'))
     ob = ET.fromstring(obj_body) if isinstance(obj_body, str) else copy.deepcopy(obj_body)
     ob.set("pos", "0.05 0 0.2")

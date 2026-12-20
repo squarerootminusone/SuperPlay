@@ -5,10 +5,14 @@ geoms (box handle, capsule handle, box head) hold every kind:
 - ball: a football-sized sphere, a round handle of BALL_HL half length (a capsule as good as a sphere: 0.1 mm), radius
   9-12 cm (a size 4 football is 10.3 cm, size 5 11 cm, a basketball 12 cm), 0.35-0.62 kg, a thin shell's inertia. One
   Sharpa hand cannot close around it: lifting or turning it takes both palms.
-- bigbox: a box of 20-34 cm sides, 1-3 kg, solid inertia. Wider than a hand opens and, held by one hand, heavier than
-  the G1's wrist (5 N m in pitch and yaw) holds at its distance from the wrist.
-- plank: 60-90 cm long, 8-15 cm wide, 2-4 cm thick, 0.8-2 kg. One hand can hold it by its middle; turning it to a goal
-  and placing its ends is easier with a hand at each end.
+- bigbox: a box of 20-34 cm sides, 0.5-1.8 kg, solid inertia. Wider than a hand opens, so it is held between the
+  palms. Not heavier: a palm squeezes through the G1's wrist (5 N m in pitch and yaw, about half of it taken by holding
+  the 1.3 kg Sharpa hand), about 25 N at the palm, which caps a two-palm lift near 2.5 kg at the palm's friction 0.5
+  (tools/g1script.py: 1-3 kg boxes rose 2-5 cm and slipped).
+- bar: a beam 50-80 cm long and 5-7 cm square, 1.2-2.5 kg. Each hand can wrap one end; held by one hand at its middle
+  its weight alone puts the wrist near its 5 N m limit, and any tilt away from level beyond it. (A flat plank was
+  tried first: lying on the table nothing gets under it, and squeezing its ends asks the palms to reach the table top
+  at the ends of the reach.)
 - tool: Play2Perfect's own objects (p2p_objects.pool, upstream's seed and order), for handovers between the hands.
 
 Sizes are drawn per kind from one numpy seed; arrays as p2p_objects.arrays plus kind (N,) and r_reward (N,): the
@@ -18,14 +22,14 @@ import numpy as np
 
 from handplay import p2p_objects as po
 
-KINDS = ("ball", "bigbox", "plank", "tool")
-TYPES = po.TYPES + ("ball", "bigbox", "plank")       # type ids continue Play2Perfect's
+KINDS = ("ball", "bigbox", "bar", "tool")
+TYPES = po.TYPES + ("ball", "bigbox", "bar")       # type ids continue Play2Perfect's
 BALL_HL = 1e-4
 SEED = 7
 RANGES = dict(
     ball=dict(r=(0.09, 0.12), mass=(0.35, 0.62)),
-    bigbox=dict(half=((0.10, 0.17),) * 3, mass=(1.0, 3.0)),
-    plank=dict(half=((0.30, 0.45), (0.04, 0.075), (0.01, 0.02)), mass=(0.8, 2.0)),
+    bigbox=dict(half=((0.10, 0.17),) * 3, mass=(0.5, 1.8)),
+    bar=dict(half=((0.25, 0.40), (0.025, 0.035), (0.025, 0.035)), mass=(1.2, 2.5)),
 )
 
 
@@ -92,7 +96,7 @@ def pool(counts=None, seed=SEED):
 
 
 def parse_counts(text):
-    """'ball:150,bigbox:150,plank:150,tool:150' -> {kind: n}."""
+    """'ball:150,bigbox:150,bar:150,tool:150' -> {kind: n}."""
     out = {}
     for part in text.replace(" ", "").split(","):
         if part:

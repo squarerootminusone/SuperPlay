@@ -44,7 +44,7 @@ def main():
     a = ap.parse_args()
     table = dict(g1.TABLE, half_x=a.half_x, half_y=a.half_y)
     place = dict(table=table, robot_x=a.robot_x, robot_z=a.robot_z, lean=a.lean)
-    P = tho.pool(dict(ball=1, bigbox=1, plank=1, tool=1))
+    P = tho.pool(dict(ball=1, bigbox=1, bar=1, tool=1))
     _, m = g1check.make(P, **place)
     d = mujoco.MjData(m)
     g1check.put_obj(m, d, [0.0, 3.0, -2.0])              # out of the way

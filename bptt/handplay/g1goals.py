@@ -9,8 +9,8 @@ the object:
 - ball: the palms on the ball's left and right (world y), CLEAR off its surface, the left one facing -y and the right
   one +y (within FACE_DEG);
 - bigbox: the palms on the two faces whose normals point most along +y and -y, facing into the box;
-- plank: one hand at each end (0.8 of its half length out along its axis, the left hand at the end with the larger y),
-  facing any DEX directions there, or from above (the palm PICK_UP over the end, facing down: a plank lying flat).
+- bar: one hand at each end (BAR_GRIP of its half length out along its axis, the left hand at the end with the larger
+  y), facing any DEX directions there, or from above (the palm PICK_UP over the end, facing down: a bar on the table).
 The functions take numpy or jax.numpy arrays (xp), so that the training env (jax) and the tools (numpy) share them.
 
 Chains (chain()): Play2Perfect's steps (handplay.env P2P_DELTA_M, P2P_DELTA_DEG) from the previous goal inside VOL,
@@ -24,7 +24,7 @@ from handplay import two_hand_objects as tho
 DEX = 4
 FACE_DEG = 35.0
 CLEAR = 0.01
-PLANK_END = 0.8
+BAR_GRIP = 0.7
 PICK_UP = 0.03
 # the goal volume: the table's area (handplay.g1.TABLE, 1.5 cm in from its edges) from 7 cm to 40 cm above it
 VOL_LO, VOL_HI = (-0.135, -0.485, 0.07), (0.135, 0.485, 0.40)
@@ -95,22 +95,22 @@ def holdable(reach, kind, pos, R, size, xp=np):
     n = axis * sgn                                      # the face normal pointing most along +y
     h = xp.take_along_axis(size, k[..., None], -1)
     box = reach.ok("left", pos + (h + CLEAR) * n, -n, xp) & reach.ok("right", pos - (h + CLEAR) * n, n, xp)
-    # plank: a hand at each end
+    # bar: a hand at each end
     ax = R[..., :, 0]
-    e = PLANK_END * size[..., :1] * ax
+    e = BAR_GRIP * size[..., :1] * ax
     ends_l = xp.where((ax[..., 1:2] >= 0), pos + e, pos - e)
     ends_r = xp.where((ax[..., 1:2] >= 0), pos - e, pos + e)
     up = xp.asarray([0.0, 0.0, PICK_UP], xp.float32)
     down = xp.asarray([0.0, 0.0, -1.0], xp.float32) + 0 * pos
-    plank = ((reach.ok("left", ends_l, xp=xp) | reach.ok("left", ends_l + up, down, xp))
-             & (reach.ok("right", ends_r, xp=xp) | reach.ok("right", ends_r + up, down, xp)))
+    bar = ((reach.ok("left", ends_l, xp=xp) | reach.ok("left", ends_l + up, down, xp))
+           & (reach.ok("right", ends_r, xp=xp) | reach.ok("right", ends_r + up, down, xp)))
     K = tho.KINDS
     return xp.where(kind == K.index("tool"), tool, xp.where(kind == K.index("ball"), ball,
-                                                             xp.where(kind == K.index("bigbox"), box, plank)))
+                                                             xp.where(kind == K.index("bigbox"), box, bar)))
 
 
 def sizes(P):
-    """(N, 3) the half extents holdable() takes: a ball's radius three times, a box's or plank's half extents, a tool's
+    """(N, 3) the half extents holdable() takes: a ball's radius three times, a box's or bar's half extents, a tool's
     handle box (unused)."""
     return np.where((P["kind"] == tho.KINDS.index("ball"))[:, None], P["cyl_size"][:, :1].repeat(3, 1), P["box"])
 
