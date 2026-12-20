@@ -1,0 +1,10 @@
+# m26 (NablaEngine feat/contact-order 297ca9a = main m25 + the fixed contact order, the RF contact code switches and
+# parity/bitcmp.py) for P2P. Job settings: ENGINE m26, ENVF env-m18d.sh (env-m18.sh + DK_DEFER_BOX=1).
+# Bitwise, everything against m18d (today's default: m18 + DK_DEFER_BOX=1, the reference runs' build). Expected equal:
+# m26d (m26, same switches), m26dr (+ DK_CONTACT_ROLL=3), m26drd (+ DK_RF_DIV_OOL=1). m26plain: m26 with env-m18.sh's
+# switches only (no defer), compared offline with round 4's unsorted base (m18 knobs off): expected equal.
+0 m18d XLA_FLAGS=--xla_gpu_deterministic_ops=true PYTHONPATH=/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/NablaPO-mem/src:/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/engines/ne-bbb7741/src:. DK_CACHE_DIR=/iopsstor/scratch/cscs/paulmist/p2p-xspeed-20261220/cache/dk-bbb7741
+1 m26d XLA_FLAGS=--xla_gpu_deterministic_ops=true
+2 m26dr XLA_FLAGS=--xla_gpu_deterministic_ops=true DK_CONTACT_ROLL=3
+3 m26drd XLA_FLAGS=--xla_gpu_deterministic_ops=true DK_CONTACT_ROLL=3 DK_RF_DIV_OOL=1
+1 m26plain XLA_FLAGS=--xla_gpu_deterministic_ops=true DK_DEFER_BOX=0

@@ -1,0 +1,7 @@
+# m26 (NablaEngine feat/contact-order 297ca9a = main m25 + the fixed contact order, the RF contact code switches and
+# parity/bitcmp.py) for P2P. Job settings: ENGINE m26, ENVF env-m18d.sh (env-m18.sh + DK_DEFER_BOX=1).
+# Seconds per update, 6 min, four at once (identical trajectories if the bitcheck holds).
+0 s_m18d nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%PYTHONPATH=/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/NablaPO-mem/src:/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/engines/ne-bbb7741/src:.|%DK_CACHE_DIR=/iopsstor/scratch/cscs/paulmist/p2p-xspeed-20261220/cache/dk-bbb7741 bench 6
+1 s_m26d nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 6
+2 s_m26dr nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%DK_CONTACT_ROLL=3 bench 6
+3 s_m26drd nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%DK_CONTACT_ROLL=3|%DK_RF_DIV_OOL=1 bench 6
