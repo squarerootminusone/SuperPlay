@@ -10,14 +10,16 @@ rollout: every world for --steps control steps (episodes end as the evaluator en
 50 goals, or the object out of the workspace; a world keeps stepping after its end, unrecorded). Per world: goals, the
 episode's length, its object, the highest lift, the closest approach to the current goal. Kept per object kind:
 --per_kind worlds spread from the most goals to the fewest (ties: the closer approach first), with per control step
-qpos, qvel, the servo commands, the goal and the goals reached so far. Writes OUT/rollout.npz, OUT/rollout.json,
+qpos, qvel, the servo commands, the goal, the goals reached so far, the reward and its terms and the keypoint
+errors (and for every world its goals and whether it was live, for the curves over the episode). Writes OUT/rollout.npz, OUT/rollout.json,
 OUT/model.mjb (the scene at the pool's bounds) and OUT/model_<world>.mjb (the world's object).
 
 export: a Physical Analysis recording per --run (CLIPS/index.json, id ID, tab TAB) of --per_kind kept worlds per kind
 in KINDS (comma-separated),
 spread over the kept ones, each up to its episode's end: every --every-th control step's pose, the contacts of MuJoCo
 C's forward at the recorded state and command (converged solver), the goal (a ghost of the object), and series
-goals, pos_cm (object centre to goal), left/right hand contacts with the object.
+kp_cm (mean keypoint distance to the goal), reward and its nonzero terms, goals, left/right hand contacts with the
+object.
 """
 import argparse
 import json
@@ -68,6 +70,8 @@ def rollout(a):
     def set_aux(s, aux):
         return s._replace(ts=s.ts._replace(aux=aux))
 
+    names = []                                         # the task's reward terms, filled while tracing
+
     @jax.jit
     def run_fn(actor, key):                            # ChainEvaluator.run's chained branch, as a fixed-length scan
         k0, _, _, key = jax.random.split(key, 4)
@@ -88,8 +92,14 @@ def rollout(a):
             goals = jnp.where(live, a2["goals"], goals)
             end = live & (env.terminated(s2) | (a2["since"] >= T) | (goals >= K))
             length = jnp.where(live, length + 1, length)
+            act_ = full[..., :env.action_dim]
+            r, _ = env.reward(s, s2, act_)               # as tools/record.py: the step's reward and the task's terms
+            _, terms = tk.reward(s2.ts, act_, s.ts)
+            names[:] = sorted(terms)
+            kp, kpmax, _, _ = sp.errors(tk, x, tk.frames(x))
             rec = dict(qpos=x.qpos, qvel=x.qvel, ctrl=tk.command(x, a2["tgt"], env.applied(full)),
-                       goal_pos=x.aux["goal_pos"], goal_R=x.aux["goal_R"], goals=x.aux["goals"], live=live)
+                       goal_pos=x.aux["goal_pos"], goal_R=x.aux["goal_R"], goals=x.aux["goals"], live=live,
+                       rew=r, terms=jnp.stack([terms[k] for k in sorted(terms)], -1), kp=kp, kpmax=kpmax)
             return (s2, goals, done | end, length), rec
 
         (s, goals, done, length), tr = jax.lax.scan(body, (s, z, jnp.zeros(n, bool), z), None, length=a.steps)
@@ -118,13 +128,14 @@ def rollout(a):
     mujoco.mj_saveModel(m, str(out / "model.mjb"), None)
     for e in keep:
         mujoco.mj_saveModel(scene.p2p_model(m, P, int(oid[e])), str(out / f"model_{e}.mjb"), None)
-    np.savez_compressed(out / "rollout.npz", world=keep, **{k: tr[k][:, keep] for k in tr})
+    np.savez_compressed(out / "rollout.npz", world=keep, **{k: tr[k][:, keep] for k in tr},
+                        goals_all=tr["goals"].astype(np.int8), live_all=live, kind_all=kind.astype(np.int8))
     worlds = [dict(world=int(e), kind=tho.KINDS[int(kind[e])], oid=int(oid[e]), goals=int(goals[e]),
                    seconds=round(float(length[e] * dt), 2), ended=bool(last["done"][e]),
                    lift_cm=round(float(100 * lift[e]), 1), closest_cm=round(float(100 * err[e]), 1),
                    mass_kg=round(float(P["mass"][oid[e]]), 3), kept=bool(e in keep)) for e in range(n)]
     info = dict(run=str(run), update=int(u), actor=meta.get("actor"), envs=n, seed=int(proto.get("seed", 1)), dt=dt,
-                steps=int(a.steps), obj_q=int(oq), tol_m=tol, kept=keep.tolist(),
+                steps=int(a.steps), obj_q=int(oq), tol_m=tol, kept=keep.tolist(), term_names=list(names),
                 per_kind={name: dict(worlds=int((kind == k_).sum()), goals_mean=round(float(goals[kind == k_].mean()), 2),
                                      truncated=int(((kind == k_) & ~last["done"]).sum()))
                           for k_, name in enumerate(tho.KINDS) if (kind == k_).any()},
@@ -161,6 +172,8 @@ def export(a):
         rec = idx.recording(name, label, scene=idx.add_scene(b.glb(ex)), group=a.group, desc=a.desc)
         col = list(z["world"])
         every, dt, oq = max(1, a.every), info["dt"], info["obj_q"]
+        tj = [j for j, t in enumerate(info["term_names"]) if np.abs(z["terms"][..., j]).max() > 0]  # (bonus, grip: 0)
+        tn = [info["term_names"][j] for j in tj]
         f6 = np.zeros(6)
         for kind in kinds.split(","):
             ws = [e for e in info["kept"] if by[e]["kind"] == kind]
@@ -177,7 +190,8 @@ def export(a):
                             lift_cm=w["lift_cm"], closest_cm=w["closest_cm"], world=int(e))
                 wr = rec.writer(f"{kind}_w{e}", dt=dt * every, kinematics=ex["kinematics"], contact_source="mujoco",
                                 meta=meta, episode_glb=obj_glb(mk, ghost=True).glb(body_ids=[ob]), object_body=ob,
-                                series=["goals", "pos_cm", "left_contacts", "right_contacts"])
+                                series=["kp_cm", "reward", *[f"terms.{t}" for t in tn], "goals",
+                                        "left_contacts", "right_contacts"])
                 last_g = None
                 both = 0
                 f = 0
@@ -201,8 +215,9 @@ def export(a):
                                 nc[s] += o in hand_bodies[s]
                     both += nc["left"] > 0 and nc["right"] > 0
                     wr.frame(qpos=d.qpos.copy(), contacts=sources.from_mujoco(mk, d),
-                             scalars={"goals": float(z["goals"][t, wi]),
-                                      "pos_cm": float(100 * np.linalg.norm(z["qpos"][t, wi, oq:oq + 3] - gp)),
+                             scalars={"kp_cm": float(100 * z["kp"][t, wi]), "reward": float(z["rew"][t, wi]),
+                                      **{f"terms.{n_}": float(z["terms"][t, wi, j]) for n_, j in zip(tn, tj)},
+                                      "goals": float(z["goals"][t, wi]),
                                       "left_contacts": nc["left"], "right_contacts": nc["right"]})
                     f += 1
                 st = wr.close()
