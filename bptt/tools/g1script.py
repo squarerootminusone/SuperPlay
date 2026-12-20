@@ -292,8 +292,8 @@ def own_zone_goal(reach, side, z=0.15):
 
 
 def obj_glb(mk, ghost=False):
-    import physical_analysis as pa
     """The episode's own geoms: the object (and its ghost at the goal) from model mk."""
+    import physical_analysis as pa
     ob = pa.Builder()
     ob.add_body("obj")
     b = mujoco.mj_name2id(mk, mujoco.mjtObj.mjOBJ_BODY, "obj")
