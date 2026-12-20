@@ -3,12 +3,14 @@
 # at a 0.3 x 1 m table, with objects that need both hands (balls of 18-24 cm, boxes of 20-26 cm) and Play2Perfect's tools,
 # whose goals ask for handovers between the hands. Only the keys the robot needs change; the reward has no term for using
 # both hands.
-# Starts and goal chains come from the bank of tools/g1bank.py (handplay/data/g1_bank_v1.npz, made on Clariden from the
-# reach map out/reach_main.npz of tools/g1reach.py; not in git: 20 MB).
+# Starts and goal chains come from the bank of tools/g1bank.py (handplay/data/g1_bank_v2.npz, made on Clariden from the
+# reach map out/reach_main.npz of tools/g1reach.py; not in git: 20 MB). v2 (20 Dec) keeps every goal 2 cm clear of the
+# robot's pelvis, torso and head; v1 (round 1) put 9% of the ball goals and 15% of the box goals inside them.
 base = "p2p_tools_clean.toml"
 
 [task]
 robot = "g1"
+g1_bank = "g1_bank_v2.npz"
 arm = ""                 # the G1's own arms: its servos (G1 gains, kp x 5) and torque limits; arm_servo, arm_torque,
 arm_table = false        # arm_x, arm_z, arm_pose and table are the KUKA scene's and unused
 arm_damping_ratio = 0.0  # the KUKA's damping from its inertia; the G1 keeps its servo dampings
