@@ -68,7 +68,8 @@ def parts(m):
 
 
 def parse(s):
-    o = dict(h=0.02, k=3e4, d=0.5e-3, z=1.0, fr="anchor", eps=0.01, kt=1.0, cap=50, tol=1e-5, fixed=False, mj=None, nocouple=False)
+    o = dict(h=0.02, k=3e4, d=0.5e-3, z=1.0, fr="anchor", eps=0.01, kt=1.0, cap=50, tol=1e-5, fixed=False, mj=None, nocouple=False,
+             arm=1e-4)
     for t in s.replace("+", ",").split(","):
         t = t.strip()
         if t == "mj":
@@ -85,6 +86,8 @@ def parse(s):
             o["eps"] = float(t[3:])
         elif t.startswith("kt"):
             o["kt"] = float(t[2:])
+        elif t.startswith("arm"):
+            o["arm"] = float(t[3:])
         elif t.startswith("cap"):
             o["cap"] = int(t[3:])
         elif t.startswith("tol"):
@@ -261,7 +264,7 @@ class Implicit:
             a = 1.0
             for _ in range(8):
                 r1, H1, q1, rec1 = self.evaluate(q0, v0, v + a * dv, h); ev += 1
-                if np.linalg.norm(r1 * Dn) <= (1 - 0.25 * a) * n0 or a < 1e-2:
+                if np.linalg.norm(r1 * Dn) <= (1 - o["arm"] * a) * n0 or a < 1e-2:
                     break
                 a *= 0.5
             v = v + a * dv
@@ -376,7 +379,7 @@ def main():
           f"{m.opt.timestep * 1e3:.3f} ms, cone {m.opt.cone}, impratio {m.opt.impratio}; condim>3 geoms "
           f"{int((m.geom_condim > 3).sum())}/{m.ngeom}; limited joints {int(m.jnt_limited.sum())}; tool mass "
           f"{m.body_mass[ob]:.3f} kg", flush=True)
-    tasks = [(s, t0, False) for s in S for t0 in A.T0] + [(s, A.T0[0], True) for s in Cr]
+    tasks = [(s, t0, False) for s in S for t0 in A.T0] + [(s, t0, True) for s in Cr for t0 in A.T0]
     with Pool(min(len(tasks), A.procs)) as p:
         res = p.map(run, tasks)
     R = {}
@@ -411,7 +414,7 @@ def main():
     for s in S:
         o = parse(s)
         if o["fixed"]:
-            ref = "h20" if abs(o["h"] - 0.02) < 1e-9 else "h6.666667"
+            ref = "+".join(t for t in s.replace(",", "+").split("+") if t != "fixed" and not t.startswith("cap"))
             if ref in S:
                 e = []
                 for t0 in A.T0:
@@ -420,16 +423,19 @@ def main():
                     e.append(np.sqrt(np.mean((a_[:n_] - b_[:n_]) ** 2)) / max(np.mean(b_), 1e-9) * 100 if n_ == len(b_) else np.inf)
                 print(f"{s:24s} force off {ref}'s by {np.mean(e):5.1f}% rms")
     if Cr:
-        print("\ncreep: first targets held 20 s from window start; tool in the palm frame, mm moved from 0.5 s to 5 s and to 20 s, "
-              "hand-tool force at 20 s")
+        print("\ncreep: each window's first targets held 20 s; the tool in the palm frame, mm moved from 0.5 to 5 s and from 5 to 20 s "
+              "(the slow creep once settled), hand-tool force at 20 s; - where the tool was dropped (force under 1 N)")
         for s in Cr:
-            o = R[(s, True)][A.T0[0]]
-            rel = np.array(o["rel"])
-            if len(rel) < 1000:
-                print(f"{s:24s} stopped at control step {len(rel)}"); continue
-            d5 = np.linalg.norm(rel[249] - rel[24]) * 1e3; d20 = np.linalg.norm(rel[-1] - rel[24]) * 1e3
-            summ[f"creep {s}"] = dict(mm5=float(d5), mm20=float(d20), f_end=float(o["fs"][-1]))
-            print(f"{s:24s} {d5:6.2f} mm at 5 s, {d20:6.2f} mm at 20 s, force {o['fs'][-1]:5.1f} N")
+            cols = []
+            for t0 in A.T0:
+                o = R[(s, True)][t0]
+                rel = np.array(o["rel"])
+                if len(rel) < 1000 or o["fs"][-1] < 1.0:
+                    cols.append("   dropped            "); continue
+                d5 = np.linalg.norm(rel[249] - rel[24]) * 1e3; d20 = np.linalg.norm(rel[-1] - rel[249]) * 1e3
+                summ[f"creep {s} {t0}"] = dict(mm_settle=float(d5), mm_creep=float(d20), f_end=float(o["fs"][-1]))
+                cols.append(f"{d5:5.2f} {d20:5.2f} mm {o['fs'][-1]:4.1f} N")
+            print(f"{s:24s} " + " | ".join(cols))
     if A.out:
         Path(A.out).mkdir(parents=True, exist_ok=True)
         (Path(A.out) / "implicit.json").write_text(json.dumps(summ))
