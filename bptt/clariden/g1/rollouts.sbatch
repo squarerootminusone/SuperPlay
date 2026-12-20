@@ -12,7 +12,7 @@ echo "job $SLURM_JOB_ID $(hostname) $(date +%T) code=$(cat $CODE/COMMIT)"
 UE="uenv --repo /iopsstor/scratch/cscs/wkim/.uenv-images run pytorch/v2.9.1:v2 --view=default --"
 g=0
 for r in ${RUNS:-g1_s1 g1_tools_s0}; do
-  srun --overlap --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "source $ENVF && export CUDA_VISIBLE_DEVICES=$g XLA_PYTHON_CLIENT_PREALLOCATE=false && cd \$HP_CODE && python tools/g1rollouts.py rollout $R/runs/round1/$r $O/$r > $O/$r.log 2>&1;
+  srun --overlap --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "source $ENVF && export DK_FP64=0 CUDA_VISIBLE_DEVICES=$g XLA_PYTHON_CLIENT_PREALLOCATE=false && cd \$HP_CODE && python tools/g1rollouts.py rollout $R/runs/round1/$r $O/$r > $O/$r.log 2>&1;
     echo \"$r rc=\$? \$(date +%T)\"; grep '^ROLLOUT' $O/$r.log | cut -c1-1500; grep -m3 -E 'Traceback|Error' $O/$r.log | cut -c1-300" < /dev/null &
   g=$((g + 1))
 done
