@@ -22,7 +22,8 @@ Contact, per MuJoCo contact point (every pair the model collides, margins raised
   joint limits: the same ramp on the limit violation, k_lim, delta 5 mrad, critically damped on the dof's inertia.
 
 Setting grammar, comma or + separated (+ inside sbatch --export): h<ms> (step, default 20), k<N/m> (3e4), d<mm> (0.5), z<zeta> (1), anchor | reg,
-eps<m/s> (0.01), kt<ratio of k> (1), cap<n> (50), tol<max |dv|> (1e-5), fixed (exactly cap iterations, no tolerance).
+eps<m/s> (0.01), kt<ratio of k> (1), cap<n> (50), tol<max |dv|> (1e-5), fixed (exactly cap iterations, no tolerance),
+nocouple (leave the friction cap's dependence on the normal force out of H).
 "mj" and "mj<ms>" are MuJoCo's own step (the model's, or the given step).
 
 Prints per setting, pooled over the windows, the same numbers as tools/kinkcause.py: per control step the hand-tool
@@ -67,7 +68,7 @@ def parts(m):
 
 
 def parse(s):
-    o = dict(h=0.02, k=3e4, d=0.5e-3, z=1.0, fr="anchor", eps=0.01, kt=1.0, cap=50, tol=1e-5, fixed=False, mj=None)
+    o = dict(h=0.02, k=3e4, d=0.5e-3, z=1.0, fr="anchor", eps=0.01, kt=1.0, cap=50, tol=1e-5, fixed=False, mj=None, nocouple=False)
     for t in s.replace("+", ",").split(","):
         t = t.strip()
         if t == "mj":
@@ -78,6 +79,8 @@ def parse(s):
             o["fr"] = t
         elif t == "fixed":
             o["fixed"] = True
+        elif t == "nocouple":
+            o["nocouple"] = True
         elif t.startswith("eps"):
             o["eps"] = float(t[3:])
         elif t.startswith("kt"):
@@ -205,7 +208,7 @@ class Implicit:
             Cv += (Jn * wc[:, None]).T @ Jn
             vt = np.einsum("civ,v->ci", Jt, v)
             Lc = mu * fn
-            ft = np.zeros((nc, 2)); G = np.zeros((nc, 2, 2)); unew = np.zeros((nc, 2))
+            ft = np.zeros((nc, 2)); G = np.zeros((nc, 2, 2)); unew = np.zeros((nc, 2)); dL = np.zeros((nc, 2))
             if o["fr"] == "anchor":
                 kt = o["kt"] * k; ct = 2 * o["z"] * np.sqrt(kt * meff)
                 for i in range(nc):
@@ -217,14 +220,18 @@ class Implicit:
                     gi = 1.0 / np.sqrt(1.0 + ftr @ ftr / Lc[i] ** 2)
                     ft[i] = gi * ftr; unew[i] = gi * u
                     G[i] = (gi * np.eye(2) - gi ** 3 * np.outer(ftr, ftr) / Lc[i] ** 2) * (kt * h + ct[i])
+                    dL[i] = ftr * gi ** 3 * (ftr @ ftr) / Lc[i] ** 3
             else:
                 eps = o["eps"]
                 w = np.sqrt((vt ** 2).sum(1) + eps ** 2)
                 ft = -Lc[:, None] * vt / w[:, None]
                 G = Lc[:, None, None] * (np.eye(2)[None] / w[:, None, None] - np.einsum("ci,cj->cij", vt, vt) / w[:, None, None] ** 3)
+                dL = -vt / w[:, None]
             f += np.einsum("civ,ci->v", Jt, ft)
             JG = np.einsum("cij,cjv->civ", G, Jt)
             Cv += np.einsum("civ,ciw->vw", Jt, JG)
+            if not o["nocouple"]:       # the friction cap mu f_n moves with the normal force (H no longer symmetric)
+                Cv += np.einsum("civ,ci,cw->vw", Jt, dL * (mu * (wc + h * wk))[:, None], Jn)
             rec = dict(keys=keys, pos=pos, frames=frames, unew=unew, fn=fn, ht=np.array(ht), phi=phi)
         r = M @ (v - v0) - h * f
         H = M + h * Cv + h * h * Kq
@@ -243,7 +250,7 @@ class Implicit:
         o = self.o
         v = v0.copy()
         r, H, q, rec = self.evaluate(q0, v0, v, h)
-        it, ev, conv = 0, 1, False
+        it, ev, conv, loose = 0, 1, False, 0
         for it in range(1, o["cap"] + 1):
             Dn = 1.0 / np.sqrt(np.maximum(np.diag(H), 1e-12))
             n0 = np.linalg.norm(r * Dn)
@@ -254,11 +261,13 @@ class Implicit:
             a = 1.0
             for _ in range(8):
                 r1, H1, q1, rec1 = self.evaluate(q0, v0, v + a * dv, h); ev += 1
-                if o["fixed"] or np.linalg.norm(r1 * Dn) <= (1 - 0.25 * a) * n0 or a < 1e-2:
+                if np.linalg.norm(r1 * Dn) <= (1 - 0.25 * a) * n0 or a < 1e-2:
                     break
                 a *= 0.5
             v = v + a * dv
             r, H, q, rec = r1, H1, q1, rec1
+            if not loose and np.max(np.abs(a * dv)) < 1e-3:
+                loose = it
             if not o["fixed"] and np.max(np.abs(a * dv)) < o["tol"]:
                 conv = True
                 break
@@ -273,7 +282,7 @@ class Implicit:
                 self.anchors[key] = (np.vstack([P0, rec["pos"][i]]), np.vstack([S0, S]))
         fht = float(rec["fn"][rec["ht"]].sum()) if rec else 0.0
         pen = float(rec["phi"][rec["ht"] & (rec["fn"] > 0)].max() * 1e3) if rec and (rec["ht"] & (rec["fn"] > 0)).any() else 0.0
-        return q, v, dict(it=it, ev=ev, conv=conv or o["fixed"], fht=fht, pen=pen)
+        return q, v, dict(it=it, ev=ev, conv=conv or o["fixed"], fht=fht, pen=pen, loose=loose or it)
 
 
 def mj_force(m, d, og, hg, f6):
@@ -301,7 +310,7 @@ def run(task):
     o = parse(name)
     m = mujoco.MjModel.from_binary_path(cx["mjb"])
     N = 1000 if creep else A.N
-    out = dict(fs=[], spin=[], spin_step=[], it=[], ev=[], conv=[], pen=[], rel=[])
+    out = dict(fs=[], spin=[], spin_step=[], it=[], ev=[], conv=[], pen=[], rel=[], loose=[])
     tw = time.time()
     if o["mj"] is not None:
         if o["mj"] > 0:
@@ -328,14 +337,14 @@ def run(task):
             for _ in range(n):
                 q, v, info = sim.step(q, v, h)
                 out["spin"].append(v[-3:].copy())
-                out["it"].append(info["it"]); out["ev"].append(info["ev"]); out["conv"].append(info["conv"]); out["pen"].append(info["pen"])
+                out["it"].append(info["it"]); out["ev"].append(info["ev"]); out["conv"].append(info["conv"]); out["pen"].append(info["pen"]); out["loose"].append(info["loose"])
             out["fs"].append(info["fht"]); out["spin_step"].append(v[-3:].copy())
             out["rel"].append(palm_rel(m, d, sim.ob, sim.palm))
             if not np.all(np.isfinite(q)):
                 break
         end = q[-7:-4].copy()
     out["end"] = end.tolist(); out["wall_s"] = time.time() - tw; out["n"] = n
-    for k in ("fs", "spin", "spin_step", "it", "ev", "conv", "pen", "rel"):
+    for k in ("fs", "spin", "spin_step", "it", "ev", "conv", "pen", "rel", "loose"):
         out[k] = np.asarray(out[k], float).tolist()
     return name, t0, creep, out
 
@@ -380,31 +389,35 @@ def main():
     summ = {}
     for s in S:
         acc = {k: np.zeros(2) for k in ("fn", "spin", "spin_step")}
-        J, F, IT, EV, CV, PEN, OFF, W = [], [], [], [], [], [], [], 0.0
+        J, F, IT, EV, CV, PEN, OFF, W, LO = [], [], [], [], [], [], [], 0.0, []
         for t0 in A.T0:
             o = R[(s, False)][t0]
             fs = np.array(o["fs"])
             acc["fn"] += saw(np.diff(fs)); acc["spin"] += saw(np.diff(np.array(o["spin"]), axis=0))
             acc["spin_step"] += saw(np.diff(np.array(o["spin_step"]), axis=0))
-            J += np.abs(np.diff(fs)).tolist(); F += fs.tolist(); IT += o["it"]; EV += o["ev"]; CV += o["conv"]; PEN += o["pen"]
+            J += np.abs(np.diff(fs)).tolist(); F += fs.tolist(); IT += o["it"]; EV += o["ev"]; CV += o["conv"]; PEN += o["pen"]; LO += o["loose"]
             OFF.append(np.linalg.norm(np.array(o["end"]) - np.array(base[t0]["end"])) * 100); W += o["wall_s"]
         r = {k: float(v[0] / max(v[1], 1e-30)) for k, v in acc.items()}
         r.update(jump50=float(np.median(J)), jump95=float(np.percentile(J, 95)), f50=float(np.median(F)), off_cm=float(np.mean(OFF)),
                  it_mean=float(np.mean(IT)) if IT else 0, it95=float(np.percentile(IT, 95)) if IT else 0, it_max=int(max(IT)) if IT else 0,
                  ev_mean=float(np.mean(EV)) if EV else 0, unconv=float(1 - np.mean(CV)) if CV else 0,
-                 pen95=float(np.percentile(PEN, 95)) if PEN else 0, wall_s=W)
+                 pen95=float(np.percentile(PEN, 95)) if PEN else 0, wall_s=W, loose=float(np.mean(LO)) if LO else 0,
+                 loose95=float(np.percentile(LO, 95)) if LO else 0, steps=len(F))
         summ[s] = r
         print(f"{s:24s} | Fn flip {r['fn']:5.2f} change {r['jump50']:5.2f} {r['jump95']:5.1f} N, p50 {r['f50']:5.1f} N | spin {r['spin']:5.2f} "
-              f"{r['spin_step']:5.2f} | {r['off_cm']:4.1f} cm | it {r['it_mean']:4.1f} {r['it95']:4.0f} {r['it_max']:3d}, ev {r['ev_mean']:4.1f}, "
-              f"unconv {r['unconv']:.2f}, pen {r['pen95']:4.2f} mm | {r['wall_s']:5.0f} s", flush=True)
+              f"{r['spin_step']:5.2f} | {r['off_cm']:4.1f} cm | it {r['it_mean']:4.1f} {r['it95']:4.0f} {r['it_max']:3d} (to 1e-3: {r['loose']:4.1f} {r['loose95']:3.0f}), ev {r['ev_mean']:4.1f}, "
+              f"unconv {r['unconv']:.2f}, pen {r['pen95']:4.2f} mm | {r['wall_s']:5.0f} s, {r['steps']} steps", flush=True)
     # fixed-cap runs against the converged run of their step
     for s in S:
         o = parse(s)
         if o["fixed"]:
             ref = "h20" if abs(o["h"] - 0.02) < 1e-9 else "h6.666667"
             if ref in S:
-                e = [np.sqrt(np.mean((np.array(R[(s, False)][t0]["fs"]) - np.array(R[(ref, False)][t0]["fs"])) ** 2)) /
-                     max(np.mean(R[(ref, False)][t0]["fs"]), 1e-9) * 100 for t0 in A.T0]
+                e = []
+                for t0 in A.T0:
+                    a_, b_ = np.array(R[(s, False)][t0]["fs"]), np.array(R[(ref, False)][t0]["fs"])
+                    n_ = min(len(a_), len(b_))
+                    e.append(np.sqrt(np.mean((a_[:n_] - b_[:n_]) ** 2)) / max(np.mean(b_), 1e-9) * 100 if n_ == len(b_) else np.inf)
                 print(f"{s:24s} force off {ref}'s by {np.mean(e):5.1f}% rms")
     if Cr:
         print("\ncreep: first targets held 20 s from window start; tool in the palm frame, mm moved from 0.5 s to 5 s and to 20 s, "
