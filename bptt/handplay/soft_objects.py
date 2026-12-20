@@ -48,13 +48,14 @@ DEFAULTS = {
     # (rubber + air) and quadrupole k2 stiffness, armature 0.12 kg (the modal mass, mass / 4 pi = 1.9 g, let the
     # contact solve push the modes instead of the ball, which then bounced 4 mm on the table at rest; NablaEngine's
     # dent.check wants at least 6 / (4 pi) x the mass; armature / c = 14 us, far below the step), damping c and the wedge
-    # friction eta fitted to Lewis's slow and fast plate loops (deform/out/ball_rig_fit.json); margin the reach within
+    # friction eta fitted to Lewis's slow and fast plate loops (deform/out/ball_rig_fit.json) with the flat law's bend
+    # over past d1 to d^qx (NablaEngine's dent_bend: without it the plates' force at 15 mm is 66% high); margin the reach within
     # which a contact the modes may close is reported. Roll: no modes (step 1: the local law carries it), the side law
     # by the contact's normal: the end face's law within 45 deg of the axis, else the side's (each for the partner's
     # radius); tube=1: the hollow cylinder's exact contact for the fingers' capsules (NablaEngine's dent_tube, bore r_in;
     # else MuJoCo's CCD on a solid cylinder), and the hollow roll's inertia.
     "smoothball": dict(radius=0.02, mass=0.024, modes=6, k0=85131.0, k2=14263.6, c=8831.0, armature=0.12,
-                       floss=0.001, eta=0.504, k3=0.0, mu=1.0, margin=0.002, laws=1),
+                       floss=0.001, eta=0.504, k3=0.0, mu=1.0, margin=0.002, laws=1, d1=0.00317, qx=0.5798),
     "smoothroll": dict(r_out=0.055, r_in=0.021, height=0.10, mass=0.13, modes=0, k0=0.0, k2=0.0, c=0.0,
                        armature=0.0019, floss=0.0, eta=0.0, k3=0.0, mu=0.6, margin=0.0, laws=1, tube=1),
     "spatula": dict(handle_x=0.11, handle_y=0.012, handle_z=0.004, mass=0.045, blade_x=0.035, blade_y=0.024,
@@ -111,6 +112,8 @@ def custom_xml(kind, p):
         out += '<numeric name="dent_modes:obj" data="1"/>'
     if int(p.get("laws", 0)):
         out += f'<numeric name="dent_law:obj" data="{" ".join(f"{r} {a} {q}" for r, a, q in LAWS[kind])}"/>'
+        if p.get("d1", 0.0) > 0:      # the flat law's bend over (deform/out/ball_rig_fit.json: Lewis's plates)
+            out += f'<numeric name="dent_bend:obj" data="{p["d1"]} {p["qx"]}"/>'
         if kind in LAWS_END:
             out += f'<numeric name="dent_law_end:obj" data="{" ".join(f"{r} {a} {q}" for r, a, q in LAWS_END[kind])}"/>'
     if kind == "smoothroll" and int(p.get("tube", 0)):
