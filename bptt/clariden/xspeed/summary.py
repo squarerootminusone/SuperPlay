@@ -27,16 +27,18 @@ def group(name):
 
 if len(sys.argv) > 2:
     print("## bitwise")
-    cur = None
+    cur, diffs = None, []
     for line in Path(sys.argv[2]).read_text().splitlines():
         m = re.match(r"== (\S+) vs (\S+)", line)
         if m:
-            cur = m.groups()
+            cur, diffs = m.groups(), []
         elif cur and line.strip() in ("ALL BITWISE EQUAL", "NOT EQUAL"):
-            print(f"{cur[0]:8s} vs {cur[1]:10s} {line.strip()}")
+            print(f"{cur[0]:8s} vs {cur[1]:10s} {line.strip()}")  # (the verdict, then the arrays that differ)
+            for d in diffs:
+                print(f"    {d}")
             cur = None
         elif cur and "DIFFERENT" in line:
-            print(f"    {line.strip()}")
+            diffs.append(line.strip())
     print()
 
 sp = R / "speed.json"
@@ -45,7 +47,7 @@ if sp.exists():
     rows = json.loads(sp.read_text())
     for r in sorted(rows, key=lambda r: (r["phase"], r["arm"])):
         print(f"{r['phase']:6s} {r['arm']:14s} {r['s_per_update']:.4f} s  updates {r['updates'][0]}-{r['updates'][1]}  "
-              f"worlds {r['worlds']}  peak {r['peak_gb'] / 1e9 if r['peak_gb'] else 0:.1f} GB")
+              f"worlds {r['worlds']}  peak {r['peak_gb'] or 0:.1f} GB")
     print()
 
 for pj in sorted(R.glob("*/*_prof.json")):
