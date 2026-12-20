@@ -41,7 +41,7 @@ def mk_shape(m):
                                      connectivity=np.ascontiguousarray(np.asarray(m.faces, np.int32).reshape(-1)))
 
 
-EDGE = 0.002                                            # m: contact is integrated over surface samples per triangle
+EDGE = 0.003                                            # m: contact is integrated over surface samples per triangle
 
 
 def fine(m, edge=None):

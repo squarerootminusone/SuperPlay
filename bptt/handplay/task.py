@@ -190,6 +190,12 @@ class HandplayConfig(BenchConfig):
     control_dt: float = opt(0.02, "control step, s (physics step 0.002 s)", bitwise=True)
     timestep: float = opt(0.002, "physics substep, s; control_dt must be a whole multiple of it", min=1e-5,
                           bitwise=True)
+    play_timestep: float = opt(0.0, "physics substep while the policy plays rather than trains: evaluations run on their own "
+                               "(nablapo's eval runner, tools/evalrun.py), recordings and the play tools (tools/record.py, "
+                               "dropforce.py, rattle.py) build their environment with it; the evaluation inside training "
+                               "stays at task.timestep (the engine holds one model per process); 0: task.timestep. A step shorter than the "
+                               "training one steadies held tools (fewer contacts switching per substep, no step-to-step "
+                               "spin flip of the tool) at no training cost", min=0.0, bitwise=True)
     episode_s: float = opt(4.0, "episode length, s", bitwise=True)
     d_lin: float = opt(0.01, "base translation target change per step at action 1, m", bitwise=True)
     d_rot: float = opt(0.05, "base rotation target change per step at action 1, rad", bitwise=True)
@@ -423,6 +429,10 @@ class HandplayConfig(BenchConfig):
                           "'0,0.95,0.001,0.5,2' (commas or spaces): d0 = 0 removes the force jump at contact onset "
                           "(empty: the model's)",
                           bitwise=True)
+    obj_solmix: float = opt(0.0, "with obj_solimp / obj_solref: give the object geoms this solmix instead of priority 1, "
+                            "so that their solref/solimp win the object's contacts (by weight solmix : 1) while condim and "
+                            "friction stay MuJoCo's equal-priority rule (the larger: the fingertips keep their 1.0); 0: priority 1, "
+                            "which also hands the object's friction (0.5) to every contact", min=0.0, bitwise=True)
     obj_solref: str = opt("", "solref of every contact of the object (with priority 1, like obj_solimp), e.g. "
                           "'0.0134,1': time constant (s, at least 2 physics substeps) and damping ratio (empty: the "
                           "model's, 0.02 and 1)", bitwise=True)
@@ -828,10 +838,16 @@ class HandplayTask(BenchTask):
         return None
 
     def make_env(self, lib=None, eval_mode=False):
+        if eval_mode and self.cfg.play_timestep > 0:      # task.play_timestep: the playing environment's own step
+            from .env import HandPlay, HandTask
+            c = dataclasses.replace(self.cfg, timestep=self.cfg.play_timestep)
+            return HandEnv(HandTask(HandPlay(c), integrator=c.integrator or None, refine=c.refine or None,
+                                    iterations=c.iterations or None), c)
         return HandEnv(self.make_task(), self.cfg)
 
     def evaluator(self, protocol, ctx):
-        env = ctx.get("env") or self.make_env()
+        # inside training: the training env (the engine holds one model per process, its timestep compiled in)
+        env = ctx.get("env") or self.make_env(eval_mode=True)
         if str(protocol.get("scenario", "")).startswith("p2p_chain"):
             return ChainEvaluator(self, env, protocol, ctx["actor_spec"])
         if protocol.get("physics", "engine") == "mujoco":

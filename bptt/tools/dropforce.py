@@ -40,7 +40,7 @@ def main(a):
     out.mkdir(parents=True, exist_ok=True)
     cfg = resolve(run / "config.resolved.toml").config
     task = registry.get(cfg.task.family)(cfg.task)
-    env = task.make_env()
+    env = task.make_env(eval_mode=True)               # task.play_timestep, if set
     spec = actor_spec_for(env, cfg, task.actor_family)
     act = _actor(spec, {})
     tk, sp = env.task, env.task.spec

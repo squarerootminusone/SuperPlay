@@ -51,7 +51,7 @@ def rollout(a):
         cur = getattr(tcfg, k)
         tcfg = dataclasses.replace(tcfg, **{k: (v.lower() in ("1", "true")) if isinstance(cur, bool) else type(cur)(v)})
     task = registry.get(tcfg.family)(tcfg)
-    env = task.make_env()
+    env = task.make_env(eval_mode=True)               # task.play_timestep, if set
     spec = actor_spec_for(env, cfg, task.actor_family)
     act = _actor(spec, {})
     cks = dict(light_checkpoints(run))
