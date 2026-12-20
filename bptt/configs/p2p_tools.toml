@@ -64,6 +64,13 @@ table = "p2p"
 mu_tip = 1.0
 mu_rest = 0.5
 timestep = 0.006666666666666667
+# Since 20 Dec: the policy plays (evaluations, recordings, the play tools) at 3.33 ms substeps and trains at 6.67 ms. At
+# 6.67 ms a held tool rattles: a hand-tool contact switches on or off every substep and the tool's spin flips every
+# substep, so the hand force saws (tools/kinkcause.py; SuperDex's implicit contact on the same grasp is smooth). Six
+# policies run at 3.33 ms (Clariden, 2,400 episodes of 20 s each, tools/rattle.py): goals +0.2 to +1.2 per episode, drops
+# 25-40% fewer, force change per step halved (p95 27 -> 13 N). Training at 3.33 ms learns as fast per update but costs
+# 1.7x per update and gave 8-16% fewer goals at 60 min (2 seeds), so training keeps 6.67 ms.
+play_timestep = 0.0033333333333333335
 cone = "pyramidal"
 goal_angle_min = 0
 goal_angle_max = 180

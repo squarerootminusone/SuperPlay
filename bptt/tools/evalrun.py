@@ -38,7 +38,7 @@ def main():
         cur = getattr(tcfg, k)
         tcfg = dataclasses.replace(tcfg, **{k: (v.lower() in ("1", "true")) if isinstance(cur, bool) else type(cur)(v)})
     task = registry.get(tcfg.family)(tcfg)
-    env = task.make_env()
+    env = task.make_env(eval_mode=True)               # task.play_timestep, if set
     spec = actor_spec_for(env, cfg, task.actor_family)
     proto = load_protocol(a.protocol)
     ev = task.evaluator(proto, {"actor_spec": spec, "env": env})

@@ -6,7 +6,7 @@
 # force change per step) on every tool from 1 start.
 set -uo pipefail
 R2=/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214; CODE=$R2/${CODE:?}; ENVF=$CODE/bptt/clariden/env-m17.sh
-RUN=$R2/runs/kinkfix; mkdir -p $RUN
+RUN=$R2/runs/${RUNDIR:-kinkfix}; mkdir -p $RUN
 echo "job $SLURM_JOB_ID $(hostname) $(date +%T) arms=$ARMS_FILE code=$(cat $CODE/COMMIT)"
 SNAP=$RUN/scripts-$SLURM_JOB_ID; mkdir -p $SNAP; cp $CODE/timing/nabla_runs.sh $CODE/bptt/$ARMS_FILE $SNAP/
 ARMS=$(grep -v '^#' $CODE/bptt/$ARMS_FILE | while read -r g n rest; do [ -e $RUN/$n/DONE ] || echo "$g $n $rest"; done)
@@ -23,4 +23,11 @@ srun --overlap --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "source $ENVF &&
 for n in $(grep -v '^#' $CODE/bptt/$ARMS_FILE | awk '{print $2}'); do
   echo "== $n $(grep -c '' $RUN/$n/log.jsonl 2>/dev/null) log lines"; grep -a RATTLE $RUN/$n/rattle.log | cut -c1-700 || tail -8 $RUN/$n/rattle.log
 done
+if [ -n "${RECORD:-}" ]; then
+  srun --overlap --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "source $ENVF && export DK_FP64=0 XLA_PYTHON_CLIENT_PREALLOCATE=false && cd \$HP_CODE
+    for line in \$(grep -v '^#' $CODE/bptt/$ARMS_FILE | awk '{print \$1 \":\" \$2}'); do g=\${line%%:*}; n=\${line##*:}
+      CUDA_VISIBLE_DEVICES=\$g python tools/record.py rollout $RUN/\$n $RUN/\$n/rec --envs 16 --seed 1 --pick \$(seq -s ' ' 0 15) > $RUN/\$n/rec.log 2>&1 &
+    done; wait
+    for line in \$(grep -v '^#' $CODE/bptt/$ARMS_FILE | awk '{print \$2}'); do python -c \"import mujoco,glob; f=sorted(glob.glob('$RUN/'+'\$line'+'/rec/model_e*.mjb')); m=mujoco.MjModel.from_binary_path(f[0]) if f else None; print('REC', '\$line', 'model timestep ms', round(m.opt.timestep*1e3,3) if m else None)\"; done" < /dev/null 2>&1 | grep -v skybox | grep -a 'REC\|Error\|error'
+fi
 echo "KINKFIX_DONE $(date +%T)"
