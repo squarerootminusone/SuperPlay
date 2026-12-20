@@ -63,7 +63,12 @@ def main():
     ap.add_argument("--iters", type=int, default=50)
     ap.add_argument("--chunk", type=int, default=256, help="engine worlds per call (records padded to it)")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--clamp_kv", type=int, default=-1, help="the adjoint's clamp_kv (0: MuJoCo Warp's surrogate, which "
+                    "keeps -kv lambda on a servo at its force limit; 1: exact; -1: the engine's default, 0)")
+    ap.add_argument("--skip_parity", action="store_true", help="the gradient check only (the parity check still records "
+                    "the attempts' states)")
     a = ap.parse_args()
+    ckw = {} if a.clamp_kv < 0 else {"clamp_kv": a.clamp_kv}
     fp64 = os.environ.get("DK_FP64", "0").strip() not in ("", "0")
     import jax
     if fp64:
@@ -236,7 +241,7 @@ def main():
 
             def f(u):
                 q1, v1, _w = tk._ffi.step(Qi, Vi, warm0, jnp.broadcast_to(u, (C, tk.nu)), fr, comi,
-                                          iterations=a.iters, substeps=sub)
+                                          iterations=a.iters, substeps=sub, **ckw)
                 return jnp.sum(q1[0] * wq) + jnp.sum(v1[0] * wv)
             fj = jax.jit(f)
             u0 = jnp.asarray(U[i], RD)
@@ -249,10 +254,17 @@ def main():
                 fp_, fm_ = float(fj(u0 + h * dv)), float(fj(u0 - h * dv))
                 fd, an = (fp_ - fm_) / (2 * h), float(g @ dv)
                 errs.append(abs(an - fd) / max(abs(fd), abs(an), 1e-12))
+            mk = scene.p2p_model(m0, P, int(K[i]))          # servos at their force limit at this state (MuJoCo C)
+            ds = mujoco.MjData(mk)
+            ds.qpos[:], ds.qvel[:], ds.ctrl[:] = Q[i], V[i], U[i]
+            mujoco.mj_forward(mk, ds)
+            sat = [mk.actuator(k_).name for k_ in range(mk.nu) if mk.actuator_forcelimited[k_]
+                   and min(abs(ds.actuator_force[k_] - mk.actuator_forcerange[k_][0]),
+                           abs(ds.actuator_force[k_] - mk.actuator_forcerange[k_][1])) < 1e-9]
             res.append(dict(record=int(i), kind=tho.KINDS[int(P["kind"][K[i]])], hands=int(cls[i]),
-                            rel_err=[float(e) for e in errs], gnorm=float(np.linalg.norm(g))))
+                            rel_err=[float(e) for e in errs], gnorm=float(np.linalg.norm(g)), saturated=sat))
         allr = [e for r_ in res for e in r_["rel_err"]]
-        emit("grad", states=len(res), rel_err=pct(allr, (50, 90, 100)) if allr else None,
+        emit("grad", clamp_kv=a.clamp_kv, states=len(res), rel_err=pct(allr, (50, 90, 100)) if allr else None,
              dirs_below_1e3=int(sum(e < 1e-3 for e in allr)), dirs=len(allr), rows=res)
     Path(a.out).write_text(json.dumps(rows))
     print("G1ENVCHECK_DONE", flush=True)
