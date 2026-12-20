@@ -45,13 +45,15 @@ DEFAULTS = {
     # the dent-plus-modes objects (NablaEngine forest_engine.dent, branch feat/dent-modes; bptt/deform's FE reference):
     # a smooth rigid sphere / cylinder, `modes` whole-body mode dofs (slides the engine gives zero axes, their shapes in
     # the contact rows) and a soft law per contact, F = a delta^p by the partner's radius (LAWS). Ball: breathing k0
-    # (rubber + air) and quadrupole k2 stiffness, armature the modal mass (mass / 4 pi), damping c and the wedge
+    # (rubber + air) and quadrupole k2 stiffness, armature 0.12 kg (the modal mass, mass / 4 pi = 1.9 g, let the
+    # contact solve push the modes instead of the ball, which then bounced 4 mm on the table at rest; NablaEngine's
+    # dent.check wants at least 6 / (4 pi) x the mass; c / armature = 74 kHz, far above the step), damping c and the wedge
     # friction eta fitted to Lewis's slow and fast plate loops (deform/out/ball_rig_fit.json); margin the reach within
     # which a contact the modes may close is reported. Roll: no modes (step 1: the local law carries it), the side law
     # by the contact's normal: the end face's law within 45 deg of the axis, else the side's (each for the partner's
     # radius); tube=1: the hollow cylinder's exact contact for the fingers' capsules (NablaEngine's dent_tube, bore r_in;
     # else MuJoCo's CCD on a solid cylinder), and the hollow roll's inertia.
-    "smoothball": dict(radius=0.02, mass=0.024, modes=6, k0=85131.0, k2=14263.6, c=8831.0, armature=0.0019,
+    "smoothball": dict(radius=0.02, mass=0.024, modes=6, k0=85131.0, k2=14263.6, c=8831.0, armature=0.12,
                        floss=0.001, eta=0.504, k3=0.0, mu=1.0, margin=0.002, laws=1),
     "smoothroll": dict(r_out=0.055, r_in=0.021, height=0.10, mass=0.13, modes=0, k0=0.0, k2=0.0, c=0.0,
                        armature=0.0019, floss=0.0, eta=0.0, k3=0.0, mu=0.6, margin=0.0, laws=1, tube=1),
