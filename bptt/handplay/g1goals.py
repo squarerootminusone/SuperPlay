@@ -41,9 +41,10 @@ CROSS_YAW_DEG, CROSS_TILT_DEG = 50.0, 15.0
 # the G1's shoulder roll links with the default placement (handplay.g1: robot_x -0.30, robot_z 0.033, lean 0.35)
 SHOULDER = {"left": (-0.225, 0.139, 0.316), "right": (-0.225, -0.139, 0.316)}
 # goal draw weight per zone at the candidate's centre (0 neither, 1 left only, 2 right only, 3 both), for about 20% of
-# the goals on each side (tools/g1goals.py, 3 seeds x 300 chains; with equal weights the left side gets a few % more
-# ball goals than the right)
-ZONE_W = {"ball": (1.0, 1.9, 2.6, 1.0), "bigbox": (1.0, 2.5, 2.9, 1.0)}
+# the goals on each side, with goals clear of the robot's body (tools/g1bank.py --body_gap 0.02: the shares the bank
+# gave with the weights before, 24-26% a side, solved back to 20%; with equal weights the left side gets a few % more
+# ball goals than the right). Bank v1 (no body test) used ball (1.0, 1.9, 2.6, 1.0), bigbox (1.0, 2.5, 2.9, 1.0).
+ZONE_W = {"ball": (1.0, 1.35, 1.81, 1.0), "bigbox": (1.0, 1.52, 1.83, 1.0)}
 
 
 class Reach:
