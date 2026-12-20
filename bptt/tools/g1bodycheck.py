@@ -44,14 +44,18 @@ def init(bank, near):
     W.update(P=P, m=m, q=d.qpos.copy(), near=near, sp=z["start_pos"], sq=z["start_quat"], gp=z["pos"], gq=z["quat"])
 
 
-def dist(mk, d, obj, og, rg, rpos, rr, orb, p, q):
-    """Least signed distance of the object at (p (K, 3), q (K, 4)) to the robot geoms rg, and that geom (-1 none)."""
-    near = W["near"]
+def dist(mk, d, obj, og, rg, rpos, rr, orb, p, q, near):
+    """Least signed distance of the object at (p (K, 3), q (K, 4) or rotation matrices (K, 3, 3)) to the robot geoms
+    rg (up to near), and that geom (-1 none)."""
     out, which = np.full(len(p), near), np.full(len(p), -1)
     cand = np.linalg.norm(p[:, None] - rpos[None], axis=-1) - rr[None] - orb < near     # (K, R)
     fromto = np.zeros(6)
     for i in np.flatnonzero(cand.any(1)):
-        d.qpos[obj:obj + 3], d.qpos[obj + 3:obj + 7] = p[i], q[i]
+        d.qpos[obj:obj + 3] = p[i]
+        if q.shape[-1] == 4:
+            d.qpos[obj + 3:obj + 7] = q[i]
+        else:
+            mujoco.mju_mat2Quat(d.qpos[obj + 3:obj + 7], np.ascontiguousarray(q[i], np.float64).reshape(9))
         mujoco.mj_kinematics(mk, d)
         for j in np.flatnonzero(cand[i]):
             for g in og:
@@ -61,23 +65,31 @@ def dist(mk, d, obj, og, rg, rpos, rr, orb, p, q):
     return out, which
 
 
-def work(k):
-    P, m = W["P"], W["m"]
-    mk = scene.p2p_model(m, P, k)
+def setup(mk, q_home):
+    """Object k's model mk at the arms' home: (data, object qpos address, object geoms, robot fixed geoms, their
+    positions and bounding radii, the object's bounding radius about its centre)."""
     ob = mujoco.mj_name2id(mk, mujoco.mjtObj.mjOBJ_BODY, "obj")
     og = [g for g in range(mk.ngeom) if mk.geom_bodyid[g] == ob and (mk.geom_contype[g] or mk.geom_conaffinity[g])
           and np.any(mk.geom_size[g] > 0)]
     rg = np.asarray(robot_fixed_geoms(mk))
     d = mujoco.MjData(mk)
-    d.qpos[:] = W["q"]
+    d.qpos[:] = q_home
     mujoco.mj_kinematics(mk, d)
     rpos, rr = d.geom_xpos[rg].copy(), mk.geom_rbound[rg].copy()
     orb = max(np.linalg.norm(mk.geom_pos[g]) + mk.geom_rbound[g] for g in og)
     obj = mk.jnt_qposadr[mujoco.mj_name2id(mk, mujoco.mjtObj.mjOBJ_JOINT, "obj")]
+    return d, obj, og, rg, rpos, rr, orb
+
+
+def work(k):
+    P, m = W["P"], W["m"]
+    mk = scene.p2p_model(m, P, k)
+    d, obj, og, rg, rpos, rr, orb = setup(mk, W["q"])
     J, G = W["gp"].shape[1:3]
     gd, gw = dist(mk, d, obj, og, rg, rpos, rr, orb, W["gp"][k].reshape(-1, 3).astype(np.float64),
-                  W["gq"][k].reshape(-1, 4).astype(np.float64))
-    sd, sw = dist(mk, d, obj, og, rg, rpos, rr, orb, W["sp"][k].astype(np.float64), W["sq"][k].astype(np.float64))
+                  W["gq"][k].reshape(-1, 4).astype(np.float64), W["near"])
+    sd, sw = dist(mk, d, obj, og, rg, rpos, rr, orb, W["sp"][k].astype(np.float64), W["sq"][k].astype(np.float64),
+                  W["near"])
     return k, gd.reshape(J, G), gw.reshape(J, G), sd, sw
 
 

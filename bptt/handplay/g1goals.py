@@ -180,47 +180,57 @@ def drop(g, R):
 
 
 def chain(reach, kind, size, start_pos, start_R, n, rng, p_cross=0.0, delta_m=0.1, delta_deg=90.0, draws=GOAL_DRAWS,
-          zone_w=None, table=None, clear=0.005):
+          zone_w=None, table=None, clear=0.005, free=None, redraws=8):
     """One chain of n goals (numpy, one object): positions (n, 3), rotations (n, 3, 3), each goal's zone (n,), whether
     it was a cross-zone draw (n,), whether the hands can hold it (n,; False where no candidate could be held and the
     first candidate was kept). table: the object's shape() for goals that clear the table top by `clear` (m) (None: no
-    such test)."""
+    such test). free: f(positions (K, 3), rotations (K, 3, 3)) -> (K,) bool, a further test every goal must pass (the
+    robot's body clear); with no candidate the hands can hold, up to `redraws` new draws, then one that passes free
+    and the table test (held False), then the first candidate."""
     pos, R = np.asarray(start_pos, float), np.asarray(start_R, float)
     lo, hi = np.array(VOL_LO), np.array(VOL_HI)
     name = tho.KINDS[kind]
     zw = np.asarray(ZONE_W.get(name, (1.0, 1.0, 1.0, 1.0)) if zone_w is None else zone_w, float)
     out_p, out_R, zones, cross, held = [], [], [], [], []
     for _ in range(n):
-        cz = bool(rng.uniform() < p_cross)
-        if cz:                                          # a candidate in the other hand's own zone
-            z = int(reach.zone(pos[None])[0])
-            want = 2 if z == 1 else 1 if z == 2 else int(rng.choice([1, 2]))
-            cand = rng.uniform(lo, hi, size=(draws * 8, 3))
-            cand = cand[reach.zone(cand) == want][:draws]
-            if len(cand) == 0:
-                cand = rng.uniform(lo, hi, size=(draws, 3))
-            dp = cand - pos
-        else:
-            dp = rng.uniform(-delta_m, delta_m, size=(draws, 3))
-        cp = np.clip(pos + dp, lo, hi)
-        if cz and name == "tool":                       # turned so that the handle points to the receiving hand
-            side = "left" if want == 1 else "right"
-            h = -R[:, 0]
-            u = np.asarray(SHOULDER[side][:2]) - cp[:, :2]
-            yaw = (np.arctan2(u[:, 1], u[:, 0]) - np.arctan2(h[1], h[0])
-                   + rng.uniform(-1, 1, len(cp)) * np.radians(CROSS_YAW_DEG))
-            tilt_ax = np.stack([rng.normal(size=len(cp)), rng.normal(size=len(cp)), np.zeros(len(cp))], 1)
-            tilt = rng.uniform(-1, 1, len(cp)) * np.radians(CROSS_TILT_DEG)
-            cR = rodrigues(tilt_ax, tilt) @ rodrigues(np.tile([0.0, 0.0, 1.0], (len(cp), 1)), yaw) @ R
-        else:
-            ax = rng.normal(size=(len(dp), 3))
-            ang = rng.uniform(-np.radians(delta_deg), np.radians(delta_deg), size=len(dp))
-            cR = rodrigues(ax, ang) @ R
-        ok = holdable(reach, np.full(len(cp), kind), cp, cR, np.broadcast_to(size, (len(cp), 3)))
-        if table is not None:
-            ok = ok & (cp[:, 2] - drop(table, cR) >= clear)
-        w = ok * zw[reach.zone(cp)]
-        j = int(rng.choice(len(cp), p=w / w.sum())) if w.sum() > 0 else 0
+        for _ in range(redraws):
+            cz = bool(rng.uniform() < p_cross)
+            if cz:                                      # a candidate in the other hand's own zone
+                z = int(reach.zone(pos[None])[0])
+                want = 2 if z == 1 else 1 if z == 2 else int(rng.choice([1, 2]))
+                cand = rng.uniform(lo, hi, size=(draws * 8, 3))
+                cand = cand[reach.zone(cand) == want][:draws]
+                if len(cand) == 0:
+                    cand = rng.uniform(lo, hi, size=(draws, 3))
+                dp = cand - pos
+            else:
+                dp = rng.uniform(-delta_m, delta_m, size=(draws, 3))
+            cp = np.clip(pos + dp, lo, hi)
+            if cz and name == "tool":                   # turned so that the handle points to the receiving hand
+                side = "left" if want == 1 else "right"
+                h = -R[:, 0]
+                u = np.asarray(SHOULDER[side][:2]) - cp[:, :2]
+                yaw = (np.arctan2(u[:, 1], u[:, 0]) - np.arctan2(h[1], h[0])
+                       + rng.uniform(-1, 1, len(cp)) * np.radians(CROSS_YAW_DEG))
+                tilt_ax = np.stack([rng.normal(size=len(cp)), rng.normal(size=len(cp)), np.zeros(len(cp))], 1)
+                tilt = rng.uniform(-1, 1, len(cp)) * np.radians(CROSS_TILT_DEG)
+                cR = rodrigues(tilt_ax, tilt) @ rodrigues(np.tile([0.0, 0.0, 1.0], (len(cp), 1)), yaw) @ R
+            else:
+                ax = rng.normal(size=(len(dp), 3))
+                ang = rng.uniform(-np.radians(delta_deg), np.radians(delta_deg), size=len(dp))
+                cR = rodrigues(ax, ang) @ R
+            ok = holdable(reach, np.full(len(cp), kind), cp, cR, np.broadcast_to(size, (len(cp), 3)))
+            ok_t = np.ones(len(cp), bool) if table is None else cp[:, 2] - drop(table, cR) >= clear
+            if free is not None:
+                ok_t = ok_t & free(cp, cR)
+            ok = ok & ok_t
+            w = ok * zw[reach.zone(cp)]
+            if w.sum() > 0:
+                break
+        if w.sum() > 0:
+            j = int(rng.choice(len(cp), p=w / w.sum()))
+        else:                                           # none the hands can hold: one clear of table and robot
+            j = int(rng.choice(np.flatnonzero(ok_t))) if ok_t.any() else 0
         pos, R = cp[j], cR[j]
         out_p.append(pos); out_R.append(R); zones.append(int(reach.zone(pos[None])[0])); cross.append(cz)
         held.append(bool(ok[j]))

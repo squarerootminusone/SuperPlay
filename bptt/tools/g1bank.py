@@ -7,7 +7,8 @@ For each object of the pool (two_hand_objects.pool(), its default mix) `chains` 
 tools/g1goals.py's rule (balls and boxes: a pose both palms can hold; tools: one hand reaches the handle palm down and
 the handle points to it) at least --gap from every robot shape with the arms at home (handplay.g1.HOME; the object's
 own model, scene.p2p_model), then has --goals goals by handplay.g1goals.chain (tools: --p_cross of them in the other
-hand's zone) whose object clears the table top by 5 mm. The last --eval chains of each object are the evaluator's
+hand's zone) whose object clears the table top by 5 mm and the robot's fixed shapes (pelvis, torso, head:
+tools/g1bodycheck.py) by --body_gap. The last --eval chains of each object are the evaluator's
 (gseed < 0), the others training's.
 
 Writes start_pos (N, J, 3), start_quat (N, J, 4), pos (N, J, G, 3), quat (N, J, G, 4) (w x y z), zone (N, J, G) and
@@ -25,6 +26,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import g1bodycheck as gb  # noqa: E402
 import g1check  # noqa: E402
 import g1goals as gtool  # noqa: E402  (tools/g1goals.py: start(), quat())
 from handplay import g1, g1goals as gg, scene, two_hand_objects as tho  # noqa: E402
@@ -32,13 +34,13 @@ from handplay import g1, g1goals as gg, scene, two_hand_objects as tho  # noqa: 
 W = {}
 
 
-def init(reach_path, gap):
+def init(reach_path, gap, body_gap):
     """Per worker: the reach map, the pool, the scene at the pool's bounds and the arms' home pose."""
     P = tho.pool()
     _, m = g1check.make(P)
     d = mujoco.MjData(m)
     g1.home(m, d, g1.HOME)
-    W.update(reach=gg.Reach(reach_path), P=P, S=gg.sizes(P), m=m, q_home=d.qpos.copy(), gap=gap)
+    W.update(reach=gg.Reach(reach_path), P=P, S=gg.sizes(P), m=m, q_home=d.qpos.copy(), gap=gap, body_gap=body_gap)
 
 
 def robot_gap(mk, d, obj, ob, p, R):
@@ -66,8 +68,12 @@ def work(args):
             mk.geom_margin[g] = W["gap"]
     d = mujoco.MjData(mk)
     d.qpos[:] = W["q_home"]
+    mk_b = scene.p2p_model(W["m"], P, k)
     obj = mk.jnt_qposadr[mujoco.mj_name2id(mk, mujoco.mjtObj.mjOBJ_JOINT, "obj")]
     shp = gg.shape(P, k)
+    bg = W["body_gap"]
+    bd = gb.setup(mk_b, W["q_home"])                   # (its own model: the margins set above stay out)
+    free = (lambda cp, cR: gb.dist(mk_b, *bd, cp, cR, bg + 0.01)[0] >= bg) if bg >= 0 else None
     pc = p_cross if tho.KINDS[kind] == "tool" else 0.0
     out = {key: [] for key in ("sp", "sq", "pos", "quat", "zone", "szone", "cross", "held", "ok", "gap")}
     for _ in range(J):
@@ -80,7 +86,7 @@ def work(args):
             if ok and gap >= W["gap"]:
                 break
         p0, R0, ok, gap = best
-        gp, gR, z, cr, held = gg.chain(reach, kind, S[k], p0, R0, G, rng, p_cross=pc, table=shp)
+        gp, gR, z, cr, held = gg.chain(reach, kind, S[k], p0, R0, G, rng, p_cross=pc, table=shp, free=free)
         out["sp"].append(p0); out["sq"].append(gtool.quat(R0))
         out["pos"].append(gp); out["quat"].append(np.array([gtool.quat(R) for R in gR]))
         out["zone"].append(z); out["szone"].append(int(reach.zone(p0[None])[0]))
@@ -97,6 +103,8 @@ def main():
     ap.add_argument("--goals", type=int, default=50)
     ap.add_argument("--p_cross", type=float, default=0.5)
     ap.add_argument("--gap", type=float, default=0.03, help="the start's least distance to any robot shape at home (m)")
+    ap.add_argument("--body_gap", type=float, default=0.02, help="goals' least distance to the robot's fixed shapes "
+                    "(m; negative: no test, as bank v1)")
     ap.add_argument("--tries", type=int, default=40, help="starts tried per chain for the gap")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--workers", type=int, default=8)
@@ -108,7 +116,7 @@ def main():
     t0 = time.time()
     jobs = [(k, a.chains, a.goals, a.p_cross, a.seed, a.tries) for k in range(N)]
     res = {}
-    init(a.reach, a.gap)                               # once, here: the forked workers inherit it
+    init(a.reach, a.gap, a.body_gap)                               # once, here: the forked workers inherit it
     print(f"scene and home pose ready {time.time() - t0:.0f} s", flush=True)
     with mp.get_context("fork").Pool(a.workers) as pool:
         for k, r in pool.imap_unordered(work, jobs):
