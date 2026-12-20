@@ -92,3 +92,127 @@ so most of the 27 ms the self pairs added sit in `k_pre`. The two-warp `k_pre` t
 the one-warp kernel, with and without the occupancy target, so putting the collision on its own warp beside the smooth
 dynamics hides nothing: one of the two branches is far longer than the other. The two-warp `k_adjoint` is 12% slower
 per launch (1,769 us: two warps per world at 255 registers fit 4 worlds per SM, two waves for 1,024).
+
+## Round 2: what the self pairs cost, and packing (job 4240381, 25 min)
+
+Run `runs/x2`. Nsight Systems, updates 30-33, ms of GPU time per update, 1,024 worlds:
+
+| build | busy | `k_adjoint` | `k_pre` | `k_post` | rest |
+|---|---|---|---|---|---|
+| main | 193.0 | 50.7 (1,583 us) | 40.0 (386 us) | 31.7 | 70.7 |
+| main without the self pairs (`task.self_pairs=`) | 161.9 | 39.0 (1,219 us) | 23.4 (226 us) | 28.7 | 70.8 |
+| main, box pairs in the split forward's `k_ccd` (`DK_DEFER_BOX=1`) | 165.0 | 50.2 | 5.8 + `k_pre_a` 3.8 + `k_ccd` 3.1 | 31.5 | 70.6 |
+
+The self pairs add 31 ms per update: 16.6 in `k_pre`, 11.7 in `k_adjoint` (more contact rows to replay), 3 in
+`k_post`. With the box pairs deferred, the forward's collision stage takes 12.7 ms instead of 40: `k_ccd` gives each
+warp pairs of one class from 32 worlds, so the narrow phases no longer diverge inside a world's warp. `DK_DEFER_BOX=1`
+sorts the contacts into canonical order, though, and is not bitwise main (round 4).
+
+Nsight Compute, one `k_pre` launch near update 30, source level (`srcfun.py`): 1.74 ms with the self pairs against
+0.94 ms without (Nsight Compute's clocks), 76% of the warp samples waiting for instructions (67% without). Of the
+samples the self pairs add, box narrow phase and its `RF` arithmetic take most: capsule-box `cb_segs_t` 14%, box-box
+`bb_box_box_t` 8% and its clip `bb_clip` 6%, the explicitly rounded operators (`RF` `/`, `*`, `+`, `-`) 20%,
+`collide_pair` 5%, `obb_separated` 4%, `add_contact` 3%. Capsule-capsule adds 1%.
+
+Packing, 8 min, 1,024 worlds, updates per second per GPU (one run alone: 0.1939 s per update, 5.16):
+
+| runs per GPU | s per update per run | updates per second per GPU |
+|---|---|---|
+| 2, no MPS (time slicing) | 0.408, 0.418 | 4.84 (0.94x) |
+| 2 under MPS (round 1) | 0.325 | 6.15 (1.19x) |
+| 3 under MPS | 0.4724 | 6.35 (1.23x) |
+| 4 under MPS | 0.6212 | 6.44 (1.25x) |
+
+Under MPS every run's loss at update 770 equals the run alone's (-216.7108); the two time-sliced runs end elsewhere
+(-222.27, -219.71: XLA's ordinary atomics without deterministic ops). 11.2 GB per run, so four fit in 96 GB.
+
+## Round 3: the forward's contact code in less machine code (job 4240517)
+
+Engine 78d228b: `DK_CONTACT_ROLL=3` rolls the loops of the forward's `RF` copies of the box-box and capsule-box code
+and calls the box clip out of line (the adjoint's `D1` copies are rolled already at `1`); `DK_RF_DIV_OOL=1` also
+calls `RF` division out of line. `RF` rounds every operation explicitly (`__fmul_rn` and so on), so these change no
+arithmetic. Bitcheck against main (env-m18.sh's `DK_CONTACT_ROLL=1`):
+
+| variant | against main |
+|---|---|
+| main at 78d228b | bitwise equal to round 1's main (b11bb94) |
+| `DK_CONTACT_ROLL=3` | different from the first steps on |
+| `DK_CONTACT_ROLL=3`, `DK_RF_DIV_OOL=1` | different |
+| `DK_CONTACT_ROLL=2` (every copy, plain float too) | different, and bit for bit the same as `3` |
+
+So the 18 Dec result for `2` ("changes forward rounding") did not come from FMA contraction in plain-float code but
+from the `RF` copies, whose arithmetic cannot change. What changes is the order of the contact table: `box_pair` is a
+function call, the lanes of a warp leave it in an order its branches decide, and `sink_flush` appends their contacts
+with `atomicAdd` in that order. Any edit of the box code permutes the contacts, and with them the solver's rows, the
+order of every sum over contacts. The mid-phase already sorts for the same reason (`midphase.py`: "the lanes' order of
+arrival depends on the compiled code around collide_pair").
+
+What the smaller code buys (Nsight Systems, updates 30-33, where the four runs' states still agree to 3 digits):
+
+| build | busy | `k_adjoint` | `k_pre` | `k_post` |
+|---|---|---|---|---|
+| main | 193.5 | 50.8 (1,589 us) | 40.2 (388 us) | 31.6 |
+| `DK_CONTACT_ROLL=3` | 185.1 | 50.0 (1,562 us) | 32.9 (318 us) | 31.5 |
+| `DK_CONTACT_ROLL=3`, `DK_RF_DIV_OOL=1` | 184.4 | 49.1 (1,536 us) | 32.7 (316 us) | 31.7 |
+| `DK_CONTACT_ROLL=2` | 184.4 | 49.0 (1,530 us) | 32.7 (316 us) | 31.6 |
+
+`k_pre` takes 18% less per launch with the `RF` contact code rolled: its instruction-fetch stalls, not its arithmetic,
+set its time. 6-minute benches (0.1934 main, 0.1935 `3`, 0.1893 `3` + division, 0.1917 `2` s per update) cannot show
+this: their trajectories part after a few updates and by update 1,850 they train on different states (actor losses
+-348, -366, -339), which moves the per-update work by as much as the change.
+
+## Round 4: one contact order for every layout (job 4240536, 16 min)
+
+Engine 6d6d32e adds `DK_SORT_CONTACTS=1`: the fused forward runs the split forward's `sort_contacts`, so its contact
+table is in canonical (pair, slot) order whatever order the lanes arrive in. Bitcheck, deterministic XLA ops, 1,024
+worlds, 150 steps and a 16-step window's gradient, everything against `sort`:
+
+| variant | against `sort` |
+|---|---|
+| `sort` again | bitwise equal |
+| `sort` + `DK_CONTACT_ROLL=3` | bitwise equal |
+| `sort` + `DK_CONTACT_ROLL=3` + `DK_RF_DIV_OOL=1` | bitwise equal |
+| `DK_DEFER_BOX=1` (box pairs in the split forward's `k_ccd`, sorted there) | bitwise equal |
+| `DK_DEFER_BOX=1` + `DK_CONTACT_ROLL=3` | bitwise equal |
+| main (unsorted) | different (the same size of difference as rounds 1 and 3) |
+
+So the contact order was the only thing that made these variants differ, and in canonical order the forward's
+contact code can change layout, or move to another kernel, without changing a bit.
+
+Seconds per update, 6 min, four at once. The three sorted runs train on identical states (actor loss -24.6719 at
+update 100, -154.9712 at 500, -244.7595 at 1,000 in all three), so these speeds compare like with like:
+
+| build | s per update | against `sort` |
+|---|---|---|
+| main (unsorted, its own trajectory) | 0.1940 | |
+| `DK_SORT_CONTACTS=1` | 0.1958 | 1 |
+| `DK_SORT_CONTACTS=1` + `DK_CONTACT_ROLL=3` | 0.1865 | 0.952 |
+| `DK_DEFER_BOX=1` | 0.1723 | 0.880 |
+
+Nsight Systems, updates 30-33, ms per update:
+
+| build | busy | `k_adjoint` | forward collision stage | `k_post` |
+|---|---|---|---|---|
+| main | 193.5 | 50.8 | `k_pre` 40.2 | 31.6 |
+| sort | 194.7 | 50.9 | `k_pre` 41.1 (the sort: +9 us per launch) | 31.8 |
+| sort + roll 3 | 184.6 | 48.7 | `k_pre` 33.3 | 31.7 |
+| defer box | 165.7 | 51.4 | `k_pre_a` 3.8 + `k_ccd` 3.1 + `k_pre` 5.8 | 31.4 |
+| defer box + roll 3 | 164.3 | 48.8 | 3.8 + 3.3 + 5.9 | 31.6 |
+
+The split forward gives the box pairs to `k_ccd`, where each warp takes pairs of one class from 32 worlds, so the box
+narrow phases no longer serialise inside a world's warp and `k_pre` no longer carries their code. It removes most of
+what the self pairs added to `k_pre` (round 2).
+
+## What to take from this
+
+The XMimic/XSoma ideas that carry over unchanged give little here: their two-warp kernels are slower or not bitwise
+on this scene, their bandwidth trick slows XLA's program by 1-3%, their box cull is already in our broad phase,
+`SPLIT_POST_MINB` changes nothing at 1,024 worlds, and the sorts a rank median would remove cost 0.5 ms per update.
+MPS packing is the one that works as is: 1.19x the updates per GPU with two runs, 1.25x with four, bitwise each.
+
+The engine gain sits in the forward's contact code, and it is blocked by one fact: main's contact table is in the
+order the lanes arrive at `add_contact`, which the compiled box code decides. Every edit of that code (rolling it,
+moving it to `k_ccd`) permutes the solver's rows, so it cannot pass bitcheck against main. In canonical order it
+can: `DK_DEFER_BOX=1` is 12% faster than the sorted fused forward and bitwise equal to it, and the rolled `RF` code
+saves a further 1.4 ms per update in `k_adjoint`. Taking it means one change of P2P's numbers, the row order, against
+today's default; after that, collision code changes stay bitwise.
