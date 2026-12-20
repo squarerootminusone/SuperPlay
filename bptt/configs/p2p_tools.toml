@@ -42,8 +42,9 @@ techniques = []
 # Since 18 Dec the hand does not pass through itself: 93 frictionless hand-hand pairs (task.self_pairs=env: shapes that
 # enclose each link's visible mesh for the thumb and palm, slab boxes for side-by-side fingers, trimmed shapes for the
 # links that sit within 1-2 mm in the open hand; all in sharpa_left_hand.xml). The hand touches the object and the table
-# by those enclosing shapes padded 2 mm (task.hand_shapes=enclose, task.hand_pad), so a soft contact's give under load
-# stays outside the visible mesh, and never starts inside the object (task.reset_clear). 1 h validation (Clariden, 60 min
+# by those enclosing shapes (task.hand_shapes=enclose) and never starts inside the object (task.reset_clear). Until 20 Dec
+# they were padded 2 mm (task.hand_pad=0.002) to keep a soft contact's give under load outside the visible mesh; removed
+# (Paul, 20 Dec): held tools sank only ~1 mm into the pad, so they showed resting on a shell ~1 mm outside the fingers. 1 h validation (Clariden, 60 min
 # of training, 20 recorded episodes, 3 seeds): frames with self-overlap above 0.5 mm 50% -> 0.0% (deepest 1.1-1.9 mm),
 # the hand's mesh more than 0.5 mm into the object or table 49% -> 0.16-0.17% (mean 0.0025 mm), goals 17.5-21.6,
 # updates 0.163 -> 0.19 s; the engine matches MuJoCo C in float64 (one step, p99 7e-15 m).
@@ -52,7 +53,6 @@ family = "handplay"
 self_pairs = "env"
 hand_shapes = "enclose"
 reset_clear = 0.002
-hand_pad = 0.002
 env = "cube"
 squash = "clip"
 clamp_grad = "ste"
