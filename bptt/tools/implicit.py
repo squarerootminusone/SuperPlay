@@ -25,7 +25,8 @@ Setting grammar, comma or + separated (+ inside sbatch --export): h<ms> (step, d
 eps<m/s> (0.01), kt<ratio of k> (1), cap<n> (50), tol<max |dv|> (1e-5), fixed (exactly cap iterations, no tolerance),
 nocouple (leave the friction cap's dependence on the normal force out of H), frozen (collide once per step at
 q0 (+) h v0 and linearize the penetration in v: one collision pass per step), dm<mm> (contacts seen this much further
-out; for frozen; default 0).
+out; for frozen; default 0), frozenall (frozen, and M, gravity / Coriolis and passive forces kept from the step's first
+evaluation too, actuators exact: every Newton iteration after the first is linear algebra only).
 "mj" and "mj<ms>" are MuJoCo's own step (the model's, or the given step).
 
 Prints per setting, pooled over the windows, the same numbers as tools/kinkcause.py: per control step the hand-tool
@@ -71,7 +72,7 @@ def parts(m):
 
 def parse(s):
     o = dict(h=0.02, k=3e4, d=0.5e-3, z=1.0, fr="anchor", eps=0.01, kt=1.0, cap=50, tol=1e-5, fixed=False, mj=None, nocouple=False,
-             arm=1e-4, frozen=False, dm=0.0)
+             arm=1e-4, frozen=False, dm=0.0, frozenall=False)
     for t in s.replace("+", ",").split(","):
         t = t.strip()
         if t == "mj":
@@ -86,6 +87,8 @@ def parse(s):
             o["nocouple"] = True
         elif t == "frozen":
             o["frozen"] = True
+        elif t == "frozenall":
+            o["frozen"] = o["frozenall"] = True
         elif t.startswith("dm"):
             o["dm"] = float(t[2:]) * 1e-3
         elif t.startswith("eps"):
@@ -124,7 +127,7 @@ class Implicit:
         m.geom_margin[:] = m.geom_margin + o["d"] + o["dm"]
         if m.npair:
             m.pair_margin[:] = m.pair_margin + o["d"] + o["dm"]
-        self.geo = None
+        self.geo = self.base = None
         self.ob, self.palm, self.og, self.hg = parts(m)
         nv = m.nv
         self.nv = nv
@@ -158,16 +161,37 @@ class Implicit:
         m, d, o, nv = self.m, self.d, self.o, self.nv
         q = q0.copy()
         mujoco.mj_integratePos(m, q, v, h)
-        d.qpos[:], d.qvel[:] = q, v
-        mujoco.mj_fwdPosition(m, d)
-        mujoco.mj_fwdVelocity(m, d)
-        mujoco.mj_fwdActuation(m, d)
-        mujoco.mj_fullM(m, d, self.M)
-        M = self.M.copy()
-        f = d.qfrc_passive + d.qfrc_actuator - d.qfrc_bias
         Cv, Kq = np.diag(m.dof_damping.copy()), np.zeros((nv, nv))
+        if o["frozenall"] and self.base is not None:
+            # M, gravity / Coriolis and the passive forces kept from the step's first evaluation (as implicitfast keeps
+            # M), joint damping and springs moved linearly; actuators exact: their lengths are linear in q
+            b = self.base
+            M, dv = b["M"], v - b["vref"]
+            f = b["fp"] - b["fb"] - m.dof_damping * dv
+            for qa, dof, ks, q_ref in self.spring:
+                f[dof] -= ks * h * dv[dof]
+            aforce = np.zeros(m.nu)
+            for i_, (a, row) in enumerate(self.act):
+                L = b["L"][i_] + h * (row @ dv)
+                ct = d.ctrl[a] if not m.actuator_ctrllimited[a] else np.clip(d.ctrl[a], *m.actuator_ctrlrange[a])
+                fa = m.actuator_gainprm[a, 0] * ct + m.actuator_biasprm[a, 0] + m.actuator_biasprm[a, 1] * L + m.actuator_biasprm[a, 2] * (row @ v)
+                if m.actuator_forcelimited[a]:
+                    fa = np.clip(fa, *m.actuator_forcerange[a])
+                aforce[a] = fa; f = f + row * fa
+        else:
+            d.qpos[:], d.qvel[:] = q, v
+            mujoco.mj_fwdPosition(m, d)
+            mujoco.mj_fwdVelocity(m, d)
+            mujoco.mj_fwdActuation(m, d)
+            mujoco.mj_fullM(m, d, self.M)
+            M = self.M.copy()
+            f = d.qfrc_passive + d.qfrc_actuator - d.qfrc_bias
+            aforce = d.actuator_force.copy()
+            if o["frozenall"]:
+                self.base = dict(M=M, fp=d.qfrc_passive.copy(), fb=d.qfrc_bias.copy(), vref=v.copy(),
+                                 L=[d.actuator_length[a] for a, _ in self.act])
         for a, row in self.act:
-            fl = m.actuator_forcelimited[a] and not (m.actuator_forcerange[a, 0] < d.actuator_force[a] < m.actuator_forcerange[a, 1])
+            fl = m.actuator_forcelimited[a] and not (m.actuator_forcerange[a, 0] < aforce[a] < m.actuator_forcerange[a, 1])
             if not fl and m.actuator_biastype[a] == 1:
                 Kq -= m.actuator_biasprm[a, 1] * np.outer(row, row)
                 Cv -= m.actuator_biasprm[a, 2] * np.outer(row, row)
@@ -269,7 +293,7 @@ class Implicit:
     def step(self, q0, v0, h):
         o = self.o
         v = v0.copy()
-        self.geo = None
+        self.geo = self.base = None
         r, H, q, rec = self.evaluate(q0, v0, v, h)
         it, ev, conv, loose = 0, 1, False, 0
         for it in range(1, o["cap"] + 1):
