@@ -12,6 +12,9 @@ echo "job $SLURM_JOB_ID $(hostname) $(date +%T) arms=$ARMS_FILE code=$(cat $CODE
 SNAP=$RUN/scripts-$SLURM_JOB_ID; mkdir -p $SNAP; cp $CODE/timing/nabla_runs.sh $CODE/bptt/$ARMS_FILE $SNAP/
 ARMS=$(grep -v '^#' $CODE/bptt/$ARMS_FILE | while read -r g n rest; do [ -e $RUN/$n/DONE ] || echo "$g $n $rest"; done)
 UE="uenv --repo /iopsstor/scratch/cscs/wkim/.uenv-images run pytorch/v2.9.1:v2 --view=default --"
+if [ -n "${PRECHECK:-}" ] && [ -n "$ARMS" ]; then   # a check before training (exit 1: stop)
+  export RUN UE ENVF CODE; bash $CODE/bptt/$PRECHECK || { echo "PRECHECK stopped the job $(date +%T)"; exit 1; }
+fi
 if [ -n "$ARMS" ]; then
   srun --overlap --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c \
     "source $ENVF && export DK_FP64=0 && cd \$HP_CODE && CONFIG=${CFG:-configs/p2p_tools.toml} ARMS='$ARMS' TASK_OVERRIDE=' ' PREBUILD_SCENES=none RUN=$RUN bash $SNAP/nabla_runs.sh" < /dev/null 2>&1 | grep -v skybox

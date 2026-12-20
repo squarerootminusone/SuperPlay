@@ -41,6 +41,8 @@ def main():
     ap.add_argument("--control_dt", type=float, default=0.02, help="control step (= --timestep: one substep per step, "
                     "so the engine's contact table is the start state's)")
     ap.add_argument("--seed", type=int, default=3)
+    ap.add_argument("--cone", default="pyramidal", choices=("pyramidal", "elliptic"), help="task.cone")
+    ap.add_argument("--impratio", type=float, default=0.0, help="task.impratio (0: the hand MJCF's, 10)")
     ap.add_argument("--invweight", default="", help="task.invweight (model, per_world, per_world_mass); default: "
                     "per_world with the pool objects (which require it), else model")
     ap.add_argument("--arm", action="store_true", help="the hand on the KUKA arm (links touching the table)")
@@ -111,7 +113,7 @@ def main():
 
     if not a.invweight:
         a.invweight = "model" if (a.cube or a.sizes) else "per_world"
-    kw = dict(ccd_tol=a.ccd_tol, ccd_iters=a.ccd_iters, nativeccd=bool(a.nativeccd), cone="pyramidal", timestep=a.timestep, control_dt=a.control_dt, goal_angle_min=0.0, goal_angle_max=180.0, invweight=a.invweight)
+    kw = dict(ccd_tol=a.ccd_tol, ccd_iters=a.ccd_iters, nativeccd=bool(a.nativeccd), cone=a.cone, impratio=a.impratio, timestep=a.timestep, control_dt=a.control_dt, goal_angle_min=0.0, goal_angle_max=180.0, invweight=a.invweight)
     if a.tight_worker:
         kw.update(ccd_tol=1e-12, ccd_iters=200)
     if a.arm:

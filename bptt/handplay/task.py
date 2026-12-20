@@ -34,8 +34,8 @@ class HandplayConfig(BenchConfig):
     inertia: str = opt("body", "with sizes: each world's box inertia through the engine's body_inertial field "
                        "(body), its torso_inertia field (torso), or not at all (fixed: every box has the inertia of "
                        "a cube of half extent `half`)", choices=("body", "torso", "fixed"), bitwise=True)
-    cone: str = opt("elliptic", "friction cone of every contact (the published hand: elliptic; the engine's "
-                    "per-world parameters, so task.sizes, need pyramidal)", choices=("elliptic", "pyramidal"),
+    cone: str = opt("elliptic", "friction cone of every contact (the published hand: elliptic; with the engine's "
+                    "per-world parameters, so task.sizes and task.objects, NablaEngine m20 or later)", choices=("elliptic", "pyramidal"),
                     bitwise=True)
     size_obs: bool = opt(True, "with sizes: the policy and the critic see the box's half extents", bitwise=True)
     objects: str = opt("", "p2p: Play2Perfect's procedural handle-and-head objects in place of the cube, one per world "

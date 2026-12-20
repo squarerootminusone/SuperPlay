@@ -123,7 +123,7 @@ class HandPlay(Spec):
         if cfg.objects == "p2p":
             from handplay import p2p_objects
             assert not cfg.sizes and not cfg.obj_first, "task.objects: not with task.sizes or obj_first"
-            assert cfg.cone == "pyramidal", "task.objects: the engine's per-world parameters need task.cone=pyramidal"
+            # task.cone=elliptic: per-world parameters with the elliptic cone need NablaEngine m20 or later (older builds refuse)
             assert cfg.inertia == "body", "task.objects: each world's inertia through body_inertial (task.inertia=body)"
             assert cfg.invweight in ("per_world", "per_world_mass"), (
                 "task.objects=p2p: task.invweight=per_world (or per_world_mass); with 'model' every world's contact "
@@ -140,7 +140,6 @@ class HandPlay(Spec):
             box = dict(half=cfg.half, shape="p2p", p2p=self.p2p_b)
         if self.sizes is not None:
             assert cfg.shape == "box" and not cfg.obj_first, "task.sizes: boxes only, not with the world model"
-            assert cfg.cone == "pyramidal", "task.sizes: the engine's per-world parameters need task.cone=pyramidal"
             # the scene's box: a cube (its inertial frame is then the body frame) of the largest half extent, or
             # with inertia=fixed of half cfg.half, whose inertia every world then has
             box = dict(half=float(cfg.half if cfg.inertia == "fixed" else self.sizes.max()), shape="box")
