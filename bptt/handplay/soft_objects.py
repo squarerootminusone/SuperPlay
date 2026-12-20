@@ -42,10 +42,17 @@ DEFAULTS = {
     # swing > 0: each spoke also swings about two tangential hinges at its base (stiffness swing N m/rad, damping
     # swing_c, range +-swing_range rad), so the equator can bulge as the ball flattens: 36 bodies instead of 12
     # wooden spatula: handle half extents (x along the handle), mass; a rubber blade of n_blade hinged plates
-    # cost probes for the dent-plus-modes design (20 Dec): a smooth rigid sphere or cylinder plus `modes` slide dofs on
-    # light child bodies with no geoms (their contact coupling is engine work still to come; this prices the dofs)
-    "smoothball": dict(radius=0.02, mass=0.024, modes=6, k=500.0, c=0.4, armature=0.03, mu=1.0),
-    "smoothroll": dict(r_out=0.055, height=0.10, mass=0.13, modes=0, k=500.0, c=0.4, armature=0.03, mu=0.6),
+    # the dent-plus-modes objects (NablaEngine forest_engine.dent, branch feat/dent-modes; bptt/deform's FE reference):
+    # a smooth rigid sphere / cylinder, `modes` whole-body mode dofs (slides the engine gives zero axes, their shapes in
+    # the contact rows) and a soft law per contact, F = a delta^p by the partner's radius (LAWS). Ball: breathing k0
+    # (rubber + air) and quadrupole k2 stiffness, armature the modal mass (mass / 4 pi), damping c and the wedge
+    # friction eta fitted to Lewis's slow and fast plate loops (deform/out/ball_rig_fit.json); margin the reach within
+    # which a contact the modes may close is reported. Roll: no modes (step 1: the local law carries it), the side law
+    # for fingers and the end face's for the table (the roll stands on its end); the bore is not modelled yet.
+    "smoothball": dict(radius=0.02, mass=0.024, modes=6, k0=85131.0, k2=14263.6, c=8831.0, armature=0.0019,
+                       floss=0.001, eta=0.504, k3=0.0, mu=1.0, margin=0.002, laws=1),
+    "smoothroll": dict(r_out=0.055, height=0.10, mass=0.13, modes=0, k0=0.0, k2=0.0, c=0.0, armature=0.0019,
+                       floss=0.0, eta=0.0, k3=0.0, mu=0.6, margin=0.0, laws=1),
     "spatula": dict(handle_x=0.11, handle_y=0.012, handle_z=0.004, mass=0.045, blade_x=0.035, blade_y=0.024,
                     blade_z=0.0025, blade_mass=0.012, n_blade=2, k_bend=0.4, c_bend=0.004, travel=0.6,
                     armature=0.0005, mu=0.5, mu_blade=1.0),
@@ -82,6 +89,25 @@ def half_sizes(kind, p):
     return p["handle_x"] + p["n_blade"] * p["blade_x"], max(p["handle_y"], p["blade_y"]), p["handle_z"]
 
 
+# the per-contact laws (partner radius m, 0 flat; a; p): deform/out/ball_t45_local.json via deform.ball_law (ball),
+# deform/out/roll_Et12_laws.json (roll: the side's for curved partners, the end face's for a flat one)
+LAWS = {"smoothball": ((0.0075, 3.841e4, 1.291), (0.0095, 5.029e4, 1.318), (0.0, 7.878e5, 1.623)),
+        "smoothroll": ((0.0075, 4831.0, 1.356), (0.0095, 8464.0, 1.421), (0.0, 3.472e8, 1.897))}
+
+
+def custom_xml(kind, p):
+    """The object's <numeric> elements for NablaEngine's forest_engine.dent ("" for the other kinds): the modes' kind
+    and the contact laws, on the geom obj."""
+    if kind not in LAWS:
+        return ""
+    out = ""
+    if kind == "smoothball" and int(p["modes"]) > 0:
+        out += '<numeric name="dent_modes:obj" data="1"/>'
+    if int(p.get("laws", 0)):
+        out += f'<numeric name="dent_law:obj" data="{" ".join(f"{r} {a} {q}" for r, a, q in LAWS[kind])}"/>'
+    return out
+
+
 def _contact(mu, extra=""):
     return f'condim="3" friction="{mu} 0.005 0.0001" contype="2" conaffinity="1"{extra}'
 
@@ -90,8 +116,8 @@ SIZE_USER = '<size nuser_jnt="2"/>'   # the joints' user words k3, eta (NablaEng
 
 
 def needs_user(p):
-    """Whether the object's soft joints carry user words (k3 or eta set): the model then needs SIZE_USER."""
-    return p.get("k3", 0.0) > 0 or p.get("eta", 0.0) > 0
+    """Whether the object's soft joints carry user words (k3 or eta set, or dent modes): the model then needs SIZE_USER."""
+    return p.get("k3", 0.0) > 0 or p.get("eta", 0.0) > 0 or (p.get("modes", 0) > 0 and "k0" in p)
 
 
 def _user(p):
@@ -119,21 +145,27 @@ def body_xml(kind, p, obj_solimp_attr=""):
 
 
 def _smooth(kind, p, z0, sa):
-    """The engine's planned layout: free root obj -> soft_m0 -> ... -> soft_m{K-1}, one slide each, the geom and the mass
-    on the last, so every contact on the object carries the K mode dofs (the engine will zero their axes and write
-    the mode shapes into the contact rows; here they are plain slides, for the cost)."""
+    """Free root obj -> soft_m0 -> ... -> soft_m{K-1}, one slide each (NablaEngine's dent layout: it zeroes their axes,
+    so they move nothing and their shapes enter the contact rows), the geom obj and the mass on the last body. The
+    slides carry the mode springs: m0 breathing (k0), m1..m5 the quadrupoles (k2), DK_SOFT_JOINT's user words (eta,
+    k3; implicit springs) and frictionloss floss."""
     att = _contact(p["mu"], sa)
+    mg = f' margin="{p["margin"]}"' if p.get("margin", 0) > 0 else ""
     if kind == "smoothball":
-        g = f'<geom name="obj" type="sphere" size="{p["radius"]}" mass="{p["mass"]:.6f}" {att} rgba="0.95 0.8 0.2 1"/>'
+        g = (f'<geom name="obj" type="sphere" size="{p["radius"]}" mass="{p["mass"]:.6f}" {att}{mg} '
+             f'rgba="0.95 0.8 0.2 1"/>')
     else:
-        g = (f'<geom name="obj" type="cylinder" size="{p["r_out"]} {p["height"] / 2}" mass="{p["mass"]:.6f}" {att} '
+        g = (f'<geom name="obj" type="cylinder" size="{p["r_out"]} {p["height"] / 2}" mass="{p["mass"]:.6f}" {att}{mg} '
              f'rgba="0.93 0.92 0.88 1"/>')
     K = int(p["modes"])
     if K == 0:
         return f'<body name="obj" pos="0 0 {z0}"><freejoint name="obj"/>{g}</body>', ""
-    tiny = '<inertial pos="0 0 0" mass="1e-5" diaginertia="1e-10 1e-10 1e-10"/>'
-    jnt = lambda i: (f'<joint name="soft_m{i}" type="slide" axis="0 0 1" stiffness="{p["k"]}" damping="{p["c"]}" '
-                     f'armature="{p["armature"]}" range="-0.002 0.002" limited="true"/>')
+    assert kind == "smoothball" and K == 6, "modes: the ball's 6 (breathing and the 5 quadrupoles) or none"
+    tiny = '<inertial pos="0 0 0" mass="1e-6" diaginertia="1e-12 1e-12 1e-12"/>'
+    k3 = p["k3"] if p["k3"] > 0 or p["eta"] > 0 else 1e-6     # (a soft dof: the engine's implicit spring)
+    jnt = lambda i: (f'<joint name="soft_m{i}" type="slide" axis="0 0 1" stiffness="{p["k0"] if i == 0 else p["k2"]}" '
+                     f'damping="{p["c"]}" armature="{p["armature"]}" frictionloss="{p["floss"]}" '
+                     f'range="-0.01 0.01" limited="true" user="{k3} {p["eta"]}"/>')
     inner = g
     for i in reversed(range(K)):
         inner = f'<body name="soft_m{i}">{"" if i == K - 1 else tiny}{jnt(i)}{inner}</body>'

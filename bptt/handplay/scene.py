@@ -462,6 +462,13 @@ def set_soft_object(xml, kind, p, obj_solimp=""):
             root.insert(0, sz)
         assert int(sz.get("nuser_jnt", "2")) == 2, "set_soft_object: the scene's nuser_jnt is not 2"
         sz.set("nuser_jnt", "2")
+    custom = soft_objects.custom_xml(kind, p)
+    if custom:                         # NablaEngine forest_engine.dent's numerics (modes, contact laws)
+        cu = root.find("custom")
+        if cu is None:
+            cu = ET.SubElement(root, "custom")
+        for el in ET.fromstring(f"<c>{custom}</c>"):
+            cu.append(el)
     if tendons:
         ten = root.find("tendon")
         if ten is None:
