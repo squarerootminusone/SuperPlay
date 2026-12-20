@@ -20,7 +20,7 @@ echo "job $SLURM_JOB_ID $(hostname) $(date +%T) code=$(cat $CODE/COMMIT)"
 UE="uenv --repo /iopsstor/scratch/cscs/wkim/.uenv-images run pytorch/v2.9.1:v2 --view=default --"
 run() {  # run GPU NAME FP64 command... (ENV=another env file: another code copy)
   local g=$1 n=$2 f=$3; shift 3
-  srun --overlap --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "source ${ENV:-$ENVF} && export DK_FP64=$f CUDA_VISIBLE_DEVICES=$g XLA_PYTHON_CLIENT_PREALLOCATE=false && cd \$HP_CODE && $* > $O/$n.log 2>&1;
+  srun --overlap --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "source ${ENV:-$ENVF} && export DK_FP64=$f CUDA_VISIBLE_DEVICES=$g XLA_PYTHON_CLIENT_PREALLOCATE=false && cd \$HP_CODE && { $*; } > $O/$n.log 2>&1;
     echo \"$n rc=\$? \$(date +%T)\"; grep '^{\"check\"' $O/$n.log | cut -c1-1500; grep -m3 -E 'Traceback|Error' $O/$n.log | cut -c1-300" < /dev/null
 }
 arms() {  # arms "LINES" (timing/nabla_runs.sh)
