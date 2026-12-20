@@ -30,8 +30,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import g1check  # noqa: E402
 import g1goals as g1goals_tool  # noqa: E402
-import physical_analysis as pa  # noqa: E402
-from physical_analysis import sources  # noqa: E402
 from handplay import bimanual, g1, g1goals as gg, scene, two_hand_objects as tho  # noqa: E402
 
 DT = 0.02
@@ -294,6 +292,7 @@ def own_zone_goal(reach, side, z=0.15):
 
 
 def obj_glb(mk, ghost=False):
+    import physical_analysis as pa
     """The episode's own geoms: the object (and its ghost at the goal) from model mk."""
     ob = pa.Builder()
     ob.add_body("obj")
@@ -330,6 +329,8 @@ def zone_tiles(reach, z=0.15):
 
 
 def main():
+    import physical_analysis as pa                    # (here: tools/g1envcheck.py imports the plans without it)
+    from physical_analysis import sources
     ap = argparse.ArgumentParser()
     ap.add_argument("--reach", required=True)
     ap.add_argument("--out", required=True)

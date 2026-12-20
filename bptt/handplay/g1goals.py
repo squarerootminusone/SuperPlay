@@ -158,11 +158,33 @@ def rodrigues(axis, ang):
     return np.eye(3) + s * K + (1 - c) * (K @ K)
 
 
+def shape(P, k, capsule=True):
+    """Object k's collision shape for drop(): handle (a capsule or cylinder along x, or a box), head box and centre."""
+    return dict(cyl=bool(P["cyl"][k]), r=float(P["cyl_size"][k][0]), hl=float(P["cyl_size"][k][1]),
+                box=np.asarray(P["box"][k], float), head=np.asarray(P["head"][k], float), head_x=float(P["head_x"][k]),
+                head_on=bool(P["head_on"][k]), capsule=capsule)
+
+
+def drop(g, R):
+    """(...,) how far below its centre an object of shape g (shape()) reaches, turned by R (..., 3, 3) (as
+    handplay.env.HandPlay.clear_table)."""
+    up = R[..., 2, :]                                   # the world's vertical in the object's axes
+    along = np.abs(up[..., 0])
+    if g["cyl"]:
+        d = along * g["hl"] + g["r"] * (1.0 if g["capsule"] else np.sqrt(np.maximum(1.0 - along ** 2, 0.0)))
+    else:
+        d = np.sum(np.abs(up) * g["box"], -1)
+    if g["head_on"]:
+        d = np.maximum(d, np.sum(np.abs(up) * g["head"], -1) - up[..., 0] * g["head_x"])
+    return d
+
+
 def chain(reach, kind, size, start_pos, start_R, n, rng, p_cross=0.0, delta_m=0.1, delta_deg=90.0, draws=GOAL_DRAWS,
-          zone_w=None):
+          zone_w=None, table=None, clear=0.005):
     """One chain of n goals (numpy, one object): positions (n, 3), rotations (n, 3, 3), each goal's zone (n,), whether
     it was a cross-zone draw (n,), whether the hands can hold it (n,; False where no candidate could be held and the
-    first candidate was kept)."""
+    first candidate was kept). table: the object's shape() for goals that clear the table top by `clear` (m) (None: no
+    such test)."""
     pos, R = np.asarray(start_pos, float), np.asarray(start_R, float)
     lo, hi = np.array(VOL_LO), np.array(VOL_HI)
     name = tho.KINDS[kind]
@@ -195,6 +217,8 @@ def chain(reach, kind, size, start_pos, start_R, n, rng, p_cross=0.0, delta_m=0.
             ang = rng.uniform(-np.radians(delta_deg), np.radians(delta_deg), size=len(dp))
             cR = rodrigues(ax, ang) @ R
         ok = holdable(reach, np.full(len(cp), kind), cp, cR, np.broadcast_to(size, (len(cp), 3)))
+        if table is not None:
+            ok = ok & (cp[:, 2] - drop(table, cR) >= clear)
         w = ok * zw[reach.zone(cp)]
         j = int(rng.choice(len(cp), p=w / w.sum())) if w.sum() > 0 else 0
         pos, R = cp[j], cR[j]

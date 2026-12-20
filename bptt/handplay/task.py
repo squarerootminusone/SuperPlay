@@ -38,6 +38,15 @@ class HandplayConfig(BenchConfig):
                     "per-world parameters, so task.sizes, need pyramidal)", choices=("elliptic", "pyramidal"),
                     bitwise=True)
     size_obs: bool = opt(True, "with sizes: the policy and the critic see the box's half extents", bitwise=True)
+    robot: str = opt("", "g1: the Unitree G1's upper body with a Sharpa hand on each wrist (pelvis fixed, waist locked) at "
+                     "a 0.3 x 1 m table, with two-hand objects (balls, big boxes, tools) and goal chains that need both "
+                     "hands (handplay.g1play; '': the arm task.arm and one hand)", choices=("", "g1"), bitwise=True)
+    g1_bank: str = opt("g1_bank_v1.npz", "robot=g1: the start poses and goal chains per pool object (tools/g1bank.py), "
+                       "a file in handplay/data", bitwise=True)
+    g1_kinds: str = opt("ball,bigbox,tool", "robot=g1: the object kinds in play (two_hand_objects.KINDS; the bank's "
+                        "objects of other kinds are left out)", bitwise=True)
+    g1_hands: str = opt("both", "robot=g1: both hands, or left: the right arm parked behind the table's near edge with "
+                        "its hand still (its actions do nothing)", choices=("both", "left"), bitwise=True)
     objects: str = opt("", "p2p: Play2Perfect's procedural handle-and-head objects in place of the cube, one per world "
                        "(world i gets pool object (i + offset) % N; needs cone=pyramidal; reward and success on "
                        "Play2Perfect's fixed-size keypoints; the policy sees its object scale and scaled keypoints)",
@@ -811,9 +820,9 @@ class HandplayTask(BenchTask):
 
     def make_task(self):
         if self._task is None:
-            from .env import HandPlay, HandTask
+            from .env import HandTask
             c = self.cfg
-            self._task = HandTask(HandPlay(c), integrator=c.integrator or None, refine=c.refine or None,
+            self._task = HandTask(spec_class(c)(c), integrator=c.integrator or None, refine=c.refine or None,
                                   iterations=c.iterations or None)
         return self._task
 
@@ -839,9 +848,9 @@ class HandplayTask(BenchTask):
 
     def make_env(self, lib=None, eval_mode=False):
         if eval_mode and self.cfg.play_timestep > 0:      # task.play_timestep: the playing environment's own step
-            from .env import HandPlay, HandTask
+            from .env import HandTask
             c = dataclasses.replace(self.cfg, timestep=self.cfg.play_timestep)
-            return HandEnv(HandTask(HandPlay(c), integrator=c.integrator or None, refine=c.refine or None,
+            return HandEnv(HandTask(spec_class(c)(c), integrator=c.integrator or None, refine=c.refine or None,
                                     iterations=c.iterations or None), c)
         return HandEnv(self.make_task(), self.cfg)
 
@@ -855,6 +864,15 @@ class HandplayTask(BenchTask):
                 "the MuJoCo evaluator carries neither the LSTM's memory, delays nor task.act_hist / obs_lag")
             return MujocoEvaluator(self, env, protocol, ctx["actor_spec"])
         return EngineEvaluator(self, env, protocol, ctx["actor_spec"])
+
+
+def spec_class(cfg):
+    """The task's Spec: HandPlay (task.arm and one hand) or G1Play (task.robot=g1)."""
+    if cfg.robot == "g1":
+        from .g1play import G1Play
+        return G1Play
+    from .env import HandPlay
+    return HandPlay
 
 
 def install_value_grad(w):
@@ -931,15 +949,17 @@ def _pool_rows(m, pool):
 FORCE_BIN, FORCE_NBIN = 0.25, 1200                 # the evaluators' contact-force histogram: 0.25 N bins up to 300 N
 
 
-def _hand_tool_pairs(tk):
-    """(npair + 1,) 1 for the contact pairs between the object and the hand (the palm body and every body below it),
-    0 for the rest and the empty slot; None when the model has no left_hand_C_MC body (no force statistics)."""
+def _hand_tool_pairs(tk, roots=None):
+    """(npair + 1,) 1 for the contact pairs between the object and the hand (the palm body and every body below it;
+    the hands of the spec's hand_roots, or of roots), 0 for the rest and the empty slot; None when the model has no
+    such body (no force statistics)."""
     from nablaengine.envs.dmc import _pair_bodies
     m = tk.original
     names = [m.body(i).name for i in range(m.nbody)]
-    if "left_hand_C_MC" not in names:
+    roots = tk.spec.hand_roots() if roots is None else roots
+    if any(r not in names for r in roots):
         return None
-    hand = {names.index("left_hand_C_MC")}
+    hand = {names.index(r) for r in roots}
     for b in range(m.nbody):                           # bodies come after their parents
         if int(m.body_parentid[b]) in hand:
             hand.add(b)
@@ -970,6 +990,15 @@ class _ForceTap:
     def __exit__(self, *exc):
         if self.HP is not None:
             self.tk.tip_contacts = self.orig
+
+    def side_forces(self, HS):
+        """(B, k) the summed normal force (N) on the object of each of the k hands whose pairs HS (k, npair + 1) marks,
+        at the step's last substep."""
+        import jax.numpy as jnp
+        con = self.box["con"]
+        pair = jnp.where(con["pair"] >= 0, con["pair"], HS.shape[1] - 1)
+        fn = jnp.where(con["valid"], jnp.maximum(con["force_normal"], 0.0), 0.0)
+        return jnp.einsum("bc,kbc->bk", fn, HS[:, pair])
 
     def add(self, hist, live):
         """hist (FORCE_NBIN,) plus one count per live world whose hand touches the object, at its force's bin."""
@@ -1223,6 +1252,9 @@ class ChainEvaluator:
         arm_d, hand_d = _joint_groups(tk)              # mean |joint speed| per arm joint and over the hand, while live
         na = len(arm_d)
         self.has_force = tap.HP is not None
+        roots = sp.hand_roots()                        # two hands: live steps with the left only, the right only, both on
+        HS = (np.stack([_hand_tool_pairs(tk, (r,)) for r in roots]) if len(roots) == 2 else None)   # the object
+        self.two = HS is not None
 
         @jax.jit
         def run(actor, key):
@@ -1232,25 +1264,33 @@ class ChainEvaluator:
                 s = set_aux(s, {**s.ts.aux, "tol": jnp.full((n,), tol / 1.5), "clk": jnp.full((n,), -1e9)})
                 if sp.goal_bank is not None:           # the chains kept for scoring
                     a = {**s.ts.aux, "gseed": -1.0 - jnp.arange(n, dtype=jnp.float32) % 512}
-                    g0, R0 = sp.bank_goal(a["gseed"], jnp.zeros(n))
-                    s = set_aux(s, with_goal(a, sp.clear_table(tk, a, g0, R0), R0))
+                    if hasattr(sp, "bank_start"):      # G1: the object at the chain's own start as well
+                        s = sp.bank_start(tk, s, a)
+                    else:
+                        g0, R0 = sp.bank_goal(a["gseed"], jnp.zeros(n))
+                        s = set_aux(s, with_goal(a, sp.clear_table(tk, a, g0, R0), R0))
             else:
                 s = set_aux(s, with_goal(s.ts.aux, lo + (hi - lo) * jax.random.uniform(k1, (n, 3)),
                                          quat_mat(jax.random.normal(k2, (n, 4)))))
             z = jnp.zeros(n)
-            c0 = (s, key, z, z, z, jnp.zeros(n, bool), z - 1.0, z, jnp.int32(0), jnp.zeros(FORCE_NBIN), jnp.zeros(na + 2))
+            c0 = (s, key, z, z, z, jnp.zeros(n, bool), z - 1.0, z, jnp.int32(0), jnp.zeros(FORCE_NBIN), jnp.zeros(na + 2),
+                  jnp.zeros(3))
 
             def cond(c):
                 return (c[8] < cap) & ~jnp.all(c[5])
 
             def body(c):
-                s, key, goals, near, timer, done, t1, length, i, hist, mot = c
+                s, key, goals, near, timer, done, t1, length, i, hist, mot, touch = c
                 o, g = env.policy_obs(s)
                 s2 = env.batch_step(s, act(actor, o, g))
                 live = ~done
                 hist = tap.add(hist, live)
                 v, lf = jnp.abs(s2.ts.qvel), live.astype(jnp.float32)
                 mot = mot + jnp.concatenate([lf @ v[:, arm_d], (lf @ jnp.mean(v[:, hand_d], 1))[None], jnp.sum(lf)[None]])
+                if HS is not None:                     # the object touched by the left hand only, the right only, both
+                    on = tap.side_forces(jnp.asarray(HS)) > 0                      # (B, 2)
+                    touch = touch + jnp.stack([lf @ (on[:, 0] & ~on[:, 1]), lf @ (on[:, 1] & ~on[:, 0]),
+                                               lf @ (on[:, 0] & on[:, 1])])
                 if chained:
                     a = s2.ts.aux
                     goals = jnp.where(live, a["goals"], goals)
@@ -1258,7 +1298,7 @@ class ChainEvaluator:
                     t1 = jnp.where((t1 < 0) & hit, (i + 1) * dt, t1)
                     end = live & (env.terminated(s2) | (a["since"] >= T) | (goals >= K))
                     length = jnp.where(live, (i + 1) * dt, length)
-                    return (s2, key, goals, near, a["since"], done | end, t1, length, i + 1, hist, mot)
+                    return (s2, key, goals, near, a["since"], done | end, t1, length, i + 1, hist, mot, touch)
                 F = tk.frames(s2.ts)
                 _, dmax, _, _ = sp.errors(tk, s2.ts, F)
                 near = near + (dmax <= tol)
@@ -1277,13 +1317,14 @@ class ChainEvaluator:
                                            jnp.where(hit[:, None, None], nR, Rp)))
                 end = live & (env.terminated(s2) | (timer >= T) | (goals >= K))
                 length = jnp.where(live, (i + 1) * dt, length)
-                return (s2, key, goals, near, timer, done | end, t1, length, i + 1, hist, mot)
+                return (s2, key, goals, near, timer, done | end, t1, length, i + 1, hist, mot, touch)
 
             with tap:
-                s, _, goals, _, _, done, t1, length, i, hist, mot = jax.lax.while_loop(cond, body, c0)
+                s, _, goals, _, _, done, t1, length, i, hist, mot, touch = jax.lax.while_loop(cond, body, c0)
             a = s.ts.aux
             return dict(goals=goals, ended=done.astype(jnp.float32), t_first=t1, length=length,
-                        lifted=a["lifted"], steps=i, force_hist=hist, motion=mot, **({"oid": a["oid"]} if "oid" in a else {}))
+                        lifted=a["lifted"], steps=i, force_hist=hist, motion=mot, **({"oid": a["oid"]} if "oid" in a else {}),
+                        **({"touch": touch, "gseed": a["gseed"]} if HS is not None else {}))
         self.fn = run
 
     def evaluate(self, actor):
@@ -1291,6 +1332,7 @@ class ChainEvaluator:
         m = {k: np.asarray(v) for k, v in jax.device_get(self.fn(actor, self.key)).items()}
         hist = m.pop("force_hist")
         mot = m.pop("motion")
+        touch = m.pop("touch", None)
         g = m["goals"]
         f = lambda x: float(np.mean(x))
         out = {"goals_per_episode": f(g), "goals_median": float(np.median(g)), "goals_max": float(np.max(g)),
@@ -1306,4 +1348,9 @@ class ChainEvaluator:
             for k, t in enumerate(p2p_objects.TYPES):
                 if (typ == k).any():
                     out[f"goals_{t}"] = f(g[typ == k])
+        if touch is not None:                          # two hands: per object kind, handovers reached, hands on the object
+            sp = self.env.task.spec
+            live = max(float(mot[-1]), 1.0)
+            out.update(touch_left_only=float(touch[0]) / live, touch_right_only=float(touch[1]) / live,
+                       touch_both=float(touch[2]) / live, **sp.eval_rows(m))
         return out

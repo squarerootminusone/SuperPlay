@@ -203,6 +203,14 @@ class HandPlay(Spec):
         """The same scene with visual meshes (the Sharpa's and the arm's), for drawing only."""
         return self._servo(self._table(scene.compose(**self.compose_kw, visual=True)))
 
+    def arm_joints(self):
+        """The arm's joint names in servo order (HandTask._arm_consts)."""
+        return scene.ARM_JOINTS
+
+    def hand_roots(self):
+        """The hands' root bodies: the finger chains end there (HandTask.finger_servos, hand_force)."""
+        return ("left_hand_C_MC",)
+
     def arm_d(self):
         """task.arm_d as seven numbers, None where empty."""
         v = [float(x) for x in self.cfg.arm_d.split(",")] if self.cfg.arm_d else None
@@ -765,6 +773,10 @@ class HandPlay(Spec):
         k = jnp.clip(k.astype(jnp.int32), 0, pos.shape[1] - 1)
         return jnp.asarray(pos)[i, k], quat_mat(jnp.asarray(quat)[i, k])
 
+    def _bank(self, a, k):
+        """Goal k of the world's bank chain (aux a): position (B, 3), rotation (B, 3, 3)."""
+        return self.bank_goal(a["gseed"], k)
+
     def _clear_margin(self):
         """The clearance clear_table keeps: p2p_goal_clear; with a goal bank and goal_clear, 0 (the bank's goals skip
         _pick_goal's table test); None: no raising."""
@@ -859,7 +871,7 @@ class HandPlay(Spec):
             gpos = jnp.where(hit[:, None], jnp.clip(a["goal_pos"] + dp, lo, hi), a["goal_pos"])
             Rg = jnp.where(hit[:, None, None], mm(rodrigues(ax / norm(ax)[:, None], ang), Rp), Rp)
         if self.goal_bank is not None:
-            bpos, bR = self.bank_goal(a["gseed"], goals)
+            bpos, bR = self._bank(a, goals)
             gpos, Rg = jnp.where(hit[:, None], bpos, a["goal_pos"]), jnp.where(hit[:, None, None], bR, Rp)
         if self._clear_margin() is not None:
             gpos = jnp.where(hit[:, None], self.clear_table(env, a, gpos, Rg), gpos)
@@ -1026,11 +1038,7 @@ class HandPlay(Spec):
         """task.reward_kp = sphere6 / sphere12: mean distance of keypoints at +-r on the tool's three axes (and, for
         sphere12, the same at r / 2) to their goal places; r is half the handle's length (pool objects) or cfg.half."""
         p, R = self.obj_pose(env, F)
-        pool = self.consts(env)["pool"]
-        if pool is not None:
-            r = 0.5 * 0.04 * jnp.asarray(pool["scale"])[jax.lax.stop_gradient(s.aux["oid"]).astype(jnp.int32), 0]
-        else:
-            r = jnp.full(p.shape[:1], self.cfg.half, F32)
+        r = self._kp_radius(env, s, p)
         K = np.concatenate([np.eye(3), -np.eye(3)]).astype(np.float32)
         if self.cfg.reward_kp == "sphere12":
             K = np.concatenate([K, 0.5 * K])
@@ -1038,6 +1046,22 @@ class HandPlay(Spec):
         Rg = s.aux["goal_R"].reshape(-1, 3, 3)
         d = (p - s.aux["goal_pos"])[:, None, :] + mv(R[:, None], k) - mv(Rg[:, None], k)
         return jnp.mean(norm(d), -1)
+
+    def _reach_dist(self, env, s2, F, op):
+        """reward=levels: the reach term's distance (m), the mean over the five fingertips and the palm (task.reach_to)."""
+        palm = F.site_xpos(self.consts(env)["L"]["palm_site"])
+        if self.cfg.reach_to == "surface":             # fingertip capsules' and the palm point's gap to the surface
+            return (jnp.sum(self.tip_gaps(env, s2, F), -1) + self.surface_dist(env, s2, F, palm[:, None, :])[:, 0]) / 6.0
+        d_tips = norm(self.tips(env, F) - op[:, None, :])
+        return (jnp.sum(d_tips, -1) + norm(palm - op)) / 6.0
+
+    def _kp_radius(self, env, s, p):
+        """(B,) the radius of the reward's keypoint spheres (reward_kp = sphere*): half the handle's length (pool
+        objects) or cfg.half."""
+        pool = self.consts(env)["pool"]
+        if pool is not None:
+            return 0.5 * 0.04 * jnp.asarray(pool["scale"])[jax.lax.stop_gradient(s.aux["oid"]).astype(jnp.int32), 0]
+        return jnp.full(p.shape[:1], self.cfg.half, F32)
 
     def _near_curve(self, d):
         """task.near = curve at the mean keypoint distance d (m): ln(near_from / d) / ln(near_from / near_full) to the power
@@ -1053,12 +1077,7 @@ class HandPlay(Spec):
             return self._reward_p2p(env, s2, s, F)
         cfg, c = self.cfg, self.consts(env)
         op, _ = self.obj_pose(env, F)
-        palm = F.site_xpos(c["L"]["palm_site"])
-        if cfg.reach_to == "surface":                  # fingertip capsules' and the palm point's gap to the surface
-            d_reach = (jnp.sum(self.tip_gaps(env, s2, F), -1) + self.surface_dist(env, s2, F, palm[:, None, :])[:, 0]) / 6.0
-        else:
-            d_tips = norm(self.tips(env, F) - op[:, None, :])
-            d_reach = (jnp.sum(d_tips, -1) + norm(palm - op)) / 6.0
+        d_reach = self._reach_dist(env, s2, F, op)
         sg_ = s2
         if cfg.goals in ("p2p", "socket"):             # the goal in force during the step: s2 may hold the next one
             sg_ = s2._replace(aux={**s2.aux, **{k: s.aux[k] for k in ("goal_pos", "goal_R", "goal_kp")}})
@@ -1221,9 +1240,10 @@ class HandTask(EngineTask):
             names = [m.body(i).name for i in range(m.nbody)]
             fing = (np.asarray(c["dscale"]) > 0) & ~np.isin(np.arange(self.nu), c["L"]["base_act"])
             fof = np.full(self.nu, -1)
+            roots = set(self.spec.hand_roots())
             for fi, t0 in enumerate(c["L"]["tip_bodies"]):
                 bs, b = set(), int(t0)
-                while b > 0 and names[b] != "left_hand_C_MC":
+                while b > 0 and names[b] not in roots:
                     bs.add(b); b = int(m.body_parentid[b])
                 for i in np.nonzero(fing)[0]:
                     if int(m.jnt_bodyid[m.actuator_trnid[i, 0]]) in bs:
@@ -1267,7 +1287,7 @@ class HandTask(EngineTask):
         if getattr(self, "_ac", None) is None:
             import mujoco
             m, c = self.original, self.spec.consts(self)
-            J = [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n) for n in scene.ARM_JOINTS]
+            J = [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n) for n in self.spec.arm_joints()]
             act = np.asarray(c["L"]["base_act"])
             assert [int(m.actuator_trnid[a, 0]) for a in act] == J, "the arm's servos in joint order"
             kp, kd = self.spec.arm_gains()
@@ -1457,7 +1477,7 @@ class HandTask(EngineTask):
             from nablaengine.envs.dmc import _pair_bodies
             m = self.original
             names = [m.body(i).name for i in range(m.nbody)]
-            hand = {names.index("left_hand_C_MC")}
+            hand = {names.index(r) for r in self.spec.hand_roots()}
             for b in range(m.nbody):                   # bodies come after their parents
                 if int(m.body_parentid[b]) in hand:
                     hand.add(b)
