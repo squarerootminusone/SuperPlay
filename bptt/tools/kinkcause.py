@@ -85,11 +85,21 @@ def variant(name):
         elif part == "pri":                 # the tool's own solref/solimp in its contacts (priority 1), as task.obj_solimp sets
             for g in og:
                 m.geom_priority[g] = 1
-        elif part.startswith("si"):         # siD0_W: priority 1 and solimp (D0, 0.95, W mm, 0.5, 2), the force ramping in
-            a_, w_ = part[2:].split("_")    # over the first W mm of penetration (D0 written 0p1 for 0.1)
+        elif part == "mix":                 # priority 1 with the hand-tool pairs' own mixed solref/solimp (the default's)
             for g in og:
                 m.geom_priority[g] = 1
-                m.geom_solimp[g] = [float(a_.replace("p", ".")), 0.95, float(w_) * 1e-3, 0.5, 2.0]
+                m.geom_solref[g] = [0.0125, 1.0]
+                m.geom_solimp[g] = [0.7, 0.97, 0.00055, 0.5, 2.0]
+        elif part.startswith("si") or part.startswith("msi"):
+            # siD0_W: priority 1 and solimp (D0, 0.95, W mm, 0.5, 2), the force ramping in over the first W mm of
+            # penetration (D0 written 0p1 for 0.1); msiD0_W: the same keeping the default pairs' solref 0.0125 and dmax 0.97
+            mixed = part.startswith("msi")
+            a_, w_ = part[3 if mixed else 2:].split("_")
+            for g in og:
+                m.geom_priority[g] = 1
+                m.geom_solimp[g] = [float(a_.replace("p", ".")), 0.97 if mixed else 0.95, float(w_) * 1e-3, 0.5, 2.0]
+                if mixed:
+                    m.geom_solref[g] = [0.0125, 1.0]
         elif part == "conv":
             m.opt.iterations, m.opt.tolerance = 300, 1e-12
         else:
