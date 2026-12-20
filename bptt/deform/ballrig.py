@@ -49,7 +49,7 @@ class Rig:
             return out
         return g
 
-    def press(self, dirs, deltas_list, field=0):
+    def press(self, dirs, deltas_list, field=0, finger_normals=False, held=False):
         """Solve each deltas setting; returns per setting: finger forces (N), patch radii (m), max outward normal
         displacement on `field` random surface points (m, the bulge; 0 = skipped), translation w."""
         dirs = [np.asarray(e, float) / np.linalg.norm(e) for e in dirs]
@@ -57,12 +57,18 @@ class Rig:
         cand, Cc, A = self.solve(None, self.finger_gap(dirs, dmax))
         P = self.R * self.X[cand]
         own = np.argmin(np.stack([np.linalg.norm(P - (self.R + self.rf) * e, axis=1) for e in dirs]), 0)
+        if finger_normals:
+            # the gap's change under a rigid shift w is u . w, u the unit vector from the fingertip centre to the point
+            # (exact to first order; the ball normal alone misses the tangential term of a curved indenter), and the
+            # forces act along the same directions (virtual work)
+            cen = np.array([(self.R + self.rf - d) * e for e, d in zip(dirs, dmax)])[own]
+            A = (cen - P) / np.linalg.norm(cen - P, axis=1)[:, None]
         out = []
         rng = np.random.default_rng(0)
         fld = rng.choice(self.n, field, replace=False) if field else None
         for deltas in deltas_list:
             g0 = self.finger_gap(dirs, deltas)(P)
-            f, w, _ = lcp(Cc, g0, A, reg=1e-9)
+            f, w, _ = lcp(Cc, g0, None if held else A, reg=1e-9)
             F = np.array([f[own == k].sum() for k in range(len(dirs))])
             rad = []
             for k, e in enumerate(dirs):
@@ -87,7 +93,7 @@ class Rig:
             res.append(f[top].sum())
         return np.array(res)
 
-    def stiffness(self, dirs, delta0, eps=0.05e-3):
+    def stiffness(self, dirs, delta0, eps=0.05e-3, finger_normals=False, held=False):
         """Finger stiffness matrix dF_i / d delta_j at all fingers pressed delta0 (central differences)."""
         k = len(dirs)
         sets = []
@@ -96,7 +102,7 @@ class Rig:
                 d = np.full(k, delta0)
                 d[j] += s * eps
                 sets.append(d)
-        out = self.press(dirs, sets)
+        out = self.press(dirs, sets, finger_normals=finger_normals, held=held)
         K = np.zeros((k, k))
         for j in range(k):
             K[:, j] = (out[2 * j]["F"] - out[2 * j + 1]["F"]) / (2 * eps)

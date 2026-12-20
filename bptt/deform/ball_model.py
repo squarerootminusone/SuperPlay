@@ -62,6 +62,37 @@ class BallModel:
         self.laws[key] = (F, a)
         return F, a
 
+    def press_free(self, dirs, deltas, laws, rf=0.0075):
+        """Quasi-static, the ball floating (as the FE rig): fingertip spheres of radius rf whose centres sit at
+        (R + rf - delta_i) e_i, the ball's translation t and modes q in equilibrium. Normals follow the line of centres
+        (as the engine's sphere-sphere contact), so a sideways shift turns them. Newton with a numerical Jacobian.
+        Returns forces, local depths, q, t, normals."""
+        E = np.array([np.asarray(e, float) / np.linalg.norm(e) for e in dirs])
+        cen = (R + rf - np.asarray(deltas, float))[:, None] * E
+
+        def state(x):
+            q, t = x[:6], x[6:]
+            v = cen - t
+            dist = np.linalg.norm(v, axis=1)
+            n = v / dist[:, None]
+            dl = R + rf - dist + modes_at(n).T @ q
+            f = np.array([law(z) for law, z in zip(laws, dl)])
+            return np.concatenate([self.kappa * q + modes_at(n) @ f, n.T @ f]), f, dl, n
+
+        x = np.zeros(9)
+        for _ in range(60):
+            r = state(x)[0]
+            J = np.zeros((9, 9))
+            for k in range(9):
+                e = np.zeros(9); e[k] = 1e-9
+                J[:, k] = (state(x + e)[0] - state(x - e)[0]) / 2e-9
+            dx = np.linalg.lstsq(J, -r, rcond=1e-12)[0]
+            x = x + dx
+            if np.max(np.abs(dx)) < 1e-14:
+                break
+        _, f, dl, n = state(x)
+        return f, dl, x[:6], x[6:], n
+
     def press(self, dirs, rigid_depths, laws):
         """Quasi-static: contacts along unit dirs with rigid penetrations (m) and force laws f(delta) -> N. Returns forces,
         local depths and mode amplitudes. Equilibrium of the ball's translation is the caller's (symmetric presses)."""

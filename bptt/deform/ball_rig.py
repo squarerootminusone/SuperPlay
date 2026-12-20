@@ -44,8 +44,13 @@ class Ball:
         self.beta = np.sqrt(self.k_air / (P0 * self.V0))           # dV / V0 per unit q0 (modal units)
         self.a, self.p = plate
 
+    linear_air = False
+
     def air(self, q0):
-        """Generalised force of the air on the breathing mode (outward positive): p0 V0 beta (1/(1 + s) - 1), s = beta q0."""
+        """Generalised force of the air on the breathing mode (outward positive): p0 V0 beta (1/(1 + s) - 1), s = beta q0
+        (linear_air: -k_air q0, what the engine holds as part of the breathing stiffness)."""
+        if self.linear_air:
+            return -self.k_air * q0
         s = self.beta * q0
         return P0 * self.V0 * self.beta * (1 / max(1 + s, 0.05) - 1)
 
@@ -90,7 +95,7 @@ def run(ball, prm, v, peak_mm, h=None, n_up=True):
             Q = -(P @ f) + np.array([air_scale * ball.air(q[0]), 0.0])
             res = Q - spring - cv * (q - qp) / h
             J = -(P * df[None, :]) @ P.T - np.diag(kap + 3 * k3v * q ** 2 + cv / h)
-            J[0, 0] += -air_scale * P0 * ball.V0 * ball.beta ** 2 / max(1 + ball.beta * q[0], 0.05) ** 2
+            J[0, 0] += -ball.k_air if ball.linear_air else -air_scale * P0 * ball.V0 * ball.beta ** 2 / max(1 + ball.beta * q[0], 0.05) ** 2
             lim = floss + eta * np.abs(spring)
             dlim = eta * np.sign(spring) * (kap + 3 * k3v * q ** 2)
             return res, J, lim, dlim
@@ -163,9 +168,15 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--fit", action="store_true")
     ap.add_argument("--out", default="deform/out/ball_rig_fit.json")
+    ap.add_argument("--linear_air", action="store_true")
+    ap.add_argument("--start", default="", help="json of a previous fit to start from")
     a = ap.parse_args()
     ball = Ball()
+    ball.linear_air = a.linear_air
     x0 = np.log([5e-3, 0.8, 1800.0, 0.27])
+    if a.start:
+        pr = json.loads(Path(a.start).read_text())["params"]
+        x0 = np.log([pr["d1"], pr["qx"], pr["c0"], pr["eta"]])
     if a.fit:
         r = minimize(objective, x0, args=(ball,), method="Nelder-Mead", options=dict(maxiter=300, xatol=1e-3, fatol=1e-6))
         x0 = r.x
