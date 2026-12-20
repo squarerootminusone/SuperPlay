@@ -5,7 +5,8 @@
 #SBATCH --cpus-per-task=288
 #SBATCH --output=/iopsstor/scratch/cscs/paulmist/p2p-xspeed-20261220/logs/%x-%j.out
 # Speed ideas from XMimic / XSoma on the P2P default (bptt/notes/xmimic_speed_memo_20261220.md), one node, 1,024 worlds.
-# Engine: NablaEngine feat/xmimic-speed (ENGINE, its kernel cache ENGCACHE) with env-m18.sh's speed switches; learner
+# Engine: NablaEngine feat/xmimic-speed (ENGINE, its kernel cache ENGCACHE) with env-m18.sh's speed switches (ENVF: another
+# env file of bptt/clariden, e.g. env-m18d.sh); learner
 # NablaPO-mem (env-m18.sh's). Phases run one after another; each file is bptt/clariden/xspeed/<phase>.txt:
 #   bit*   lines "<gpu> <name> [VAR=VALUE ...]": tools/bitcheck.py per line (chains per <gpu> token in parallel, in order
 #          within one), then every result compared with the phase's first line
@@ -28,7 +29,7 @@ ls -l $ROOT/xmdev/libxmdev.so
 UE="uenv --repo /iopsstor/scratch/cscs/wkim/.uenv-images run pytorch/v2.9.1:v2 --view=default --"
 NSYS=/iopsstor/scratch/cscs/paulmist/nsight/ext/opt/nvidia/nsight-systems/2026.3.2/target-linux-sbsa-armv8/nsys
 srun --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "
-  source $C/bptt/clariden/env-m18.sh && export DK_FP64=0 XLA_PYTHON_CLIENT_PREALLOCATE=false
+  source $C/bptt/clariden/${ENVF:-env-m18.sh} && export DK_FP64=0 XLA_PYTHON_CLIENT_PREALLOCATE=false
   export HP_ENGINE=$ENGINE DK_CACHE_DIR=${ENGCACHE:?} JAX_COMPILATION_CACHE_DIR=$ROOT/cache/jax NABLAPO_JAX_CACHE=$ROOT/cache/jax
   export PYTHONPATH=$R2/NablaPO-mem/src:\$HP_ENGINE/src:\$HP_CODE
   cd \$HP_CODE && head -1 \$HP_ENGINE/ENGINE_COMMIT && env | grep -E '^DK_' | sort | tr '\n' ' '; echo

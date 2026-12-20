@@ -1,0 +1,7 @@
+# Reference runs of the P2P default on its new engine settings (env-m18d.sh: contacts in a fixed order, box pairs in the
+# batched collision kernel), 1 h, 1,024 worlds, seeds 0 and 1: GPUs 0-1 the default (p2p_tools.toml, noisy), GPUs 2-3
+# clean (p2p_tools_clean.toml's settings as overrides, as nolift10h.txt).
+0 ref_noisy_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0 bench 60
+1 ref_noisy_s1 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=1 bench 60
+2 ref_clean_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.delay_act=0|task.delay_obs=0|task.delay_obj=0|task.noise_obj_pos=0.0|task.noise_obj_rot=0.0|task.push_force=0.0|task.push_torque=0.0|task.act_hist=0|run.seed=0 bench 60
+3 ref_clean_s1 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.delay_act=0|task.delay_obs=0|task.delay_obj=0|task.noise_obj_pos=0.0|task.noise_obj_rot=0.0|task.push_force=0.0|task.push_torque=0.0|task.act_hist=0|run.seed=1 bench 60

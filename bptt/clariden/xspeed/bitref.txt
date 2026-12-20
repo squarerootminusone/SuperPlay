@@ -1,0 +1,5 @@
+# Before the reference runs: the new default (env-m18d.sh = env-m18.sh + DK_DEFER_BOX=1 on m18 bbb7741) against the
+# build validated on 20 Dec (feat/xmimic-speed 6d6d32e with DK_DEFER_BOX=1, bitwise equal to the sorted fused forward and
+# run through the parity chain). Expected: bitwise equal.
+0 m18d XLA_FLAGS=--xla_gpu_deterministic_ops=true
+1 ne6d6 XLA_FLAGS=--xla_gpu_deterministic_ops=true PYTHONPATH=/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/NablaPO-mem/src:/iopsstor/scratch/cscs/paulmist/p2p-xspeed-20261220/engines/ne-6d6d32e/src:. DK_CACHE_DIR=/iopsstor/scratch/cscs/paulmist/p2p-xspeed-20261220/cache/dk-6d6d32e
