@@ -20,7 +20,7 @@ import math
 
 import numpy as np
 
-SOFT = ("tproll", "stressball", "spatula")
+SOFT = ("tproll", "stressball", "spatula", "smoothball", "smoothroll")
 # eta (roll, ball): friction loss proportional to each soft joint's spring force, frictionloss = floss + eta k |q|: a
 # Coulomb slider pressed by the spring itself (a wedge damper), the rate-independent loss of foam and paper (loop
 # fraction 2 eta / (1 + eta)). Only tools/soft_squeeze.py applies it so far (it sets dof_frictionloss before each
@@ -42,6 +42,10 @@ DEFAULTS = {
     # swing > 0: each spoke also swings about two tangential hinges at its base (stiffness swing N m/rad, damping
     # swing_c, range +-swing_range rad), so the equator can bulge as the ball flattens: 36 bodies instead of 12
     # wooden spatula: handle half extents (x along the handle), mass; a rubber blade of n_blade hinged plates
+    # cost probes for the dent-plus-modes design (20 Dec): a smooth rigid sphere or cylinder plus `modes` slide dofs on
+    # light child bodies with no geoms (their contact coupling is engine work still to come; this prices the dofs)
+    "smoothball": dict(radius=0.02, mass=0.024, modes=6, k=500.0, c=0.4, armature=0.03, mu=1.0),
+    "smoothroll": dict(r_out=0.055, height=0.10, mass=0.13, modes=0, k=500.0, c=0.4, armature=0.03, mu=0.6),
     "spatula": dict(handle_x=0.11, handle_y=0.012, handle_z=0.004, mass=0.045, blade_x=0.035, blade_y=0.024,
                     blade_z=0.0025, blade_mass=0.012, n_blade=2, k_bend=0.4, c_bend=0.004, travel=0.6,
                     armature=0.0005, mu=0.5, mu_blade=1.0),
@@ -62,18 +66,18 @@ def params(kind, text=""):
 
 def rest_z(kind, p):
     """Height of the core's origin when the object rests on the table."""
-    if kind == "tproll":
+    if kind in ("tproll", "smoothroll"):
         return p["height"] / 2
-    if kind == "stressball":
+    if kind in ("stressball", "smoothball"):
         return p["radius"]
     return p["handle_z"]
 
 
 def half_sizes(kind, p):
     """(half x, half y, half z) of the object's bounding box at rest, for keypoints and workspace tests."""
-    if kind == "tproll":
+    if kind in ("tproll", "smoothroll"):
         return p["r_out"], p["r_out"], p["height"] / 2
-    if kind == "stressball":
+    if kind in ("stressball", "smoothball"):
         return (p["radius"],) * 3
     return p["handle_x"] + p["n_blade"] * p["blade_x"], max(p["handle_y"], p["blade_y"]), p["handle_z"]
 
@@ -109,7 +113,23 @@ def body_xml(kind, p, obj_solimp_attr=""):
         return _tproll(p, z0, obj_solimp_attr)
     if kind == "stressball":
         return _stressball(p, z0, obj_solimp_attr)
+    if kind in ("smoothball", "smoothroll"):
+        return _smooth(kind, p, z0, obj_solimp_attr)
     return _spatula(p, z0, obj_solimp_attr)
+
+
+def _smooth(kind, p, z0, sa):
+    att = _contact(p["mu"], sa)
+    if kind == "smoothball":
+        g = f'<geom name="obj" type="sphere" size="{p["radius"]}" mass="{p["mass"]:.6f}" {att} rgba="0.95 0.8 0.2 1"/>'
+    else:
+        g = (f'<geom name="obj" type="cylinder" size="{p["r_out"]} {p["height"] / 2}" mass="{p["mass"]:.6f}" {att} '
+             f'rgba="0.93 0.92 0.88 1"/>')
+    modes = "".join(f'<body name="soft_m{i}"><inertial pos="0 0 0" mass="1e-4" diaginertia="1e-9 1e-9 1e-9"/>'
+                    f'<joint name="soft_m{i}" type="slide" axis="0 0 1" stiffness="{p["k"]}" damping="{p["c"]}" '
+                    f'armature="{p["armature"]}" range="-0.01 0.01" limited="true"/></body>'
+                    for i in range(int(p["modes"])))
+    return f'<body name="obj" pos="0 0 {z0}"><freejoint name="obj"/>{g}{modes}</body>', ""
 
 
 def _tproll(p, z0, sa):
