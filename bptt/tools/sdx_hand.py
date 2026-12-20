@@ -80,6 +80,8 @@ def run(z, w, dt, opts):
         sp.integration_method = getattr(sdp.IntegrationMethod, opts["method"])
     sp.non_linear_solver.max_iter = opts.get("max_iter", HAND_SOLVER["max_iter"])
     sp.non_linear_solver.abs_tol = opts.get("tol", HAND_SOLVER["tol"])
+    if "rel_tol" in opts:
+        sp.non_linear_solver.rel_tol = opts["rel_tol"]
     scene.set_solver_params(sp)
     contact = {**HAND_CONTACT, **opts.get("contact", {})}
     links, joints, mus = [], [], []
@@ -201,6 +203,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("npz"); ap.add_argument("out"); ap.add_argument("--windows", default="1,2,3,4")
     ap.add_argument("--threads", type=int, default=16)
+    ap.add_argument("--sweep", action="store_true", help="Newton iterations per step instead: exactly 1, 2, 3, 4, 6, 8 "
+                    "(tolerances 0) and 50 at 1e-6, at 20 and 6.67 ms; each against the 50-iteration run of its step")
     a = ap.parse_args()
     z = dict(np.load(a.npz))
     sdp.initialize(num_worker_threads=a.threads)
@@ -217,6 +221,9 @@ def main():
                 ("20 ms, velocity-regularized friction", 0.02, dict(contact=dict(prefer_elasto_plastic_friction=False))),
                 ("20 ms, penalty x10", 0.02, dict(contact=dict(penalty_coefficient=cpd.penalty_coefficient * 10))),
                 ("20 ms, BDF2", 0.02, dict(method="BDF2"))]
+    if a.sweep:
+        settings = [(f"{lab}, Newton {k}", dt, dict(max_iter=k, tol=0.0, rel_tol=0.0) if k < 50 else {})
+                    for lab, dt in (("20 ms", 0.02), ("6.67 ms", 0.02 / 3)) for k in (1, 2, 3, 4, 6, 8, 50)]
     res = {}
     for w in [int(x) for x in a.windows.split(",")]:
         t0, t1 = (int(x) for x in z["windows"][w])
@@ -231,6 +238,15 @@ def main():
             print(f"  SuperDex {name:38s}: spin flip {r['flip_spin']:5.2f}; force flip {r['flip_force']:5.2f}, change p50 {r['jump50']:5.2f} "
                   f"p95 {r['jump95']:5.1f} N, p50 {r['f50']:5.1f} N, max {r['fmax']:5.1f} N; tool {r['off_cm']:4.1f} cm off; fingers "
                   f"{r['gap_deg']:.1f} deg from the recording, palm within {r['palm_mm']:.1f} mm; {r['wall_s']:.0f} s", flush=True)
+        if a.sweep:     # each run's force against its step's 50-iteration run: rms difference / mean force
+            for lab in ("20 ms", "6.67 ms"):
+                ref = res[f"w{w}"].get(f"{lab}, Newton 50")
+                for k in (1, 2, 3, 4, 6, 8):
+                    r = res[f"w{w}"].get(f"{lab}, Newton {k}")
+                    if ref and r:
+                        f, f0 = np.array(r["force"]), np.array(ref["force"])
+                        print(f"  {lab} Newton {k}: force off the converged one by {np.sqrt(np.mean((f - f0) ** 2)) / max(f0.mean(), 1e-9) * 100:5.1f}% rms, "
+                              f"tool {r['off_cm']:.1f} cm vs {ref['off_cm']:.1f} cm off", flush=True)
         Path(a.out).mkdir(parents=True, exist_ok=True)
         (Path(a.out) / "sdx_hand.json").write_text(json.dumps(res))
     sdp.shutdown()
