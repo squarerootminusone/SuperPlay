@@ -3,7 +3,7 @@ the same worlds the run's evaluation scores (its envs and seed, the bank's evalu
 checkpoint (the actor the evaluations score).
 
   python tools/g1rollouts.py rollout RUN OUT [--steps 3000] [--per_kind 8]     (needs the engine)
-  python tools/g1rollouts.py export OUT CLIPS --name ID --label TAB [--kinds ball,tool] [--per_kind 6] [--every 2]
+  python tools/g1rollouts.py export CLIPS --run OUT ID TAB KINDS [--run ...] [--per_kind 6] [--every 2]
                                                                               (MuJoCo C and physical_analysis only)
 
 rollout: every world for --steps control steps (episodes end as the evaluator ends them: 10 s after the last goal, at
@@ -13,7 +13,8 @@ episode's length, its object, the highest lift, the closest approach to the curr
 qpos, qvel, the servo commands, the goal and the goals reached so far. Writes OUT/rollout.npz, OUT/rollout.json,
 OUT/model.mjb (the scene at the pool's bounds) and OUT/model_<world>.mjb (the world's object).
 
-export: a Physical Analysis recording (CLIPS/index.json, id --name) of --per_kind kept worlds per kind in --kinds,
+export: a Physical Analysis recording per --run (CLIPS/index.json, id ID, tab TAB) of --per_kind kept worlds per kind
+in KINDS (comma-separated),
 spread over the kept ones, each up to its episode's end: every --every-th control step's pose, the contacts of MuJoCo
 C's forward at the recorded state and command (converged solver), the goal (a ghost of the object), and series
 goals, pos_cm (object centre to goal), left/right hand contacts with the object.
@@ -138,79 +139,80 @@ def export(a):
     from physical_analysis import sources
     from handplay import g1
     from g1script import obj_glb                    # (tools/ is the script's own directory)
-    src = Path(a.out)
-    z = dict(np.load(src / "rollout.npz"))
-    info = json.loads((src / "rollout.json").read_text())
-    by = {w["world"]: w for w in info["worlds"]}
-    m0 = mujoco.MjModel.from_binary_path(str(src / "model.mjb"))
-    ob = mujoco.mj_name2id(m0, mujoco.mjtObj.mjOBJ_BODY, "obj")
-    hand_bodies = {}
-    for s in g1.SIDES:
-        r = mujoco.mj_name2id(m0, mujoco.mjtObj.mjOBJ_BODY, g1.hand_root(s))
-        hand_bodies[s] = set()
-        for b in range(m0.nbody):
-            x = b
-            while x > 0 and x != r:
-                x = int(m0.body_parentid[x])
-            if x == r:
-                hand_bodies[s].add(b)
     idx = pa.Index(a.clips)
-    b, ex = pa.scene_from_mujoco(m0, keep=lambda g: m0.geom_bodyid[g] != ob, object_body="obj")
-    rec = idx.recording(a.name, a.label, scene=idx.add_scene(b.glb(ex)), group=a.group, desc=a.desc)
-    col = list(z["world"])
-    every, dt, oq = max(1, a.every), info["dt"], info["obj_q"]
-    f6 = np.zeros(6)
-    for kind in a.kinds.split(","):
-        ws = [e for e in info["kept"] if by[e]["kind"] == kind]
-        ws = [ws[i] for i in np.unique(np.round(np.linspace(0, len(ws) - 1, min(a.per_kind, len(ws)))).astype(int))]
-        for e in ws:
-            wi, w = col.index(e), by[e]
-            mk = mujoco.MjModel.from_binary_path(str(src / f"model_{e}.mjb"))
-            for k, v in TIGHT.items():
-                setattr(mk.opt, k, v)
-            d = mujoco.MjData(mk)
-            T = int(z["live"][:, wi].sum())
-            tag = f"{w['goals']} goal{'s' if w['goals'] != 1 else ''}"
-            meta = dict(kind=kind, oid=w["oid"], goals=w["goals"], seconds=w["seconds"], mass_kg=w["mass_kg"],
-                        lift_cm=w["lift_cm"], closest_cm=w["closest_cm"], world=int(e))
-            wr = rec.writer(f"{kind}_w{e}", dt=dt * every, kinematics=ex["kinematics"], contact_source="mujoco",
-                            meta=meta, episode_glb=obj_glb(mk, ghost=True).glb(body_ids=[ob]), object_body=ob,
-                            series=["goals", "pos_cm", "left_contacts", "right_contacts"])
-            last_g = None
-            both = 0
-            f = 0
-            for t in range(0, T, every):
-                gp = z["goal_pos"][t, wi].astype(np.float64)
-                gq = np.zeros(4)
-                mujoco.mju_mat2Quat(gq, z["goal_R"][t, wi].astype(np.float64).reshape(9))
-                key = tuple(np.round(np.r_[gp, gq], 5))
-                if key != last_g:
-                    wr.goal(gp, gq, frame=f)
-                    last_g = key
-                d.qpos[:], d.qvel[:], d.ctrl[:] = z["qpos"][t, wi], z["qvel"][t, wi], z["ctrl"][t, wi]
-                mujoco.mj_forward(mk, d)
-                nc = {s: 0 for s in g1.SIDES}
-                for i in range(d.ncon):
-                    c = d.contact[i]
-                    b1, b2 = mk.geom_bodyid[c.geom1], mk.geom_bodyid[c.geom2]
-                    if ob in (b1, b2):
-                        o = b2 if b1 == ob else b1
-                        for s in g1.SIDES:
-                            nc[s] += o in hand_bodies[s]
-                both += nc["left"] > 0 and nc["right"] > 0
-                wr.frame(qpos=d.qpos.copy(), contacts=sources.from_mujoco(mk, d),
-                         scalars={"goals": float(z["goals"][t, wi]),
-                                  "pos_cm": float(100 * np.linalg.norm(z["qpos"][t, wi, oq:oq + 3] - gp)),
-                                  "left_contacts": nc["left"], "right_contacts": nc["right"]})
-                f += 1
-            st = wr.close()
-            share = both / max(f, 1)
-            ent = rec.entry["episodes"][-1]
-            ent.update(ok=w["goals"] >= 1, tag=tag,
-                       label=f"{kind} {w['oid']}: {tag} in {w['seconds']:.0f} s, both hands on it {100 * share:.0f}%")
-            ent["meta"]["both_hands_share"] = round(share, 3)
-            print(f"EXPORT {kind} world {e} goals {w['goals']} frames {f} both {share:.2f} bytes {st['bytes']}",
-                  flush=True)
+    for out, name, label, kinds in a.run:
+        src = Path(out)
+        z = dict(np.load(src / "rollout.npz"))
+        info = json.loads((src / "rollout.json").read_text())
+        by = {w["world"]: w for w in info["worlds"]}
+        m0 = mujoco.MjModel.from_binary_path(str(src / "model.mjb"))
+        ob = mujoco.mj_name2id(m0, mujoco.mjtObj.mjOBJ_BODY, "obj")
+        hand_bodies = {}
+        for s in g1.SIDES:
+            r = mujoco.mj_name2id(m0, mujoco.mjtObj.mjOBJ_BODY, g1.hand_root(s))
+            hand_bodies[s] = set()
+            for b in range(m0.nbody):
+                x = b
+                while x > 0 and x != r:
+                    x = int(m0.body_parentid[x])
+                if x == r:
+                    hand_bodies[s].add(b)
+        b, ex = pa.scene_from_mujoco(m0, keep=lambda g: m0.geom_bodyid[g] != ob, object_body="obj")
+        rec = idx.recording(name, label, scene=idx.add_scene(b.glb(ex)), group=a.group, desc=a.desc)
+        col = list(z["world"])
+        every, dt, oq = max(1, a.every), info["dt"], info["obj_q"]
+        f6 = np.zeros(6)
+        for kind in kinds.split(","):
+            ws = [e for e in info["kept"] if by[e]["kind"] == kind]
+            ws = [ws[i] for i in np.unique(np.round(np.linspace(0, len(ws) - 1, min(a.per_kind, len(ws)))).astype(int))]
+            for e in ws:
+                wi, w = col.index(e), by[e]
+                mk = mujoco.MjModel.from_binary_path(str(src / f"model_{e}.mjb"))
+                for k, v in TIGHT.items():
+                    setattr(mk.opt, k, v)
+                d = mujoco.MjData(mk)
+                T = int(z["live"][:, wi].sum())
+                tag = f"{w['goals']} goal{'s' if w['goals'] != 1 else ''}"
+                meta = dict(kind=kind, oid=w["oid"], goals=w["goals"], seconds=w["seconds"], mass_kg=w["mass_kg"],
+                            lift_cm=w["lift_cm"], closest_cm=w["closest_cm"], world=int(e))
+                wr = rec.writer(f"{kind}_w{e}", dt=dt * every, kinematics=ex["kinematics"], contact_source="mujoco",
+                                meta=meta, episode_glb=obj_glb(mk, ghost=True).glb(body_ids=[ob]), object_body=ob,
+                                series=["goals", "pos_cm", "left_contacts", "right_contacts"])
+                last_g = None
+                both = 0
+                f = 0
+                for t in range(0, T, every):
+                    gp = z["goal_pos"][t, wi].astype(np.float64)
+                    gq = np.zeros(4)
+                    mujoco.mju_mat2Quat(gq, z["goal_R"][t, wi].astype(np.float64).reshape(9))
+                    key = tuple(np.round(np.r_[gp, gq], 5))
+                    if key != last_g:
+                        wr.goal(gp, gq, frame=f)
+                        last_g = key
+                    d.qpos[:], d.qvel[:], d.ctrl[:] = z["qpos"][t, wi], z["qvel"][t, wi], z["ctrl"][t, wi]
+                    mujoco.mj_forward(mk, d)
+                    nc = {s: 0 for s in g1.SIDES}
+                    for i in range(d.ncon):
+                        c = d.contact[i]
+                        b1, b2 = mk.geom_bodyid[c.geom1], mk.geom_bodyid[c.geom2]
+                        if ob in (b1, b2):
+                            o = b2 if b1 == ob else b1
+                            for s in g1.SIDES:
+                                nc[s] += o in hand_bodies[s]
+                    both += nc["left"] > 0 and nc["right"] > 0
+                    wr.frame(qpos=d.qpos.copy(), contacts=sources.from_mujoco(mk, d),
+                             scalars={"goals": float(z["goals"][t, wi]),
+                                      "pos_cm": float(100 * np.linalg.norm(z["qpos"][t, wi, oq:oq + 3] - gp)),
+                                      "left_contacts": nc["left"], "right_contacts": nc["right"]})
+                    f += 1
+                st = wr.close()
+                share = both / max(f, 1)
+                ent = rec.entry["episodes"][-1]
+                ent.update(ok=w["goals"] >= 1, tag=tag,
+                           label=f"{kind} {w['oid']}: {tag} in {w['seconds']:.0f} s, both hands on it {100 * share:.0f}%")
+                ent["meta"]["both_hands_share"] = round(share, 3)
+                print(f"EXPORT {kind} world {e} goals {w['goals']} frames {f} both {share:.2f} bytes {st['bytes']}",
+                      flush=True)
     idx.write()
     print("EXPORT_OK", flush=True)
 
@@ -225,13 +227,10 @@ def main():
     p.add_argument("--steps", type=int, default=3000)
     p.add_argument("--per_kind", type=int, default=8)
     p = sub.add_parser("export")
-    p.add_argument("out")
     p.add_argument("clips")
-    p.add_argument("--name", required=True)
-    p.add_argument("--label", required=True)
+    p.add_argument("--run", nargs=4, action="append", required=True, metavar=("OUT", "ID", "TAB", "KINDS"))
     p.add_argument("--group", default="Policy")
     p.add_argument("--desc", default="")
-    p.add_argument("--kinds", default="ball,tool")
     p.add_argument("--per_kind", type=int, default=6)
     p.add_argument("--every", type=int, default=2)
     a = ap.parse_args()
