@@ -10,6 +10,7 @@ force (sum over contacts), the hand-tool friction force (sum of tangential sizes
 joint velocities; contacts switching on or off per substep; per control step the normal force's flipping and change p50,
 p95; and how far the tool ends from where the unchanged model puts it.
 """
+import os
 import sys
 from multiprocessing import Pool
 from pathlib import Path
@@ -81,6 +82,14 @@ def variant(name):
         elif part == "mu05":
             for g in og | hg:
                 m.geom_friction[g, 0] *= 0.5
+        elif part == "pri":                 # the tool's own solref/solimp in its contacts (priority 1), as task.obj_solimp sets
+            for g in og:
+                m.geom_priority[g] = 1
+        elif part.startswith("si"):         # siD0_W: priority 1 and solimp (D0, 0.95, W mm, 0.5, 2), the force ramping in
+            a_, w_ = part[2:].split("_")    # over the first W mm of penetration (D0 written 0p1 for 0.1)
+            for g in og:
+                m.geom_priority[g] = 1
+                m.geom_solimp[g] = [float(a_.replace("p", ".")), 0.95, float(w_) * 1e-3, 0.5, 2.0]
         elif part == "conv":
             m.opt.iterations, m.opt.tolerance = 300, 1e-12
         else:
@@ -91,6 +100,7 @@ def variant(name):
     f6 = np.zeros(6)
     acc = {k: np.zeros(2) for k in ("spin", "fn", "ft", "fing", "arm", "fn_step")}
     jumps, toggles, offs, fnall = [], [], [], []
+    params = {}
     for t0 in T0:
         d.qpos[:], d.qvel[:] = Q[t0], V[t0]
         mujoco.mj_forward(m, d)
@@ -105,6 +115,8 @@ def variant(name):
                     if con.efc_address < 0:
                         continue
                     if (con.geom1 in og and con.geom2 in hg) or (con.geom2 in og and con.geom1 in hg):
+                        if not params:
+                            params.update(solref=np.round(con.solref, 5).tolist(), solimp=np.round(con.solimp, 5).tolist())
                         mujoco.mj_contactForce(m, d, c, f6)
                         a += abs(f6[0]); b += np.hypot(f6[1], f6[2]); on.add((con.geom1, con.geom2))
                 if prev is not None:
@@ -120,13 +132,15 @@ def variant(name):
         jumps += np.abs(np.diff(fs)).tolist(); fnall += fs
     r = {k: float(v[0] / max(v[1], 1e-30)) for k, v in acc.items()}
     r.update(jump50=float(np.median(jumps)), jump95=float(np.percentile(jumps, 95)), f50=float(np.median(fnall)),
-             toggles=float(np.mean(toggles)), off=np.array(offs).tolist(), n=n)
+             toggles=float(np.mean(toggles)), off=np.array(offs).tolist(), n=n, params=params)
     return name, r
 
 
 if __name__ == "__main__":
     V_ = ["base", "conv", "imp1", "imp3", "dt3.333333", "dt1", "imp1+dt3.333333", "noclamp", "kv4", "arm4", "objdamp2",
           "objtc40", "objtc10", "noslip", "elliptic", "mu2", "mu05", "imp1+kv4", "dt1+imp1"]
+    if os.environ.get("KC_VARIANTS"):       # a chosen set, e.g. "base pri si0_2 si0_2+dt3.333333"
+        V_ = os.environ["KC_VARIANTS"].split()
     with Pool(min(len(V_), 16)) as p:
         res = dict(p.map(variant, V_))
     b = np.array(res["base"]["off"])
@@ -138,3 +152,5 @@ if __name__ == "__main__":
         print(f"{k:18s} x{r['n']:<2d} sub: spin {r['spin']:5.2f} Fn {r['fn']:5.2f} Ft {r['ft']:5.2f} fing {r['fing']:5.2f} arm {r['arm']:5.2f} | "
               f"step: Fn {r['fn_step']:5.2f} change {r['jump50']:5.2f} {r['jump95']:5.1f} N, p50 {r['f50']:5.1f} N | switch {r['toggles']:.2f} | {off:4.1f} cm",
               flush=True)
+    for k in V_:
+        print(f"{k:18s} hand-tool contact solref {res[k]['params'].get('solref')} solimp {res[k]['params'].get('solimp')}")
