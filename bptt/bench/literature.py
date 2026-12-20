@@ -189,12 +189,12 @@ SQUASH_PARAMS = "radius=0.02,mass=0.024,core=0.007,spoke=0.009,travel=0.014,out=
 
 
 def build():
-    import sys
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-    from handplay import soft_objects
     objs, notes = {}, {}
+    # gate_mm 15 (the user's call, 20 Dec): the force gate takes the loading branch to 15 mm, the depth a hand reaches
+    # (10 N is about 2.5 mm); the 12-spoke model walls at 18-20 mm. The loop and unloading start at 20 mm, so they
+    # are reported, not gated.
     objs["stressball"] = {"mass_kg": 0.024, "soft_params": SQUASH_PARAMS, "squeeze": [
-        dict(speed_mm_s=round(v, 4), down=[list(x) for x in t["down"]], up=[list(x) for x in t["up"]])
+        dict(speed_mm_s=round(v, 4), down=[list(x) for x in t["down"]], up=[list(x) for x in t["up"]], gate_mm=15.0)
         for v, t in SQUASH.items()]}
     notes["stressball"] = {"item": "Dunlop Pro double-yellow squash ball (the user's choice, 20 Dec)",
                            "foam_ball_reference": "ball_curve() (Del Piero foam) kept in the code, not used"}
@@ -204,12 +204,7 @@ def build():
         sq.append(dict(speed_mm_s=s, down=down, up=up, up_gate=False))
     objs["tproll"] = {"squeeze": sq}
     notes["tproll"] = info
-    sq = []
-    for s in SPEEDS:
-        down, up, info = spatula_curve(15.0, soft_objects.params("spatula"))
-        sq.append(dict(speed_mm_s=s, down=down, up=up, up_gate=False))
-    objs["spatula"] = {"squeeze": sq}
-    notes["spatula"] = info
+    # the spatula is out of the bench (the user's call, 20 Dec); spatula_curve() stays in the code
     return {
         "who": "bench/literature.py", "date": "2026-12-19",
         "notes": "reference curves from published measurements; no set_mm (no source); masses unchanged",

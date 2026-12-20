@@ -44,6 +44,7 @@ MU_SRC = {"tproll": "Liu and Howe (silicone fingertip on paper: 1 to 2, never sl
           "spatula": "Sharpa model fingertip friction 1.0 (no published silicone-on-wood value found)"}
 # object surface radii at the pinch (principal radii; inf = flat)
 OBJ_R = {"tproll": (0.055, math.inf), "stressball": (0.020, 0.020), "spatula": (math.inf, math.inf)}
+OBJECTS = ("tproll", "stressball")    # the spatula is out of the bench (the user's call, 20 Dec)
 MASS = {"tproll": 0.13, "stressball": 0.024, "spatula": 0.057}     # model masses until weighed (handplay/soft_objects.py)
 SLIP_N = (1.0, 2.0, 4.0)
 TWIST_N = (1.5, 2.0, 3.0)
@@ -61,7 +62,7 @@ def patch(F, R):
 def build(squeeze=None):
     G_mod = E_GEL / (2 * (1 + NU))
     objs = {}
-    for kind in MU:
+    for kind in OBJECTS:
         mu, R, m = MU[kind], rel_radius(kind), MASS[kind]
         twist = []
         for F in TWIST_N:

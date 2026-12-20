@@ -109,21 +109,25 @@ def loop_area(down, up):
 
 
 def compare_squeeze(bench, sim):
-    """Per bench point above 10% of the peak: the relative force error on its branch; the loop and set errors."""
+    """Per bench point above 10% of the peak: the relative force error on its branch; the loop and set errors.
+    A test with gate_mm takes only the loading branch up to gate_mm (the floor from the peak there), and its loop
+    (which starts deeper) is reported, not gated (loop_gate False)."""
     errs = []
-    peak = max(max(f for _, f in bench["down"]), 1e-9)
+    gate = bench.get("gate_mm")
+    down = [(x, f) for x, f in bench["down"] if gate is None or x <= gate + 1e-9]
+    peak = max(max(f for _, f in down), 1e-9)
     for br in ("down", "up"):
         xs, fs = _branch(sim[br])
-        if br == "up" and bench.get("up_gate") is False:     # an unloading shape no source gives: its loop only
+        if br == "up" and (bench.get("up_gate") is False or gate is not None):   # no unloading gate: its loop only
             continue
-        for x, f in bench.get(br, []):
+        for x, f in (down if br == "down" else bench.get(br, [])):
             if f >= 0.1 * peak and x <= xs.max() + 1e-9:
                 errs.append((float(np.interp(x, xs, fs)) - f) / f)
     lb = loop_area(bench["down"], bench["up"]) if bench.get("up") else None
     ls = loop_area(sim["down"], sim["up"])
     out = dict(force_err=errs, force_err_max=float(np.max(np.abs(errs))) if errs else None,
                loop_bench_mJ=lb, loop_sim_mJ=ls,
-               loop_err=(ls - lb) / lb if lb else None)
+               loop_err=(ls - lb) / lb if lb else None, loop_gate=gate is None)
     return out
 
 
@@ -183,7 +187,9 @@ def fit_springs(kind, base, tests, iters):
             tot += float(np.mean(fe ** 2))
             if MINIMAX:     # the gates take the worst point: weigh it, and the loop against its own tolerance
                 tot += float(np.max(fe ** 2) / TOL["force"] ** 2)
-                if c["loop_err"] is not None:
+                if c["loop_err"] is not None and not c["loop_gate"]:     # reported only: a light pull
+                    tot += 0.25 * c["loop_err"] ** 2
+                elif c["loop_err"] is not None:
                     tot += c["loop_err"] ** 2 / TOL["loop"] ** 2
             elif c["loop_err"] is not None:
                 tot += 0.25 * c["loop_err"] ** 2
@@ -299,13 +305,14 @@ def run(bench, objects, do_fit, iters, anchor_default, spin_mode=False):
                 br: [[x, f, round(float(np.interp(x, *_branch(sim[br]))), 4)] for x, f in t.get(br, [])]
                 for br in ("down", "up")}))
             report["gates"].append(dict(object=kind, gate="squeeze force", speed_mm_s=t["speed_mm_s"],
-                                        err_max=round(fm, 4) if fm is not None else None,
+                                        to_mm=t.get("gate_mm"), err_max=round(fm, 4) if fm is not None else None,
                                         status="pass" if fm is not None and fm <= TOL["force"] else "FAIL"))
             if c["loop_err"] is not None:
                 report["gates"].append(dict(object=kind, gate="squeeze loop", speed_mm_s=t["speed_mm_s"],
                                             bench_mJ=round(c["loop_bench_mJ"], 4), sim_mJ=round(c["loop_sim_mJ"], 4),
                                             err=round(c["loop_err"], 4),
-                                            status="pass" if abs(c["loop_err"]) <= TOL["loop"] else "FAIL"))
+                                            status=("pass" if abs(c["loop_err"]) <= TOL["loop"] else "FAIL")
+                                            if c["loop_gate"] else "info"))
             if t.get("set_mm") is not None:
                 import soft_squeeze
                 rr = soft_squeeze.run(kind, p, max(d for d, _ in t["down"]) / 1e3, t["speed_mm_s"] / 1e3)
@@ -363,7 +370,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("bench")
     ap.add_argument("out", nargs="?")
-    ap.add_argument("--objects", nargs="+", default=["tproll", "stressball", "spatula"])
+    ap.add_argument("--objects", nargs="+", default=["tproll", "stressball"])
     ap.add_argument("--no_fit", action="store_true", help="check the current parameters, fit nothing")
     ap.add_argument("--iters", type=int, default=40, help="Nelder-Mead iterations per object")
     ap.add_argument("--anchor", type=float, default=3.0, help="task.anchor when the bench has no twist stiffness")
