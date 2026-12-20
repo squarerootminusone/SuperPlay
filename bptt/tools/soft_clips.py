@@ -122,9 +122,13 @@ def p2p(a):
         far = np.flatnonzero(z["kp"][:, e] > 0.3)
         far = far[far > fs]
         drop = int(far[0]) if len(far) else None
-        clips = [(f"ep{e}", 0, n0, f"first {a.seconds:g} s" + (f", drops at {drop * dt:.0f} s" if drop is not None and drop < n0 else ""))]
-        if drop is not None and drop >= n0 - int(2 / dt):
-            clips.append((f"ep{e}_drop", max(0, drop - int(8 / dt)), min(T1, drop + int(2 / dt)), f"the drop at {drop * dt:.0f} s"))
+        tail = int(0.3 / dt)                             # clips end 0.3 s after the drop (the object falls past the table)
+        if drop is not None and drop < n0:
+            clips = [(f"ep{e}", 0, min(T1, drop + tail), f"first {drop * dt:.0f} s, to the drop")]
+        else:
+            clips = [(f"ep{e}", 0, n0, f"first {a.seconds:g} s")]
+            if drop is not None:
+                clips.append((f"ep{e}_drop", max(0, drop - int(8 / dt)), min(T1, drop + tail), f"the drop at {drop * dt:.0f} s"))
         for name, t0, t1, what in clips:
             p2p_clip(m, d, z, e, ep, rec, ex, name, t0, t1, what, a.label, names, dt)
         print("P2P", a.id, e, ep["success"], drop, flush=True)
