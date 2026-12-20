@@ -48,11 +48,13 @@ DEFAULTS = {
     # (rubber + air) and quadrupole k2 stiffness, armature the modal mass (mass / 4 pi), damping c and the wedge
     # friction eta fitted to Lewis's slow and fast plate loops (deform/out/ball_rig_fit.json); margin the reach within
     # which a contact the modes may close is reported. Roll: no modes (step 1: the local law carries it), the side law
-    # for fingers and the end face's for the table (the roll stands on its end); the bore is not modelled yet.
+    # by the contact's normal: the end face's law within 45 deg of the axis, else the side's (each for the partner's
+    # radius); tube=1: the hollow cylinder's exact contact for the fingers' capsules (NablaEngine's dent_tube, bore r_in;
+    # else MuJoCo's CCD on a solid cylinder), and the hollow roll's inertia.
     "smoothball": dict(radius=0.02, mass=0.024, modes=6, k0=85131.0, k2=14263.6, c=8831.0, armature=0.0019,
                        floss=0.001, eta=0.504, k3=0.0, mu=1.0, margin=0.002, laws=1),
-    "smoothroll": dict(r_out=0.055, height=0.10, mass=0.13, modes=0, k0=0.0, k2=0.0, c=0.0, armature=0.0019,
-                       floss=0.0, eta=0.0, k3=0.0, mu=0.6, margin=0.0, laws=1),
+    "smoothroll": dict(r_out=0.055, r_in=0.021, height=0.10, mass=0.13, modes=0, k0=0.0, k2=0.0, c=0.0,
+                       armature=0.0019, floss=0.0, eta=0.0, k3=0.0, mu=0.6, margin=0.0, laws=1, tube=1),
     "spatula": dict(handle_x=0.11, handle_y=0.012, handle_z=0.004, mass=0.045, blade_x=0.035, blade_y=0.024,
                     blade_z=0.0025, blade_mass=0.012, n_blade=2, k_bend=0.4, c_bend=0.004, travel=0.6,
                     armature=0.0005, mu=0.5, mu_blade=1.0),
@@ -90,9 +92,11 @@ def half_sizes(kind, p):
 
 
 # the per-contact laws (partner radius m, 0 flat; a; p): deform/out/ball_t45_local.json via deform.ball_law (ball),
-# deform/out/roll_Et12_laws.json (roll: the side's for curved partners, the end face's for a flat one)
+# deform/out/roll_Et12_laws.json (roll: the curved side's, LAWS; the end face's, LAWS_END, picked per contact by its
+# normal; a flat partner: a 0.5 m sphere's)
 LAWS = {"smoothball": ((0.0075, 3.841e4, 1.291), (0.0095, 5.029e4, 1.318), (0.0, 7.878e5, 1.623)),
-        "smoothroll": ((0.0075, 4831.0, 1.356), (0.0095, 8464.0, 1.421), (0.0, 3.472e8, 1.897))}
+        "smoothroll": ((0.0075, 4831.2, 1.3562), (0.0095, 8464.0, 1.4205), (0.0, 2.2738e5, 1.6415))}
+LAWS_END = {"smoothroll": ((0.0075, 17441.9, 1.3350), (0.0095, 29998.9, 1.3948), (0.0, 3.4715e8, 1.8973))}
 
 
 def custom_xml(kind, p):
@@ -105,6 +109,10 @@ def custom_xml(kind, p):
         out += '<numeric name="dent_modes:obj" data="1"/>'
     if int(p.get("laws", 0)):
         out += f'<numeric name="dent_law:obj" data="{" ".join(f"{r} {a} {q}" for r, a, q in LAWS[kind])}"/>'
+        if kind in LAWS_END:
+            out += f'<numeric name="dent_law_end:obj" data="{" ".join(f"{r} {a} {q}" for r, a, q in LAWS_END[kind])}"/>'
+    if kind == "smoothroll" and int(p.get("tube", 0)):
+        out += f'<numeric name="dent_tube:obj" data="{p["r_in"]}"/>'
     return out
 
 
@@ -154,9 +162,11 @@ def _smooth(kind, p, z0, sa):
     if kind == "smoothball":
         g = (f'<geom name="obj" type="sphere" size="{p["radius"]}" mass="{p["mass"]:.6f}" {att}{mg} '
              f'rgba="0.95 0.8 0.2 1"/>')
-    else:
-        g = (f'<geom name="obj" type="cylinder" size="{p["r_out"]} {p["height"] / 2}" mass="{p["mass"]:.6f}" {att}{mg} '
-             f'rgba="0.93 0.92 0.88 1"/>')
+    else:   # the hollow roll's inertia (the geom's would be a solid cylinder's): its own inertial element
+        ro, ri, hh, mm = p["r_out"], p["r_in"], p["height"], p["mass"]
+        izz, ixx = 0.5 * mm * (ro * ro + ri * ri), mm * (3 * (ro * ro + ri * ri) + hh * hh) / 12
+        g = (f'<inertial pos="0 0 0" mass="{mm:.6f}" diaginertia="{ixx:.6e} {ixx:.6e} {izz:.6e}"/>'
+             f'<geom name="obj" type="cylinder" size="{ro} {hh / 2}" mass="0" {att}{mg} rgba="0.93 0.92 0.88 1"/>')
     K = int(p["modes"])
     if K == 0:
         return f'<body name="obj" pos="0 0 {z0}"><freejoint name="obj"/>{g}</body>', ""
