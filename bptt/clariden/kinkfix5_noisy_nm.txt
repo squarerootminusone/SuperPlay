@@ -1,0 +1,8 @@
+# Grasp rattle fix, round 5 (21 Dec), noisy (configs/p2p_tools.toml): 2 h, 1,024 worlds, engine env-m18d.sh, the
+# default without the hand pad (main 5f9398f), seeds 0 and 1, against impratio 1 (friction as stiff as the normal contact)
+# with the tool contact's stiffness ramped in over the first 1 mm (solimp d0 = 0, the pairs' spring 0.0125, solmix keeps
+# the fingertips' friction); trained at 6.67 ms, scored at the 3.33 ms play step and at 6.67 ms.
+0 kf5_noisy_base_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=0 bench 120
+1 kf5_noisy_base_s1 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=1 bench 120
+2 kf5_noisy_i1o1_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=0|task.impratio=1|task.obj_solimp=0,0.97,0.001,0.5,2|task.obj_solref=0.0125,1|task.obj_solmix=10000 bench 120
+3 kf5_noisy_i1o1_s1 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=1|task.impratio=1|task.obj_solimp=0,0.97,0.001,0.5,2|task.obj_solref=0.0125,1|task.obj_solmix=10000 bench 120

@@ -1,11 +1,12 @@
 #!/bin/bash
 #SBATCH --account=ab037 --nodes=1 --ntasks-per-node=1 --cpus-per-task=288
 #SBATCH --output=/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/logs/%x-%j.out
-# Grasp rattle fixes in training (ARMS_FILE, timing/nabla_runs.sh lines, one per GPU) on configs/p2p_tools.toml, outputs
+# Grasp rattle fixes in training (ARMS_FILE, timing/nabla_runs.sh lines, one per GPU) on CFG (configs/p2p_tools.toml) with
+# the engine of ENVSH (env-m17.sh), outputs
 # in R2/runs/kinkfix; then tools/rattle.py on each arm's last checkpoint under its own config (goals, drops, force,
 # force change per step) on every tool from 1 start.
 set -uo pipefail
-R2=/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214; CODE=$R2/${CODE:?}; ENVF=$CODE/bptt/clariden/env-m17.sh
+R2=/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214; CODE=$R2/${CODE:?}; ENVF=$CODE/bptt/clariden/${ENVSH:-env-m17.sh}
 RUN=$R2/runs/${RUNDIR:-kinkfix}; mkdir -p $RUN
 echo "job $SLURM_JOB_ID $(hostname) $(date +%T) arms=$ARMS_FILE code=$(cat $CODE/COMMIT)"
 SNAP=$RUN/scripts-$SLURM_JOB_ID; mkdir -p $SNAP; cp $CODE/timing/nabla_runs.sh $CODE/bptt/$ARMS_FILE $SNAP/
@@ -13,7 +14,7 @@ ARMS=$(grep -v '^#' $CODE/bptt/$ARMS_FILE | while read -r g n rest; do [ -e $RUN
 UE="uenv --repo /iopsstor/scratch/cscs/wkim/.uenv-images run pytorch/v2.9.1:v2 --view=default --"
 if [ -n "$ARMS" ]; then
   srun --overlap --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c \
-    "source $ENVF && export DK_FP64=0 && cd \$HP_CODE && CONFIG=configs/p2p_tools.toml ARMS='$ARMS' TASK_OVERRIDE=' ' PREBUILD_SCENES=none RUN=$RUN bash $SNAP/nabla_runs.sh" < /dev/null 2>&1 | grep -v skybox
+    "source $ENVF && export DK_FP64=0 && cd \$HP_CODE && CONFIG=${CFG:-configs/p2p_tools.toml} ARMS='$ARMS' TASK_OVERRIDE=' ' PREBUILD_SCENES=none RUN=$RUN bash $SNAP/nabla_runs.sh" < /dev/null 2>&1 | grep -v skybox
 fi
 echo "TRAIN_DONE $(date +%T)"
 srun --overlap --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "source $ENVF && export DK_FP64=0 XLA_PYTHON_CLIENT_PREALLOCATE=false && cd \$HP_CODE
