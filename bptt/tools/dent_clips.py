@@ -210,7 +210,7 @@ def rig(a):
     xml = f"""<mujoco><compiler angle="radian"/>{soft_objects.SIZE_USER if soft_objects.needs_user(p) else ""}
 <option timestep="{H}" integrator="implicitfast" cone="pyramidal"/><custom>{soft_objects.custom_xml(kind, p)}</custom>
 <worldbody><geom name="table" type="box" size="0.15 0.15 0.02" pos="0 0 -0.02" friction="0.5 0.005 0.0001" contype="0"
- conaffinity="3" rgba="0.86 0.86 0.83 1"/>
+ conaffinity="2" rgba="0.86 0.86 0.83 1"/>
 {body}
 <body name="plate" pos="0 0 {zp0}" gravcomp="1"><joint name="plate" type="slide" axis="0 0 1"/>
 <geom name="plate" type="box" size="{plate[0]} {plate[1]} {hz}" mass="50" contype="1" conaffinity="2"
