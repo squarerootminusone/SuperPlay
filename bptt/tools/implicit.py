@@ -115,11 +115,22 @@ class Implicit:
         self.ob, self.palm, self.og, self.hg = parts(m)
         nv = m.nv
         self.nv = nv
-        # actuators: joint transmission, affine bias (position servos), no activation dynamics
+        # actuators: joint or fixed-tendon transmission (constant moment arm), affine bias (position servos), no
+        # activation dynamics; the moment row is d length / d q
         self.act = []
         for a in range(m.nu):
-            assert m.actuator_trntype[a] == 0 and m.actuator_dyntype[a] == 0, "joint actuators without dynamics only"
-            self.act.append((a, int(m.jnt_dofadr[m.actuator_trnid[a, 0]]), float(m.actuator_gear[a, 0])))
+            assert m.actuator_dyntype[a] == 0, "actuators without activation dynamics only"
+            row, g = np.zeros(nv), float(m.actuator_gear[a, 0])
+            if m.actuator_trntype[a] == 0:
+                row[m.jnt_dofadr[m.actuator_trnid[a, 0]]] = g
+            elif m.actuator_trntype[a] == 3:
+                t = int(m.actuator_trnid[a, 0])
+                for w in range(m.tendon_adr[t], m.tendon_adr[t] + m.tendon_num[t]):
+                    assert m.wrap_type[w] == 1, "fixed tendons only"
+                    row[m.jnt_dofadr[m.wrap_objid[w]]] += g * m.wrap_prm[w]
+            else:
+                raise AssertionError("joint or tendon transmission only")
+            self.act.append((a, row))
         # limited hinge / slide joints
         self.lim = [(j, int(m.jnt_qposadr[j]), int(m.jnt_dofadr[j])) for j in range(m.njnt)
                     if m.jnt_limited[j] and m.jnt_type[j] in (2, 3)]
@@ -142,11 +153,11 @@ class Implicit:
         M = self.M.copy()
         f = d.qfrc_passive + d.qfrc_actuator - d.qfrc_bias
         Cv, Kq = np.diag(m.dof_damping.copy()), np.zeros((nv, nv))
-        for a, dof, g in self.act:
+        for a, row in self.act:
             fl = m.actuator_forcelimited[a] and not (m.actuator_forcerange[a, 0] < d.actuator_force[a] < m.actuator_forcerange[a, 1])
-            if not fl:
-                Kq[dof, dof] -= g * g * m.actuator_biasprm[a, 1]
-                Cv[dof, dof] -= g * g * m.actuator_biasprm[a, 2]
+            if not fl and m.actuator_biastype[a] == 1:
+                Kq -= m.actuator_biasprm[a, 1] * np.outer(row, row)
+                Cv -= m.actuator_biasprm[a, 2] * np.outer(row, row)
         for qa, dof, ks, q_ref in self.spring:
             Kq[dof, dof] += ks
         # joint limits
