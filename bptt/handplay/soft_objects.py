@@ -119,17 +119,25 @@ def body_xml(kind, p, obj_solimp_attr=""):
 
 
 def _smooth(kind, p, z0, sa):
+    """The engine's planned layout: free root obj -> soft_m0 -> ... -> soft_m{K-1}, one slide each, the geom and the mass
+    on the last, so every contact on the object carries the K mode dofs (the engine will zero their axes and write
+    the mode shapes into the contact rows; here they are plain slides, for the cost)."""
     att = _contact(p["mu"], sa)
     if kind == "smoothball":
         g = f'<geom name="obj" type="sphere" size="{p["radius"]}" mass="{p["mass"]:.6f}" {att} rgba="0.95 0.8 0.2 1"/>'
     else:
         g = (f'<geom name="obj" type="cylinder" size="{p["r_out"]} {p["height"] / 2}" mass="{p["mass"]:.6f}" {att} '
              f'rgba="0.93 0.92 0.88 1"/>')
-    modes = "".join(f'<body name="soft_m{i}"><inertial pos="0 0 0" mass="1e-4" diaginertia="1e-9 1e-9 1e-9"/>'
-                    f'<joint name="soft_m{i}" type="slide" axis="0 0 1" stiffness="{p["k"]}" damping="{p["c"]}" '
-                    f'armature="{p["armature"]}" range="-0.01 0.01" limited="true"/></body>'
-                    for i in range(int(p["modes"])))
-    return f'<body name="obj" pos="0 0 {z0}"><freejoint name="obj"/>{g}{modes}</body>', ""
+    K = int(p["modes"])
+    if K == 0:
+        return f'<body name="obj" pos="0 0 {z0}"><freejoint name="obj"/>{g}</body>', ""
+    tiny = '<inertial pos="0 0 0" mass="1e-5" diaginertia="1e-10 1e-10 1e-10"/>'
+    jnt = lambda i: (f'<joint name="soft_m{i}" type="slide" axis="0 0 1" stiffness="{p["k"]}" damping="{p["c"]}" '
+                     f'armature="{p["armature"]}" range="-0.002 0.002" limited="true"/>')
+    inner = g
+    for i in reversed(range(K)):
+        inner = f'<body name="soft_m{i}">{"" if i == K - 1 else tiny}{jnt(i)}{inner}</body>'
+    return f'<body name="obj" pos="0 0 {z0}"><freejoint name="obj"/>{tiny}{inner}</body>', ""
 
 
 def _tproll(p, z0, sa):
