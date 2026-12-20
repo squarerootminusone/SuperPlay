@@ -86,9 +86,9 @@ def models(src_run, g1_cfg, sets):
 
 
 def side_names(n):
-    """A left-hand name's G1 names on each side: the left keeps it, the right drops "left_" and takes "right_"."""
-    base = n[5:] if n.startswith("left_") else n
-    return n, "right_" + base
+    """A left-hand name's G1 names on each side: the left keeps it, the right drops its "left_" and takes "right_" in
+    front (joint left_thumb_IP: right_thumb_IP; servo a_left_thumb_IP: right_a_thumb_IP)."""
+    return n, "right_" + n.replace("left_", "", 1)
 
 
 def build_maps(sj, sa, gj, ga):
