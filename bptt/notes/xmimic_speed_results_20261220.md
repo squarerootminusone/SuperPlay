@@ -228,3 +228,23 @@ moving it to `k_ccd`) permutes the solver's rows, so it cannot pass bitcheck aga
 can: `DK_DEFER_BOX=1` is 12% faster than the sorted fused forward and bitwise equal to it, and the rolled `RF` code
 saves a further 1.4 ms per update in `k_adjoint`. Taking it means one change of P2P's numbers, the row order, against
 today's default; after that, collision code changes stay bitwise.
+
+## Adopted: the P2P default on env-m18d.sh (20 Dec, Paul)
+
+`bptt/clariden/env-m18d.sh` (SuperPlay main 440d7dc) = env-m18.sh + `DK_DEFER_BOX=1` on the same engine (m18 bbb7741).
+Its build is bitwise equal to the validated one (6d6d32e with `DK_DEFER_BOX=1`, the sorted forward). Reference runs,
+Clariden debug job 4240817, `runs/ref1/ref`, 1 h, 1,024 worlds; goals per episode and share of episodes with at least
+one goal are the mean of the last 10 training evals (`refsum.py`):
+
+| run | updates in 1 h | updates per s | goals per episode | share >= 1 goal |
+|---|---|---|---|---|
+| default (noisy), seed 0 | 21,450 | 5.96 | 18.5 | 0.80 |
+| default (noisy), seed 1 | 20,290 | 5.64 | 18.8 | 0.85 |
+| clean, seed 0 | 21,150 | 5.88 | 16.9 | 0.84 |
+| clean, seed 1 | 21,660 | 6.02 | 16.8 | 0.89 |
+
+Against the same day's env-m18 baseline of another round (JEPA, `p2p-obj-20261214/runs/absabl/jp_base_s0/s1`, the
+same config), over the evals up to update 20,000: 18.7 and 18.6 goals per episode here, 18.8 and 19.2 there; share
+0.81 and 0.85 here, 0.84 and 0.84 there. Learning per update is unchanged within seed spread; the hour holds about 8%
+more updates (5.80 against 5.35 per second on average; evals every 500 updates and four runs per node dilute the 12%
+of the 6-minute bench).
