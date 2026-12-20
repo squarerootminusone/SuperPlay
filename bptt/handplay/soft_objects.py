@@ -50,14 +50,18 @@ DEFAULTS = {
     # dent.check wants at least 6 / (4 pi) x the mass; armature / c = 14 us, far below the step), damping c and the wedge
     # friction eta fitted to Lewis's slow and fast plate loops (deform/out/ball_rig_fit.json) with the flat law's bend
     # over past d1 to d^qx (NablaEngine's dent_bend: without it the plates' force at 15 mm is 66% high); margin the reach within
-    # which a contact the modes may close is reported. Roll: no modes (step 1: the local law carries it), the side law
-    # by the contact's normal: the end face's law within 45 deg of the axis, else the side's (each for the partner's
-    # radius); tube=1: the hollow cylinder's exact contact for the fingers' capsules (NablaEngine's dent_tube, bore r_in;
-    # else MuJoCo's CCD on a solid cylinder), and the hollow roll's inertia.
+    # which a contact the modes may close is reported. Roll: the ring's two n = 2 modes along the whole length (NablaEngine
+    # dent_modes kind 2; modes=0: none, the local law carries everything): a squeeze across flattens it along the squeeze
+    # and widens it across, k2 per mode and the bore's amplitude `bore` from the FE (deform/roll_modes.py: 12 mm of
+    # plates widen the roll 2 x 2.56 mm), damping c (c / k2 = 15 ms), armature 5x the floor (the mass); the side law by
+    # the contact's normal: the end face's law within 45 deg of the axis, else the side's (each for the partner's radius,
+    # refitted to what the modes leave; a flat: three points along the line); tube=1: the hollow cylinder's exact
+    # contact for the fingers' capsules (NablaEngine's dent_tube, bore r_in; else MuJoCo's CCD on a solid cylinder), and
+    # the hollow roll's inertia.
     "smoothball": dict(radius=0.02, mass=0.024, modes=6, k0=85131.0, k2=14263.6, c=8831.0, armature=0.12,
                        floss=0.001, eta=0.504, k3=0.0, mu=1.0, margin=0.002, laws=1, d1=0.00317, qx=0.5798),
-    "smoothroll": dict(r_out=0.055, r_in=0.021, height=0.10, mass=0.13, modes=0, k0=0.0, k2=0.0, c=0.0,
-                       armature=0.0019, floss=0.0, eta=0.0, k3=0.0, mu=0.6, margin=0.0, laws=1, tube=1),
+    "smoothroll": dict(r_out=0.055, r_in=0.021, height=0.10, mass=0.13, modes=2, k0=0.0, k2=66082.0, c=1000.0,
+                       armature=0.65, floss=0.0, eta=0.0, k3=0.0, mu=0.6, margin=0.003, laws=1, tube=1, bore=0.86),
     "spatula": dict(handle_x=0.11, handle_y=0.012, handle_z=0.004, mass=0.045, blade_x=0.035, blade_y=0.024,
                     blade_z=0.0025, blade_mass=0.012, n_blade=2, k_bend=0.4, c_bend=0.004, travel=0.6,
                     armature=0.0005, mu=0.5, mu_blade=1.0),
@@ -99,6 +103,9 @@ def half_sizes(kind, p):
 # normal; a flat partner: a 0.5 m sphere's)
 LAWS = {"smoothball": ((0.0075, 3.841e4, 1.291), (0.0095, 5.029e4, 1.318), (0.0, 7.878e5, 1.623)),
         "smoothroll": ((0.0075, 4831.2, 1.3562), (0.0095, 8464.0, 1.4205), (0.0, 2.2738e5, 1.6415))}
+# the roll with its ring modes: the side laws on what the modes leave, a flat's over the engine's three points along the
+# line (deform/out/roll_Et12_modes.json)
+LAWS_ROLL_MODES = ((0.0075, 5191.0, 1.3642), (0.0095, 9379.0, 1.4325), (0.0, 3.516e5, 1.6675))
 LAWS_END = {"smoothroll": ((0.0075, 17441.9, 1.3350), (0.0095, 29998.9, 1.3948), (0.0, 3.4715e8, 1.8973))}
 
 
@@ -110,8 +117,11 @@ def custom_xml(kind, p):
     out = ""
     if kind == "smoothball" and int(p["modes"]) > 0:
         out += '<numeric name="dent_modes:obj" data="1"/>'
+    if kind == "smoothroll" and int(p["modes"]) > 0:
+        out += f'<numeric name="dent_modes:obj" data="2 {p["bore"]}"/>'
     if int(p.get("laws", 0)):
-        out += f'<numeric name="dent_law:obj" data="{" ".join(f"{r} {a} {q}" for r, a, q in LAWS[kind])}"/>'
+        side = LAWS_ROLL_MODES if kind == "smoothroll" and int(p["modes"]) > 0 else LAWS[kind]
+        out += f'<numeric name="dent_law:obj" data="{" ".join(f"{r} {a} {q}" for r, a, q in side)}"/>'
         if p.get("d1", 0.0) > 0:      # the flat law's bend over (deform/out/ball_rig_fit.json: Lewis's plates)
             out += f'<numeric name="dent_bend:obj" data="{p["d1"]} {p["qx"]}"/>'
         if kind in LAWS_END:
@@ -160,8 +170,9 @@ def body_xml(kind, p, obj_solimp_attr=""):
 def _smooth(kind, p, z0, sa):
     """Free root obj -> soft_m0 -> ... -> soft_m{K-1}, one slide each (NablaEngine's dent layout: it zeroes their axes,
     so they move nothing and their shapes enter the contact rows), the geom obj and the mass on the last body. The
-    slides carry the mode springs: m0 breathing (k0), m1..m5 the quadrupoles (k2), DK_SOFT_JOINT's user words (eta,
-    k3; implicit springs) and frictionloss floss."""
+    slides carry the mode springs: the ball's m0 breathing (k0), m1..m5 the quadrupoles (k2); the roll's m0, m1 the
+    ring's cos 2 theta and sin 2 theta (k2); DK_SOFT_JOINT's user words (eta, k3; implicit springs) and frictionloss
+    floss."""
     att = _contact(p["mu"], sa)
     mg = f' margin="{p["margin"]}"' if p.get("margin", 0) > 0 else ""
     if kind == "smoothball":
@@ -175,10 +186,11 @@ def _smooth(kind, p, z0, sa):
     K = int(p["modes"])
     if K == 0:
         return f'<body name="obj" pos="0 0 {z0}"><freejoint name="obj"/>{g}</body>', ""
-    assert kind == "smoothball" and K == 6, "modes: the ball's 6 (breathing and the 5 quadrupoles) or none"
+    assert (kind, K) in (("smoothball", 6), ("smoothroll", 2)), "modes: the ball's 6, the roll's 2 or none"
     tiny = '<inertial pos="0 0 0" mass="1e-6" diaginertia="1e-12 1e-12 1e-12"/>'
     k3 = p["k3"] if p["k3"] > 0 or p["eta"] > 0 else 1e-6     # (a soft dof: the engine's implicit spring)
-    jnt = lambda i: (f'<joint name="soft_m{i}" type="slide" axis="0 0 1" stiffness="{p["k0"] if i == 0 else p["k2"]}" '
+    kk = lambda i: p["k0"] if i == 0 and kind == "smoothball" else p["k2"]
+    jnt = lambda i: (f'<joint name="soft_m{i}" type="slide" axis="0 0 1" stiffness="{kk(i)}" '
                      f'damping="{p["c"]}" armature="{p["armature"]}" frictionloss="{p["floss"]}" '
                      f'range="-0.01 0.01" limited="true" user="{k3} {p["eta"]}"/>')
     inner = g

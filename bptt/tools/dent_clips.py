@@ -112,12 +112,14 @@ def dent_scene(mv, mc, obj="obj", keep=None, extra=None):
         info = dict(kind="sphere", R=R)
     else:
         assert mv.geom_type[g] == CYLINDER, "dent_scene: a sphere or a cylinder"
-        rin = 0.0
+        rin, bore = 0.0, 1.0
         for i in range(mc.nnumeric):
             if mc.numeric(i).name == f"dent_tube:{obj}":
                 rin = float(mc.numeric(i).data[0])
+            if mc.numeric(i).name == f"dent_modes:{obj}" and len(mc.numeric(i).data) > 1:
+                bore = float(mc.numeric(i).data[1])
         v, f = tube(R, hh, rin)
-        info = dict(kind="tube", R=R, h=hh, rin=rin)
+        info = dict(kind="tube", R=R, h=hh, rin=rin, bore=bore)
     mi = b.add_mesh(v, f, quantize=False)
     b.add_geom(body, MESH, pos=mv.geom_pos[g], quat=mv.geom_quat[g], rgba=mv.geom_rgba[g], name=obj, mesh=mi)
     partner = [float(mc.geom_size[k][0]) if mc.geom_type[k] in (SPHERE, CAPSULE) else 0.0 for k in range(mc.ngeom)]
@@ -138,6 +140,11 @@ class Pose:
             self.m.jnt_axis[j] = 0.0
         self.qa = [int(self.m.jnt_qposadr[j]) for j in self.modes]
         self.d, self.g = mujoco.MjData(self.m), self.m.geom(obj).id
+        self.tube = int(self.m.geom_type[self.g]) == CYLINDER
+        self.bore = 1.0
+        for i in range(self.m.nnumeric):
+            if self.m.numeric(i).name == f"dent_modes:{obj}" and len(self.m.numeric(i).data) > 1:
+                self.bore = float(self.m.numeric(i).data[1])
 
     def __call__(self, q):
         import mujoco
@@ -145,25 +152,36 @@ class Pose:
         mujoco.mj_kinematics(self.m, self.d)
         return self.d.geom_xpos[self.g].copy(), self.d.geom_xmat[self.g].reshape(3, 3).copy(), q[self.qa]
 
-    def u(self, q, pts):
-        """The modes' outward displacement u(e) at world points pts (n, 3), m."""
+    def u(self, q, pts, nrm=None):
+        """The modes' outward displacement at world points pts (n, 3), m: a sphere's sum_k q_k Y_k(e); a tube's ring,
+        W (q_c cos 2 theta + q_s sin 2 theta), W from the outward normals nrm (n, 3) as forest_engine.dent's kind 2."""
         x, Rm, qm = self(q)
         if not len(qm) or not len(pts):
             return np.zeros(len(pts))
-        e = (np.asarray(pts) - x) @ Rm
-        e /= np.maximum(np.linalg.norm(e, axis=1, keepdims=True), 1e-12)
+        P = (np.asarray(pts) - x) @ Rm
+        if self.tube:
+            rho = np.maximum(np.hypot(P[:, 0], P[:, 1]), 1e-12)
+            nl = np.asarray(nrm) @ Rm
+            nr = (nl[:, 0] * P[:, 0] + nl[:, 1] * P[:, 1]) / rho
+            W = nr * np.where(nr >= 0, 1.0, self.bore)
+            return W * ((P[:, 0] ** 2 - P[:, 1] ** 2) / rho ** 2 * qm[0] + 2 * P[:, 0] * P[:, 1] / rho ** 2 * qm[1])
+        e = P / np.maximum(np.linalg.norm(P, axis=1, keepdims=True), 1e-12)
         return sh(e)[:, :len(qm)] @ qm
 
 
 def object_scalars(pose, q, con, obj):
-    """The deepest dent (the contacts' depth after the modes, -d + u(e)) and, with modes, the surface's outward
-    displacement at the poles and on the equator of the geom's frame, mm."""
+    """The deepest dent (the engine's contact depth, already after the modes) and, with modes, the ball's outward
+    displacement at the poles and on the equator of the geom's frame, the roll's ring amplitudes and its widening
+    across the squeeze (2 sqrt(q_c^2 + q_s^2): as much narrower along it), mm."""
     on = (con.geoms == obj).any(1)
     out = dict(dent_mm=0.0)
     if on.any():
-        out["dent_mm"] = float(1e3 * max(0.0, np.max(-con.dist[on] + pose.u(q, con.pos[on]))))
+        out["dent_mm"] = float(1e3 * max(0.0, np.max(-con.dist[on])))
     _, _, qm = pose(q)
-    if len(qm):
+    if len(qm) and pose.tube:
+        out.update({"modes.cos2_mm": float(1e3 * qm[0]), "modes.sin2_mm": float(1e3 * qm[1]),
+                    "modes.widen_mm": float(2e3 * np.hypot(qm[0], qm[1]))})
+    elif len(qm):
         Y = sh(np.array([[0, 0, 1.0], [1.0, 0, 0], [0, 1.0, 0]]))[:, :len(qm)] @ qm
         out.update({"modes.pole_mm": float(1e3 * Y[0]), "modes.equator_x_mm": float(1e3 * Y[1]),
                     "modes.equator_y_mm": float(1e3 * Y[2])})
