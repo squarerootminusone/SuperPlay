@@ -6,7 +6,8 @@
 One JSON line per check on stdout, all of them in OUT.json:
 build    the scene as the engine sees it: bodies (raw and fused), dofs, actuators, pairs, contacts and rows per world;
          actor input and action sizes; the bank (objects, chains, start gaps); the start palms' IK error
-rollout  64 worlds, 50 control steps of random actions: finite states and rewards, the reward terms, fingertip contacts
+rollout  (float32: the env's own reset and step are float32) 64 worlds, 50 control steps of random actions: finite
+         states and rewards, the reward terms, fingertip contacts
 parity   MuJoCo C (each object on its own model copy, scene.p2p_model) drives tools/g1script.py's scripted two-hand
          attempts for --per_kind objects of each kind (balls and boxes squeezed between the palms and lifted, tools
          handed over). From every control step's state both simulators take one control step with the same servo
@@ -33,6 +34,22 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 def pct(x, q=(50, 99, 100)):
     x = np.asarray(x, np.float64).ravel()
     return [float(np.percentile(x, k)) for k in q] if x.size else None
+
+
+def rollout(env, tk, s, o, B, a, L, emit, jax, pct):
+    """64 worlds, 50 control steps of random actions from the task's reset (float32)."""
+    def body(st, u):
+        s2 = env.batch_step(st, u)
+        r, terms = tk.reward(s2.ts, env.applied(u), st.ts)
+        return s2, (r, terms, s2.ts.aux["tipc"].sum(-1))
+    A = 0.5 * jax.random.normal(jax.random.PRNGKey(a.seed + 1), (50, B, tk.nu))
+    s2, (r, terms, tc) = jax.jit(lambda st, A: jax.lax.scan(body, st, A))(s, A)
+    q2 = np.asarray(s2.ts.qpos)
+    emit("rollout", finite=bool(np.isfinite(q2).all() and np.isfinite(np.asarray(r)).all()), actor_input=int(o.shape[1]),
+         reward_mean=float(np.asarray(r).mean()), terms={k: float(np.asarray(v).mean()) for k, v in terms.items()},
+         tip_contacts_mean=float(np.asarray(tc).mean()), ended=float(np.asarray(env.terminated(s2)).mean()),
+         obj_z_end=pct(q2[:, L["obj_q"] + 2], (0, 50, 100)))
+
 
 
 def main():
@@ -88,18 +105,8 @@ def main():
     B = 64
     s = env.batch_reset(jax.random.PRNGKey(a.seed), B)
     o, _ = env.policy_obs(s)
-
-    def body(st, u):
-        s2 = env.batch_step(st, u)
-        r, terms = tk.reward(s2.ts, env.applied(u), st.ts)
-        return s2, (r, terms, s2.ts.aux["tipc"].sum(-1))
-    A = 0.5 * jax.random.normal(jax.random.PRNGKey(a.seed + 1), (50, B, tk.nu))
-    s2, (r, terms, tc) = jax.jit(lambda st, A: jax.lax.scan(body, st, A))(s, A)
-    q2 = np.asarray(s2.ts.qpos)
-    emit("rollout", finite=bool(np.isfinite(q2).all() and np.isfinite(np.asarray(r)).all()), actor_input=int(o.shape[1]),
-         reward_mean=float(np.asarray(r).mean()), terms={k: float(np.asarray(v).mean()) for k, v in terms.items()},
-         tip_contacts_mean=float(np.asarray(tc).mean()), ended=float(np.asarray(env.terminated(s2)).mean()),
-         obj_z_end=pct(q2[:, L["obj_q"] + 2], (0, 50, 100)))
+    if not fp64:
+        rollout(env, tk, s, o, B, a, L, emit, jax, pct)
 
     # ---- parity: scripted attempts in MuJoCo C, every control step's state stepped by both simulators
     reach = gg.Reach(a.reach)
@@ -205,6 +212,9 @@ def main():
     out = {"records": N}
     for nm, m_ in (("all", cls >= 0), ("no_hand", cls == 0), ("one_hand", cls == 1), ("both_hands", cls == 2)):
         out[nm] = {"n": int(m_.sum()), **({k_: pct(v_[m_]) for k_, v_ in diff.items()} if m_.any() else {})}
+    worst = np.argsort(-diff["obj_vel"])[:6]           # the largest object velocity differences: which attempt, when
+    out["worst"] = [dict(record=int(i), kind=tho.KINDS[int(P["kind"][K[i]])], k=int(K[i]), hands=int(cls[i]),
+                         **{k_: float(v_[i]) for k_, v_ in diff.items()}) for i in worst]
     emit("parity", quantiles="p50, p99, max", **out)
 
     # ---- grad: the engine's gradient against its own central differences
