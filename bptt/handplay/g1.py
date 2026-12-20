@@ -47,7 +47,6 @@ HOME = {"left": (-0.08, 0.24, 0.30), "right": (-0.08, -0.24, 0.30)}   # palms at
 # the start pose of the arms before the palms are placed (hoiscript's G1_POSE)
 POSE = {"shoulder_pitch": -0.45, "left_shoulder_roll": 0.15, "right_shoulder_roll": -0.15, "elbow": 1.0}
 CROSS_BODIES = ("hand_C_MC", "_DP", "wrist_yaw_link", "wrist_pitch_link")   # cross="tips": these bodies' shapes
-PAD_JOINT = "left_wrist_roll_joint"      # carries the inert tendon servo the engine needs (scene._compose_sharpa)
 
 
 def arm_joints(side):
@@ -254,14 +253,9 @@ def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT
             j.set("armature", str(arma))
             ET.SubElement(act, "position", name=f"A_{n}", joint=n, kp=f"{kp:g}", kv=f"{kv:g}",
                           forcerange=f"{-lim} {lim}", ctrlrange=j.get("range") or "-3.14 3.14")
-    # the inert tendon servo the engine's tendon-actuator table needs (scene._compose_sharpa), here on a wrist joint
-    # with a gain so small that it does nothing (1e-6 N m per rad)
-    ten = root.find("tendon")
-    if ten is None:
-        ten = ET.SubElement(root, "tendon")
-    fx = ET.SubElement(ten, "fixed", name="pad_t")
-    ET.SubElement(fx, "joint", joint=PAD_JOINT, coef="1")
-    ET.SubElement(act, "position", name="pad_ta", tendon="pad_t", kp="1e-06", ctrlrange="-0.001 0.001")
+    # no inert tendon servo (the one-hand scene's pad_ta, scene._compose_sharpa): the engine takes a tendon servo only on
+    # a dof without a joint servo, and the G1 has none to spare (64 dofs: 14 arm and 44 finger joints, all servoed, and
+    # the object's); engine m18 builds no tendon code for a model without tendons (forest_engine.tendon.applies)
     # table, light, object
     wb = root.find("worldbody")
     hx, hy, hz = tb["half_x"], tb["half_y"], tb["half_z"]

@@ -1,10 +1,11 @@
 #!/bin/bash
-#SBATCH --account=ab037 --nodes=1 --ntasks-per-node=1 --cpus-per-task=288 --partition=debug --time=00:45:00
+#SBATCH --account=ab037 --nodes=1 --ntasks-per-node=1 --cpus-per-task=288 --partition=debug --time=00:55:00
 #SBATCH --job-name=g1-check1
 #SBATCH --output=/iopsstor/scratch/cscs/paulmist/p2p-g1-20261220/logs/%x-%j.out
 # Two-hand play on the G1 (task.robot=g1), checks before round 1, from the code copy codes/$CODE (env-m18d.sh):
 #   phase 1, side by side: GPU 0 tools/g1envcheck.py in float64 (engine against MuJoCo C on scripted two-hand grasps,
-#   gradient check), GPU 1 the same in float32 (it also builds the float32 engine for the scene), GPU 2 a 4 min training
+#   gradient check; then a short rollout and window gradient under compute-sanitizer memcheck: the scene has no tendon
+#   servo, which old engines read out of bounds), GPU 1 the same in float32 (it also builds the float32 engine for the scene), GPU 2 a 4 min training
 #   smoke of the tools-only arm (its own scene: the pool's bounds differ), GPU 3 the KUKA default's bitwise check
 #   (tools/bitcheck.py, configs/p2p_tools.toml) of this code against main before it (codes/$BASE), and against
 #   p2p-xspeed-20261220/runs/ref1/bitref/m18d.npz (branch xspeed's code) for reference;
@@ -27,7 +28,8 @@ arms() {  # arms "LINES" (timing/nabla_runs.sh)
     "source $ENVF && export DK_FP64=0 && cd \$HP_CODE && CONFIG=configs/g1_play.toml ARMS='$1' TASK_OVERRIDE=' ' PREBUILD_SCENES=none RUN=$O bash $CODE/timing/nabla_runs.sh" < /dev/null 2>&1 | grep -v skybox
 }
 A="learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|eval.every=100|run.seed=0"
-run 0 check64 1 python tools/g1envcheck.py configs/g1_play.toml $O/check64.json --reach $REACH --per_kind 2 --grad 8 &
+( run 0 check64 1 python tools/g1envcheck.py configs/g1_play.toml $O/check64.json --reach $REACH --per_kind 2 --grad 8
+  run 0 sanit 0 "timeout 1500 compute-sanitizer --tool memcheck --error-exitcode 9 python tools/bitcheck.py configs/g1_play.toml --out $O/sanit.npz --n 64 --warm 3 --horizon 2; echo sanitizer_rc=\$?" ) &
 run 1 check32 0 python tools/g1envcheck.py configs/g1_play.toml $O/check32.json --reach $REACH --per_kind 2 --grad 0 &
 P1=$!
 arms "2 smoke_tools nm $A|task.g1_kinds=tool bench 4" &
@@ -50,4 +52,5 @@ for l in L:
     if 'eval' in l or any(k.startswith('eval') for k in l): print(json.dumps(l)[:900])
 " 2>&1 | tail -6
 done
+echo "== sanitizer"; grep -E "ERROR SUMMARY|sanitizer_rc|Invalid|worlds_with" $O/sanit.log | head -8
 echo "CHECK1_DONE $(date +%T)"
