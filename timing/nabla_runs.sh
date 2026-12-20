@@ -69,7 +69,7 @@ arm() {  # arm GPU NAME LEARNER CHANGES MODE MIN
            local kn=${mode#ncu_}; [ $kn = adj ] && kn=k_adjoint || kn=k_$kn
            envs+=(DK_NVCC_EXTRA=-lineinfo)
            pre=(ncu --target-processes all --kernel-name-base function -k "regex:^${kn}\$" --launch-skip $ncu_skip
-                --launch-count 1 --set full --import-source yes --graph-profiling node -o $RUN/$nm -f);;
+                --launch-count 1 --kill yes --set full --import-source yes --graph-profiling node -o $RUN/$nm -f);;
     timers) envs+=(NABLAPO_STAGE_TIMERS=1);;
     plain) case $lr in *nm) sets+=(eval.every=50);; *) sets+=(eval.every=200);; esac;;  # success curve (eval time is
   esac                                                                                   # not training time)
