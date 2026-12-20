@@ -21,7 +21,7 @@ Contact, per MuJoCo contact point (every pair the model collides, margins raised
           -mu f_n v_t / sqrt(|v_t|^2 + eps^2). No torsional or rolling friction.
   joint limits: the same ramp on the limit violation, k_lim, delta 5 mrad, critically damped on the dof's inertia.
 
-Setting grammar, comma separated: h<ms> (step, default 20), k<N/m> (3e4), d<mm> (0.5), z<zeta> (1), anchor | reg,
+Setting grammar, comma or + separated (+ inside sbatch --export): h<ms> (step, default 20), k<N/m> (3e4), d<mm> (0.5), z<zeta> (1), anchor | reg,
 eps<m/s> (0.01), kt<ratio of k> (1), cap<n> (50), tol<max |dv|> (1e-5), fixed (exactly cap iterations, no tolerance).
 "mj" and "mj<ms>" are MuJoCo's own step (the model's, or the given step).
 
@@ -68,7 +68,7 @@ def parts(m):
 
 def parse(s):
     o = dict(h=0.02, k=3e4, d=0.5e-3, z=1.0, fr="anchor", eps=0.01, kt=1.0, cap=50, tol=1e-5, fixed=False, mj=None)
-    for t in s.split(","):
+    for t in s.replace("+", ",").split(","):
         t = t.strip()
         if t == "mj":
             o["mj"] = 0.0
