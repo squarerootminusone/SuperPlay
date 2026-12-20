@@ -47,7 +47,7 @@ DEFAULTS = {
     # the contact rows) and a soft law per contact, F = a delta^p by the partner's radius (LAWS). Ball: breathing k0
     # (rubber + air) and quadrupole k2 stiffness, armature 0.12 kg (the modal mass, mass / 4 pi = 1.9 g, let the
     # contact solve push the modes instead of the ball, which then bounced 4 mm on the table at rest; NablaEngine's
-    # dent.check wants at least 6 / (4 pi) x the mass; c / armature = 74 kHz, far above the step), damping c and the wedge
+    # dent.check wants at least 6 / (4 pi) x the mass; armature / c = 14 us, far below the step), damping c and the wedge
     # friction eta fitted to Lewis's slow and fast plate loops (deform/out/ball_rig_fit.json); margin the reach within
     # which a contact the modes may close is reported. Roll: no modes (step 1: the local law carries it), the side law
     # by the contact's normal: the end face's law within 45 deg of the axis, else the side's (each for the partner's
