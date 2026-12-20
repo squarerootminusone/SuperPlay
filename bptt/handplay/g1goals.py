@@ -4,8 +4,9 @@ Play2Perfect's goal chains drawn with that test (task.robot=g1).
 The reach map: per hand, per 2 cm voxel over the table, a 26-bit mask of the directions the palm can face there (bit k:
 DIRS[k]). A hand holds an object at a goal pose when its palm can be where a grasp of that object kind puts it, facing
 the object:
-- tool: one hand, its palm at the tool's centre facing any of at least DEX directions (as the one-hand task, which
-  only asks the arm to reach);
+- tool: one hand on the handle (GRIP of the handle's half length back from the centre, away from the head; the centre
+  for a tool without a head), facing any of at least DEX directions, with the handle pointing back toward that hand's
+  shoulder (handle_ok): no goal where the handle points away from the robot and the hand would have to hold the head;
 - ball: the palms on the ball's left and right (world y), CLEAR off its surface, the left one facing -y and the right
   one +y (within FACE_DEG);
 - bigbox: the palms on the two faces whose normals point most along +y and -y, facing into the box;
@@ -14,9 +15,13 @@ the object:
 The functions take numpy or jax.numpy arrays (xp), so that the training env (jax) and the tools (numpy) share them.
 
 Chains (chain()): Play2Perfect's steps (handplay.env P2P_DELTA_M, P2P_DELTA_DEG) from the previous goal inside VOL,
-GOAL_DRAWS candidates per goal, the first the hands can hold; with probability p_cross the candidates are drawn instead
-in the zone of the hand that cannot reach the current goal (or, from a goal both reach, in either hand's own zone), so
-that the object has to pass from one hand to the other."""
+GOAL_DRAWS candidates per goal, one of those the hands can hold drawn with weight ZONE_W[zone at its centre] (more goals
+where only one hand reaches the centre than plain draws give: about 20% on each side for balls and boxes); with
+probability p_cross the candidates are drawn instead in the zone of the hand that cannot reach the current goal (or,
+from a goal both reach, in either hand's own zone), so that the object has to pass from one hand to the other. A tool's
+cross-zone candidate is also turned about z so that its handle points toward the receiving hand's shoulder (within
+CROSS_YAW_DEG), and tilted by up to CROSS_TILT_DEG: these goals already break the 10 cm step, and a handover may turn
+the tool."""
 import numpy as np
 
 from handplay import two_hand_objects as tho
@@ -29,6 +34,16 @@ PICK_UP = 0.03
 # the goal volume: the table's area (handplay.g1.TABLE, 1.5 cm in from its edges) from 7 cm to 40 cm above it
 VOL_LO, VOL_HI = (-0.135, -0.485, 0.07), (0.135, 0.485, 0.40)
 GOAL_DRAWS = 24
+# tools: the grip on the handle, and how the handle must point at a goal (handle_ok)
+GRIP = 0.35
+HANDLE_DEG, TILT_DEG = 70.0, 40.0
+CROSS_YAW_DEG, CROSS_TILT_DEG = 50.0, 15.0
+# the G1's shoulder roll links with the default placement (handplay.g1: robot_x -0.30, robot_z 0.033, lean 0.35)
+SHOULDER = {"left": (-0.225, 0.139, 0.316), "right": (-0.225, -0.139, 0.316)}
+# goal draw weight per zone at the candidate's centre (0 neither, 1 left only, 2 right only, 3 both), for about 20% of
+# the goals on each side (tools/g1goals.py, 3 seeds x 300 chains; with equal weights the left side gets a few % more
+# ball goals than the right)
+ZONE_W = {"ball": (1.0, 1.9, 2.6, 1.0), "bigbox": (1.0, 2.5, 2.9, 1.0)}
 
 
 class Reach:
@@ -79,10 +94,14 @@ def popcount(b, xp):
 
 def holdable(reach, kind, pos, R, size, xp=np):
     """(...,) whether the hands can hold an object of kind (..., int: two_hand_objects.KINDS index) at pos (..., 3) turned
-    by R (..., 3, 3); size (..., 3) its half extents (a ball: radius in every entry; a tool: unused)."""
+    by R (..., 3, 3); size (..., 3) from sizes(): half extents (a ball: its radius in every entry; a tool: the handle's
+    half length, 1 if it has a head, 0)."""
     ey = xp.asarray([0.0, 1.0, 0.0], xp.float32)
-    # tool: one hand at the centre
-    tool = reach.ok("left", pos, xp=xp) | reach.ok("right", pos, xp=xp)
+    # tool: one hand on the handle, the handle pointing back toward that hand
+    head = size[..., 1:2]
+    grip = pos - GRIP * size[..., :1] * head * R[..., :, 0]
+    tool = ((reach.ok("left", grip, xp=xp) & handle_ok("left", grip, R, head[..., 0], xp))
+            | (reach.ok("right", grip, xp=xp) & handle_ok("right", grip, R, head[..., 0], xp)))
     # ball: palms on its left and right, facing it
     r = size[..., :1]
     lp, rp = pos + (r + CLEAR) * ey, pos - (r + CLEAR) * ey
@@ -109,10 +128,25 @@ def holdable(reach, kind, pos, R, size, xp=np):
                                                              xp.where(kind == K.index("bigbox"), box, bar)))
 
 
+def handle_ok(side, grip, R, head, xp=np):
+    """(...,) whether a tool turned by R (..., 3, 3) and held at grip (..., 3) by the side's hand points its handle back
+    toward that hand: the handle (the tool's -x axis, away from the head; either way along the axis for a tool without
+    a head, head (...,) 0) within HANDLE_DEG of the level direction from the grip to the side's shoulder, and at most
+    TILT_DEG from level."""
+    h = -R[..., :, 0]
+    u = xp.asarray(SHOULDER[side][:2], xp.float32) - grip[..., :2]
+    c = xp.sum(h[..., :2] * u, -1) / (xp.linalg.norm(h[..., :2], axis=-1) * xp.linalg.norm(u, axis=-1) + 1e-9)
+    c = xp.where(head > 0.5, c, xp.abs(c))
+    return (c >= np.cos(np.radians(HANDLE_DEG))) & (xp.abs(h[..., 2]) <= np.sin(np.radians(TILT_DEG)))
+
+
 def sizes(P):
-    """(N, 3) the half extents holdable() takes: a ball's radius three times, a box's or bar's half extents, a tool's
-    handle box (unused)."""
-    return np.where((P["kind"] == tho.KINDS.index("ball"))[:, None], P["cyl_size"][:, :1].repeat(3, 1), P["box"])
+    """(N, 3) what holdable() takes as size: a ball's radius three times, a box's or bar's half extents, a tool's
+    (handle half length, 1 if it has a head else 0, 0)."""
+    tool = np.stack([np.where(P["cyl"], P["cyl_size"][:, 1], P["box"][:, 0]), P["head_on"].astype(float),
+                     np.zeros(len(P["kind"]))], 1)
+    out = np.where((P["kind"] == tho.KINDS.index("ball"))[:, None], P["cyl_size"][:, :1].repeat(3, 1), P["box"])
+    return np.where((P["kind"] == tho.KINDS.index("tool"))[:, None], tool, out)
 
 
 def rodrigues(axis, ang):
@@ -124,12 +158,15 @@ def rodrigues(axis, ang):
     return np.eye(3) + s * K + (1 - c) * (K @ K)
 
 
-def chain(reach, kind, size, start_pos, start_R, n, rng, p_cross=0.0, delta_m=0.1, delta_deg=90.0, draws=GOAL_DRAWS):
+def chain(reach, kind, size, start_pos, start_R, n, rng, p_cross=0.0, delta_m=0.1, delta_deg=90.0, draws=GOAL_DRAWS,
+          zone_w=None):
     """One chain of n goals (numpy, one object): positions (n, 3), rotations (n, 3, 3), each goal's zone (n,), whether
     it was a cross-zone draw (n,), whether the hands can hold it (n,; False where no candidate could be held and the
     first candidate was kept)."""
     pos, R = np.asarray(start_pos, float), np.asarray(start_R, float)
     lo, hi = np.array(VOL_LO), np.array(VOL_HI)
+    name = tho.KINDS[kind]
+    zw = np.asarray(ZONE_W.get(name, (1.0, 1.0, 1.0, 1.0)) if zone_w is None else zone_w, float)
     out_p, out_R, zones, cross, held = [], [], [], [], []
     for _ in range(n):
         cz = bool(rng.uniform() < p_cross)
@@ -143,12 +180,23 @@ def chain(reach, kind, size, start_pos, start_R, n, rng, p_cross=0.0, delta_m=0.
             dp = cand - pos
         else:
             dp = rng.uniform(-delta_m, delta_m, size=(draws, 3))
-        ax = rng.normal(size=(len(dp), 3))
-        ang = rng.uniform(-np.radians(delta_deg), np.radians(delta_deg), size=len(dp))
-        cR = rodrigues(ax, ang) @ R
         cp = np.clip(pos + dp, lo, hi)
+        if cz and name == "tool":                       # turned so that the handle points to the receiving hand
+            side = "left" if want == 1 else "right"
+            h = -R[:, 0]
+            u = np.asarray(SHOULDER[side][:2]) - cp[:, :2]
+            yaw = (np.arctan2(u[:, 1], u[:, 0]) - np.arctan2(h[1], h[0])
+                   + rng.uniform(-1, 1, len(cp)) * np.radians(CROSS_YAW_DEG))
+            tilt_ax = np.stack([rng.normal(size=len(cp)), rng.normal(size=len(cp)), np.zeros(len(cp))], 1)
+            tilt = rng.uniform(-1, 1, len(cp)) * np.radians(CROSS_TILT_DEG)
+            cR = rodrigues(tilt_ax, tilt) @ rodrigues(np.tile([0.0, 0.0, 1.0], (len(cp), 1)), yaw) @ R
+        else:
+            ax = rng.normal(size=(len(dp), 3))
+            ang = rng.uniform(-np.radians(delta_deg), np.radians(delta_deg), size=len(dp))
+            cR = rodrigues(ax, ang) @ R
         ok = holdable(reach, np.full(len(cp), kind), cp, cR, np.broadcast_to(size, (len(cp), 3)))
-        j = int(np.argmax(ok)) if ok.any() else 0
+        w = ok * zw[reach.zone(cp)]
+        j = int(rng.choice(len(cp), p=w / w.sum())) if w.sum() > 0 else 0
         pos, R = cp[j], cR[j]
         out_p.append(pos); out_R.append(R); zones.append(int(reach.zone(pos[None])[0])); cross.append(cz)
         held.append(bool(ok[j]))

@@ -4,8 +4,9 @@ JSON of sample chains for the task page:
   python tools/g1goals.py --reach out/reach_main.npz --out out/g1goals.json [--chains 200] [--p_cross 0.5]
 
 Per object kind, `chains` objects of the pool (in turn), each from a start on the table: a pose the hands can hold
-(ball, bigbox, bar) or, for a tool, a spot one palm reaches facing down 3 cm above the tool and only one hand reaches
-(so that the first cross-zone goal asks for a handover). Then 50 goals: Play2Perfect's steps, and for tools with
+(ball, bigbox, bar) or, for a tool, a spot where one palm reaches its handle facing down 3 cm above it, only one hand
+reaches, and the handle points back toward that hand (handplay.g1goals.handle_ok; so that the first cross-zone goal asks
+for a handover). Then 50 goals: Play2Perfect's steps, and for tools with
 probability p_cross a goal in the other hand's zone."""
 import argparse
 import json
@@ -55,10 +56,12 @@ def start(reach, P, k, kind, rng, tries=400):
         xy = rng.uniform(-(room - ext), room - ext)
         p = np.array([xy[0], xy[1], float(P["rest_z"][k])])
         if kind == tho.KINDS.index("tool"):
-            q = p + np.array([0, 0, 0.03])
+            grip = p - gg.GRIP * sz[0] * sz[1] * R[:, 0]
+            q = grip + np.array([0, 0, 0.03])
             lf = bool(reach.ok("left", q[None], down[None])[0])
             rt = bool(reach.ok("right", q[None], down[None])[0])
-            good = lf != rt                             # exactly one hand reaches it palm down
+            side = "left" if lf else "right"            # exactly one hand reaches its handle palm down, and the
+            good = lf != rt and bool(gg.handle_ok(side, grip[None], R[None], sz[1:2])[0])   # handle points to it
         else:
             good = bool(gg.holdable(reach, np.array([kind]), p[None], R[None], sz[None])[0])
         if good:
@@ -78,6 +81,8 @@ def main():
     ap.add_argument("--p_cross", type=float, default=0.5)
     ap.add_argument("--keep", type=int, default=6, help="sample chains per kind written to the JSON")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--zone_w", type=float, default=None,
+                    help="balls and boxes: draw weight of the one-hand zones (default handplay.g1goals.ZONE_W)")
     a = ap.parse_args()
     reach = gg.Reach(a.reach)
     P = tho.pool()
@@ -88,14 +93,19 @@ def main():
         ks = np.flatnonzero(P["kind"] == kind)
         if not len(ks):                   # a kind the pool leaves out (bars by default)
             continue
-        st = dict(starts_ok=0, goals=0, held=0, cross=0, zone=[0, 0, 0, 0], step_m=[], turn_deg=[], handover_goals=0)
+        st = dict(handle_out=0, head_goals=0, starts_ok=0, goals=0, held=0, cross=0, zone=[0, 0, 0, 0], step_m=[], turn_deg=[], handover_goals=0)
         sample = []
         for c in range(a.chains):
             k = int(ks[c % len(ks)])
             p0, R0, ok = start(reach, P, k, kind, rng)
             st["starts_ok"] += ok
             pc = a.p_cross if name == "tool" else 0.0
-            gp, gR, z, cr, held = gg.chain(reach, kind, S[k], p0, R0, a.goals, rng, p_cross=pc)
+            zw = None if a.zone_w is None or name == "tool" else (1.0, a.zone_w, a.zone_w, 1.0)
+            gp, gR, z, cr, held = gg.chain(reach, kind, S[k], p0, R0, a.goals, rng, p_cross=pc, zone_w=zw)
+            if name == "tool" and S[k][1] > 0.5:        # handle pointing away from the robot (from the pelvis)
+                h = -gR[:, :, 0]
+                st["handle_out"] += int((np.sum(h[:, :2] * (gp[:, :2] - [g1.ROBOT_X, 0.0]), 1) > 0).sum())
+                st["head_goals"] += len(gp)
             st["goals"] += len(gp)
             st["held"] += int(held.sum())
             st["cross"] += int(cr.sum())
@@ -115,6 +125,7 @@ def main():
         summ = dict(chains=a.chains, starts_ok=st["starts_ok"] / a.chains, held=st["held"] / n, cross=st["cross"] / n,
                     zone={k: st["zone"][i] / n for i, k in enumerate(("none", "left_only", "right_only", "both"))},
                     handovers_per_chain=st["handover_goals"] / a.chains,
+                    handle_out=st["handle_out"] / max(st["head_goals"], 1),
                     step_m=[round(float(np.percentile(st["step_m"], q)), 3) for q in (10, 50, 90)],
                     turn_deg=[round(float(np.percentile(st["turn_deg"], q)), 1) for q in (10, 50, 90)])
         out["kinds"][name] = dict(summary=summ, chains=sample)

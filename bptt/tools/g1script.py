@@ -261,7 +261,8 @@ def plans(kind, P, k, mode, goal=None, first=None):
 
 def tool_start(reach, P, k, rng, tries=400):
     """(pos, R, side) for a scripted tool pick: lying roughly crosswise (axis within 25 degrees of y) where at 15 cm only one hand reaches (its own
-    zone, its grip (0.35 of the handle's half length from the centre) reached by that hand palm down 2 and 6 cm above.
+    zone, its grip (0.35 of the handle's half length from the centre) reached by that hand palm down 2 and 6 cm above,
+    and its handle pointing back toward that hand (handplay.g1goals.handle_ok).
     The sampler's starts (tools/g1goals.py) also take tools at the edge of the reach, where the scripted grip, whose
     yaw is fixed by the tool's, often stops short."""
     hl = float(P["cyl_size"][k][1] if P["cyl"][k] else P["box"][k][0])
@@ -274,6 +275,8 @@ def tool_start(reach, P, k, rng, tries=400):
         grip = c - 0.35 * hl * R[:, 0]
         if abs(grip[1]) > g1.TABLE["half_y"] - 0.05 or reach.zone(np.array([[c[0], c[1], 0.15]]))[0] != (1 if side == "left" else 2):
             continue
+        if not gg.handle_ok(side, grip[None], R[None], np.array([float(P["head_on"][k])]))[0]:
+            continue                      # the handle points back toward the hand (as every goal's)
         if all(reach.ok(side, (grip + [0, 0, dz])[None], down)[0] for dz in (0.02, 0.06)):
             return c, R, side
     raise RuntimeError(f"no tool start for object {k}")
