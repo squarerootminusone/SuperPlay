@@ -23,7 +23,9 @@ Contact, per MuJoCo contact point (every pair the model collides, margins raised
 
 Setting grammar, comma or + separated (+ inside sbatch --export): h<ms> (step, default 20), k<N/m> (3e4), d<mm> (0.5), z<zeta> (1), anchor | reg,
 eps<m/s> (0.01), kt<ratio of k> (1), cap<n> (50), tol<max |dv|> (1e-5), fixed (exactly cap iterations, no tolerance),
-nocouple (leave the friction cap's dependence on the normal force out of H).
+nocouple (leave the friction cap's dependence on the normal force out of H), frozen (collide once per step at
+q0 (+) h v0 and linearize the penetration in v: one collision pass per step), dm<mm> (contacts seen this much further
+out; for frozen; default 0).
 "mj" and "mj<ms>" are MuJoCo's own step (the model's, or the given step).
 
 Prints per setting, pooled over the windows, the same numbers as tools/kinkcause.py: per control step the hand-tool
@@ -69,7 +71,7 @@ def parts(m):
 
 def parse(s):
     o = dict(h=0.02, k=3e4, d=0.5e-3, z=1.0, fr="anchor", eps=0.01, kt=1.0, cap=50, tol=1e-5, fixed=False, mj=None, nocouple=False,
-             arm=1e-4)
+             arm=1e-4, frozen=False, dm=0.0)
     for t in s.replace("+", ",").split(","):
         t = t.strip()
         if t == "mj":
@@ -82,6 +84,10 @@ def parse(s):
             o["fixed"] = True
         elif t == "nocouple":
             o["nocouple"] = True
+        elif t == "frozen":
+            o["frozen"] = True
+        elif t.startswith("dm"):
+            o["dm"] = float(t[2:]) * 1e-3
         elif t.startswith("eps"):
             o["eps"] = float(t[3:])
         elif t.startswith("kt"):
@@ -115,9 +121,10 @@ class Implicit:
     def __init__(self, m, o):
         self.m, self.o = m, o
         self.d = mujoco.MjData(m)
-        m.geom_margin[:] = m.geom_margin + o["d"]
+        m.geom_margin[:] = m.geom_margin + o["d"] + o["dm"]
         if m.npair:
-            m.pair_margin[:] = m.pair_margin + o["d"]
+            m.pair_margin[:] = m.pair_margin + o["d"] + o["dm"]
+        self.geo = None
         self.ob, self.palm, self.og, self.hg = parts(m)
         nv = m.nv
         self.nv = nv
@@ -179,26 +186,36 @@ class Implicit:
                     continue
                 f[dof] += sgn * fn
                 Kq[dof, dof] += kl * ds; Cv[dof, dof] += cl * ds
-        # contacts
-        nc = d.ncon
+        # contacts: collided at this trial q, or (frozen) once per step at its first evaluation, the penetration then
+        # linearized in v (phi = phi_0 - h J_n (v - v_0)) and the contact set, frames, Jacobians and m_eff kept
+        if o["frozen"] and self.geo is not None:
+            g_ = self.geo
+            nc, Jn, Jt, mu, keys, pos, frames, ht, meff = (g_[x] for x in ("nc", "Jn", "Jt", "mu", "keys", "pos", "frames", "ht", "meff"))
+            phi = g_["phi"] - h * (Jn @ (v - g_["vref"])) if nc else None
+        else:
+            nc = d.ncon
+            if nc:
+                Jn, Jt, phi, mu, keys, pos, frames, ht = np.zeros((nc, nv)), np.zeros((nc, 2, nv)), np.zeros(nc), np.zeros(nc), [], [], [], []
+                for i in range(nc):
+                    c = d.contact[i]
+                    g1, g2 = int(c.geom1), int(c.geom2)
+                    b1, b2 = int(m.geom_bodyid[g1]), int(m.geom_bodyid[g2])
+                    mujoco.mj_jac(m, d, self.jp1, None, c.pos, b1)
+                    mujoco.mj_jac(m, d, self.jp2, None, c.pos, b2)
+                    J = self.jp2 - self.jp1
+                    F = c.frame.reshape(3, 3)
+                    Jn[i] = F[0] @ J; Jt[i] = F[1:] @ J
+                    phi[i] = -c.dist; mu[i] = c.friction[0]
+                    keys.append((g1, g2)); pos.append(c.pos.copy()); frames.append(F.copy())
+                    ht.append((g1 in self.og and g2 in self.hg) or (g2 in self.og and g1 in self.hg))
+                L = np.linalg.cholesky(M)
+                X = np.linalg.solve(L, Jn.T)
+                meff = 1.0 / np.maximum((X * X).sum(0), 1e-12)
+            if o["frozen"]:
+                self.geo = dict(nc=nc, vref=v.copy()) if not nc else dict(nc=nc, Jn=Jn, Jt=Jt, mu=mu, keys=keys, pos=pos, frames=frames,
+                                                                        ht=ht, meff=meff, phi=phi.copy(), vref=v.copy())
         rec = []
         if nc:
-            Jn, Jt, phi, mu, keys, pos, frames, ht = np.zeros((nc, nv)), np.zeros((nc, 2, nv)), np.zeros(nc), np.zeros(nc), [], [], [], []
-            for i in range(nc):
-                c = d.contact[i]
-                g1, g2 = int(c.geom1), int(c.geom2)
-                b1, b2 = int(m.geom_bodyid[g1]), int(m.geom_bodyid[g2])
-                mujoco.mj_jac(m, d, self.jp1, None, c.pos, b1)
-                mujoco.mj_jac(m, d, self.jp2, None, c.pos, b2)
-                J = self.jp2 - self.jp1
-                F = c.frame.reshape(3, 3)
-                Jn[i] = F[0] @ J; Jt[i] = F[1:] @ J
-                phi[i] = -c.dist; mu[i] = c.friction[0]
-                keys.append((g1, g2)); pos.append(c.pos.copy()); frames.append(F.copy())
-                ht.append((g1 in self.og and g2 in self.hg) or (g2 in self.og and g1 in self.hg))
-            L = np.linalg.cholesky(M)
-            X = np.linalg.solve(L, Jn.T)
-            meff = 1.0 / np.maximum((X * X).sum(0), 1e-12)
             k = o["k"]; c_ = 2 * o["z"] * np.sqrt(k * meff)
             s, ds = ramp(phi, o["d"])
             vn = Jn @ v
@@ -252,6 +269,7 @@ class Implicit:
     def step(self, q0, v0, h):
         o = self.o
         v = v0.copy()
+        self.geo = None
         r, H, q, rec = self.evaluate(q0, v0, v, h)
         it, ev, conv, loose = 0, 1, False, 0
         for it in range(1, o["cap"] + 1):
