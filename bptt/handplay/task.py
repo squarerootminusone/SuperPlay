@@ -158,7 +158,8 @@ class HandplayConfig(BenchConfig):
                          bitwise=True)
     soft: str = opt("", "a deformable object in place of the box, built from bodies, joints and springs "
                     "(handplay.soft_objects): tproll (a squishy toilet roll), stressball, spatula (wooden, rubber blade); "
-                    "'' (default): none", choices=("", "tproll", "stressball", "spatula"), bitwise=True)
+                    "smoothball, smoothroll (smooth shapes with mode dofs, cost probes); '' (default): none",
+                    choices=("", "tproll", "stressball", "spatula", "smoothball", "smoothroll"), bitwise=True)
     soft_params: str = opt("", "task.soft's parameters, 'name=value,...' over handplay.soft_objects.DEFAULTS (to be "
                            "fitted to bench measurements)", bitwise=True)
     anchor: float = opt(0.0, "friction anchors (NablaEngine forest_engine.anchor, SuperDex-style presliding): a tangential "
