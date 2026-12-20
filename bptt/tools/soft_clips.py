@@ -95,7 +95,6 @@ def rig(a):
 def p2p(a):
     import mujoco
     import physical_analysis as pa
-    from physical_analysis import sources
     rec_dir = Path(a.rec)
     z = dict(np.load(rec_dir / "record.npz"))
     meta = json.loads((rec_dir / "record.json").read_text())
@@ -115,26 +114,45 @@ def p2p(a):
         for k, v in TIGHT.items():
             setattr(m.opt, k, v)
         d = mujoco.MjData(m)
-        w = rec.writer(f"ep{e}", dt=meta["dt"], ok=bool(ep["success"]), tag=f"world {ep['env']}",
-                       label=f"{a.label}, world {ep['env']}" + (", success" if ep["success"] else ""),
-                       meta=dict(object=a.label, setting="P2P", world=int(ep["env"]), success=bool(ep["success"])),
-                       kinematics=ex["kinematics"], contact_source="mujoco")
-        for t in range(T1):
-            d.qpos[:], d.qvel[:] = z["qpos"][t, e], z["qvel"][t, e]
-            live = t < z["ctrl"].shape[0] and np.isfinite(z["ctrl"][t, e]).all()
-            if live:
-                d.ctrl[:] = z["ctrl"][t, e]
-            mujoco.mj_forward(m, d)
-            sc = dict(kp_cm=100 * float(z["kp"][t, e]), pos_cm=100 * float(z["pos"][t, e]),
-                      succ=float(z["succ"][t, e]), squish_mm=soft_squish_mm(m, d))
-            if t < z["rew"].shape[0]:
-                sc["reward"] = float(z["rew"][t, e])
-                sc.update({f"terms.{n}": float(z["terms"][t, e, i]) for i, n in enumerate(names)})
-            w.frame(qpos=z["qpos"][t, e].astype(np.float64), contacts=sources.from_mujoco(m, d, zero_forces=not live),
-                    scalars=sc)
-        w.close()
-        print("P2P", a.id, e, ep["success"], flush=True)
+        # the first a.seconds, and a clip around the drop when the object leaves the hand (keypoints over 30 cm off
+        # the goal after the first success) later than that
+        dt = meta["dt"]
+        n0 = min(T1, int(round(a.seconds / dt)))
+        fs = int(np.argmax(z["succ"][:, e] > 0)) if (z["succ"][:, e] > 0).any() else 0
+        far = np.flatnonzero(z["kp"][:, e] > 0.3)
+        far = far[far > fs]
+        drop = int(far[0]) if len(far) else None
+        clips = [(f"ep{e}", 0, n0, f"first {a.seconds:g} s" + (f", drops at {drop * dt:.0f} s" if drop is not None and drop < n0 else ""))]
+        if drop is not None and drop >= n0 - int(2 / dt):
+            clips.append((f"ep{e}_drop", max(0, drop - int(8 / dt)), min(T1, drop + int(2 / dt)), f"the drop at {drop * dt:.0f} s"))
+        for name, t0, t1, what in clips:
+            p2p_clip(m, d, z, e, ep, rec, ex, name, t0, t1, what, a.label, names, dt)
+        print("P2P", a.id, e, ep["success"], drop, flush=True)
     idx.write()
+
+
+def p2p_clip(m, d, z, e, ep, rec, ex, name, t0, t1, what, label, names, dt):
+    import mujoco
+    from physical_analysis import sources
+    w = rec.writer(name, dt=dt, ok=bool(ep["success"]), tag=f"world {ep['env']}",
+                   label=f"{label}, world {ep['env']}, {what}",
+                   meta=dict(object=label, setting="P2P", world=int(ep["env"]), success=bool(ep["success"]),
+                             start_s=round(t0 * dt, 2)),
+                   kinematics=ex["kinematics"], contact_source="mujoco")
+    for t in range(t0, t1):
+        d.qpos[:], d.qvel[:] = z["qpos"][t, e], z["qvel"][t, e]
+        live = t < z["ctrl"].shape[0] and np.isfinite(z["ctrl"][t, e]).all()
+        if live:
+            d.ctrl[:] = z["ctrl"][t, e]
+        mujoco.mj_forward(m, d)
+        sc = dict(kp_cm=100 * float(z["kp"][t, e]), pos_cm=100 * float(z["pos"][t, e]),
+                  succ=float(z["succ"][t, e]), squish_mm=soft_squish_mm(m, d))
+        if t < z["rew"].shape[0]:
+            sc["reward"] = float(z["rew"][t, e])
+            sc.update({f"terms.{n}": float(z["terms"][t, e, i]) for i, n in enumerate(names)})
+        w.frame(qpos=z["qpos"][t, e].astype(np.float64), contacts=sources.from_mujoco(m, d, zero_forces=not live),
+                scalars=sc)
+    w.close()
 
 
 def main():
@@ -148,6 +166,7 @@ def main():
     q.add_argument("--id", required=True)
     q.add_argument("--label", required=True)
     q.add_argument("--trained", default="2.4-minute training smoke")
+    q.add_argument("--seconds", type=float, default=30.0, help="length of each episode's first clip")
     a = ap.parse_args()
     {"rig": rig, "p2p": p2p}[a.cmd](a)
 
