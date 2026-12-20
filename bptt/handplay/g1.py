@@ -1,0 +1,299 @@
+"""The Unitree G1's upper body with a Sharpa hand on each wrist, at a table with one object: the robot of two-hand play
+(task.robot=g1).
+
+The G1 is Menagerie's unitree_g1/g1_mjlab.xml (bimanual.G1_XML: capsule and sphere collision shapes, visual meshes
+dropped) trimmed to what play on a table uses: the pelvis welded to the world (no free joint, no servo base), no legs,
+and the waist locked (its three joints removed). Pelvis, waist and torso are then jointless bodies, which the engine's
+converter fuses into the world, and so are the hands' root bodies into the wrists. Left are the two seven-joint arms:
+14 arm dofs + 2 x 22 finger dofs + 6 of the object = 64 dofs, and 1 + 14 + 2 x 22 + 1 = 60 bodies once fused, inside
+the engine's 64-dof, 64-body path.
+
+The hands are the port's own Sharpa: the hand of the floating-hand scene (scene.compose(hand="sharpa") with the task's
+hand settings: contact shapes, explicit self pairs, pads, servos, friction), the left one as Play2Perfect's and the
+right one its mirror image (bimanual.mirror_bodies; its names without "left_", then prefixed "right_"), mounted where
+the G1's rubber hands were (bimanual.WRIST_MOUNT).
+
+The frame is the one-arm scene's: the table top's centre is the origin, x points away from the robot, z up. The pelvis
+sits robot_x behind it and robot_z above the top.
+
+Contacts (contype / conaffinity bits):
+- 1: the robot's contact shapes (arm links and hands) touch the object and the table (conaffinity 3), not each other;
+- 2: the object;
+- 16 / 32: shapes of the left half (contype 16, conaffinity 32) against the right half's (32, 16): with cross="tips"
+  the palms, the fingertips and the forearms' wrist links, with "all" every robot shape, with "none" nothing;
+- the torso, pelvis and head shapes (now part of the world) touch the object only (contype 0, conaffinity 2), so a
+  box can be held against the chest; the arms pass through them.
+No gravity compensation: the arm servos hold arms, hands and object within the G1's torque limits (G1_GAINS)."""
+import copy
+import json
+import xml.etree.ElementTree as ET
+
+import numpy as np
+
+from handplay import bimanual, scene
+
+SIDES = ("left", "right")
+ARM = ("shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow", "wrist_roll", "wrist_pitch", "wrist_yaw")
+# the table: half extents (m); its top's centre is the origin
+TABLE = dict(half_x=0.20, half_y=0.60, half_z=0.38)
+ROBOT_X, ROBOT_Z = -0.44, 0.033          # pelvis position: 0.24 m behind the table's near edge, 3.3 cm above its top
+# the start pose of the arms before the palms are placed (hoiscript's G1_POSE)
+POSE = {"shoulder_pitch": -0.45, "left_shoulder_roll": 0.15, "right_shoulder_roll": -0.15, "elbow": 1.0}
+CROSS_BODIES = ("hand_C_MC", "_DP", "wrist_yaw_link", "wrist_pitch_link")   # cross="tips": these bodies' shapes
+PAD_JOINT = "left_wrist_roll_joint"      # carries the inert tendon servo the engine needs (scene._compose_sharpa)
+
+
+def arm_joints(side):
+    return [f"{side}_{n}_joint" for n in ARM]
+
+
+def hand_prefix(side):
+    """The hand's actuator name prefix in the composed model."""
+    return "a_left_" if side == "left" else "right_a_"
+
+
+def palm_site(side):
+    return "grasp_site" if side == "left" else "right_grasp_site"
+
+
+def tip_bodies(side):
+    tips = json.loads(scene.SHARPA_META.read_text())["tips"]
+    return tips if side == "left" else ["right_" + t[len("left_"):] for t in tips]
+
+
+def hand_root(side):
+    r = json.loads(scene.SHARPA_META.read_text())["root"]
+    return r if side == "left" else "right_" + r[len("left_"):]
+
+
+def _hand_parts(hand_xml):
+    """The left Sharpa of a floating-hand scene's MJCF: (top-level default elements, hand body, its actuators, its
+    explicit contact pairs, the option element)."""
+    root = ET.fromstring(hand_xml)
+    meta = json.loads(scene.SHARPA_META.read_text())
+    hand = next(b for b in root.iter("body") if b.get("name") == meta["root"])
+    acts = [a for a in root.find("actuator") if a.get("joint") and not a.get("joint").startswith(("base_", "pad"))]
+    con = root.find("contact")
+    pairs = [p for p in (con if con is not None else []) if p.tag == "pair"]
+    defaults = list(root.find("default")) if root.find("default") is not None else []
+    return defaults, copy.deepcopy(hand), [copy.deepcopy(a) for a in acts], [copy.deepcopy(p) for p in pairs], root.find("option")
+
+
+def _mirrored_parts(defaults, hand, acts, pairs):
+    """The right hand: the left one's parts with names without "left_", mirrored through the hand's own y = 0
+    (MjSpec), then every name, class, joint and geom reference prefixed "right_"."""
+    import mujoco
+    mini = ET.Element("mujoco", model="hand")
+    if defaults:
+        d = ET.SubElement(mini, "default")
+        d.extend(copy.deepcopy(defaults))
+    wb = ET.SubElement(mini, "worldbody")
+    h = copy.deepcopy(hand)
+    h.set("pos", "0 0 0")
+    h.set("quat", "1 0 0 0")
+    wb.append(h)
+    a = ET.SubElement(mini, "actuator")
+    a.extend(copy.deepcopy(acts))
+    if pairs:
+        c = ET.SubElement(mini, "contact")
+        c.extend(copy.deepcopy(pairs))
+    text = ET.tostring(mini, encoding="unicode").replace('"left_', '"').replace('"a_left_', '"a_')
+    sp = mujoco.MjSpec.from_string(text)
+    bimanual.mirror_bodies(sp, [b for b in sp.bodies if b.name != "world"])
+    r = ET.fromstring(sp.to_xml())
+    hand2 = r.find("worldbody").find("body")
+    bimanual._prefix(hand2, "right_")
+    for el in hand2.iter():
+        if el.get("class"):
+            el.set("class", "right_" + el.get("class"))
+        if el.get("childclass"):
+            el.set("childclass", "right_" + el.get("childclass"))
+    defs = [bimanual._renamed_default(x) for x in (r.find("default") if r.find("default") is not None else [])]
+    acts2 = []
+    for x in (r.find("actuator") if r.find("actuator") is not None else []):
+        x = copy.deepcopy(x)
+        x.set("name", "right_" + x.get("name"))
+        x.set("joint", "right_" + x.get("joint"))
+        if x.get("class"):
+            x.set("class", "right_" + x.get("class"))
+        acts2.append(x)
+    pairs2 = []
+    for x in (r.find("contact") if r.find("contact") is not None else []):
+        if x.tag != "pair":
+            continue
+        x = copy.deepcopy(x)
+        for k in ("geom1", "geom2", "name"):
+            if x.get(k):
+                x.set(k, "right_" + x.get(k))
+        if x.get("class"):
+            x.set("class", "right_" + x.get("class"))
+        pairs2.append(x)
+    return defs, hand2, acts2, pairs2
+
+
+def _strip(root):
+    """g1_mjlab.xml without visuals, sensors, camera, imu site, keyframes, its contact excludes, the legs, the free
+    joint and the waist joints."""
+    bimanual._strip_g1(root)
+    for tag in ("keyframe", "contact"):
+        for el in root.findall(tag):
+            root.remove(el)
+    pelvis = root.find("worldbody").find("body")
+    assert pelvis.get("name") == "pelvis"
+    for el in list(pelvis):
+        if el.tag == "freejoint" or (el.tag == "joint" and el.get("type") == "free"):
+            pelvis.remove(el)
+        elif el.tag == "body" and ("hip" in el.get("name") or "knee" in el.get("name") or "ankle" in el.get("name")):
+            pelvis.remove(el)
+    for b in pelvis.iter("body"):
+        if b.get("name") in ("waist_yaw_link", "waist_roll_link", "torso_link"):
+            for j in list(b.findall("joint")):
+                b.remove(j)
+    return pelvis
+
+
+def _side(name):
+    return "left" if name.startswith("left_") else "right" if name.startswith("right_") else None
+
+
+def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT_Z, cross="tips", arm_kp=5.0,
+          mount_roll=0.0, visual=False):
+    """MJCF text of the G1 with two Sharpa hands at the table with one object.
+
+    obj_body: the object's MJCF <body name="obj"> (text or element), placed by the caller's state (here on the table at
+    x = 0.05). hand_xml: a floating Sharpa scene's MJCF (scene.compose(hand="sharpa", ...), after scene.set_friction)
+    whose hand, servos, explicit self pairs and option element are taken over. mu: sliding friction of the G1's shapes
+    and the table (the object's own comes with obj_body). table: TABLE's keys. cross: "tips", "all" or "none" (the
+    module's docstring). arm_kp: the arm servos this much stiffer than G1_GAINS (kv by its root). mount_roll: the hands'
+    turn about the forearm (rad)."""
+    assert cross in ("tips", "all", "none"), cross
+    assert not visual, "visual meshes of the G1: not yet"
+    tb = dict(TABLE, **(table or {}))
+    root = ET.parse(bimanual.G1_XML).getroot()
+    pelvis = _strip(root)
+    pelvis.set("pos", f"{robot_x} 0 {robot_z}")
+    # the floating-hand scene's option (timestep, integrator, iterations, cone, impratio, nativeccd flag)
+    defaults_l, hand_l, acts_l, pairs_l, opt_h = _hand_parts(hand_xml)
+    opt = root.find("option")
+    if opt is not None:
+        root.remove(opt)
+    root.insert(1, copy.deepcopy(opt_h))
+    # the G1's own shapes: arms against the object and the table; torso, pelvis, head against the object only
+    for b in pelvis.iter("body"):
+        name = b.get("name")
+        side = _side(name)
+        for g in b.findall("geom"):
+            g.set("group", "0")
+            g.set("rgba", "0.55 0.6 0.65 1")
+            g.set("friction", f"{mu} 0.005 0.0001")
+            if side is None:
+                g.set("contype", "0")
+                g.set("conaffinity", "2")
+            else:
+                g.set("contype", "1")
+                g.set("conaffinity", "0")
+    # the hands
+    roll = np.array([np.cos(mount_roll / 2), np.sin(mount_roll / 2), 0, 0])
+    to_x = np.array([np.cos(np.pi / 4), 0, np.sin(np.pi / 4), 0])     # the hand's z onto the forearm's x
+    q_left = bimanual.qmul(roll, to_x)
+    dflt = root.find("default")
+    act = root.find("actuator")
+    if act is None:
+        act = ET.SubElement(root, "actuator")
+    con = root.find("contact")
+    if con is None:
+        con = ET.SubElement(root, "contact")
+    parts = {"left": (defaults_l, hand_l, acts_l, pairs_l)}
+    parts["right"] = _mirrored_parts(defaults_l, hand_l, acts_l, pairs_l)
+    for side in SIDES:
+        defs, hand, acts, pairs = parts[side]
+        for d in defs:
+            dflt.append(d)
+        wrist = next(b for b in pelvis.iter("body") if b.get("name") == f"{side}_wrist_yaw_link")
+        for g in list(wrist.findall("geom")):              # the rubber hand's shapes
+            wrist.remove(g)
+        p = np.array(bimanual.WRIST_MOUNT) * (bimanual.S if side == "right" else 1)
+        q = q_left if side == "left" else bimanual.qref(q_left)
+        hand.set("pos", " ".join(f"{x:.9g}" for x in p))
+        hand.set("quat", " ".join(f"{x:.9g}" for x in q))
+        hand.attrib.pop("gravcomp", None)
+        wrist.append(hand)
+        act.extend(acts)
+        con.extend(pairs)
+    # cross-side contacts
+    for b in pelvis.iter("body"):
+        side = _side(b.get("name"))
+        if side is None or cross == "none":
+            continue
+        if cross == "tips" and not any(k in b.get("name") for k in CROSS_BODIES):
+            continue
+        ct, ca = (16, 32) if side == "left" else (32, 16)
+        for g in b.findall("geom"):
+            if g.get("contype") in (None, "0") and g.get("conaffinity") in (None, "0"):
+                continue                                    # shapes only in explicit pairs (or drawing)
+            g.set("contype", str(int(g.get("contype") or 0) | ct))
+            g.set("conaffinity", str(int(g.get("conaffinity") or 0) | ca))
+    # the arm servos (after the hands' in the actuator list)
+    for side in SIDES:
+        for n in arm_joints(side):
+            j = next(x for x in pelvis.iter("joint") if x.get("name") == n)
+            _, kp, kv, arma, lim = bimanual._gains(n)
+            kp, kv = kp * arm_kp, kv * arm_kp ** 0.5
+            j.set("armature", str(arma))
+            ET.SubElement(act, "position", name=f"A_{n}", joint=n, kp=f"{kp:g}", kv=f"{kv:g}",
+                          forcerange=f"{-lim} {lim}", ctrlrange=j.get("range") or "-3.14 3.14")
+    # the inert tendon servo the engine's tendon-actuator table needs (scene._compose_sharpa), here on a wrist joint
+    # with a gain so small that it does nothing (1e-6 N m per rad)
+    ten = root.find("tendon")
+    if ten is None:
+        ten = ET.SubElement(root, "tendon")
+    fx = ET.SubElement(ten, "fixed", name="pad_t")
+    ET.SubElement(fx, "joint", joint=PAD_JOINT, coef="1")
+    ET.SubElement(act, "position", name="pad_ta", tendon="pad_t", kp="1e-06", ctrlrange="-0.001 0.001")
+    # table, light, object
+    wb = root.find("worldbody")
+    hx, hy, hz = tb["half_x"], tb["half_y"], tb["half_z"]
+    wb.append(ET.fromstring(f'<geom name="table" type="box" size="{hx} {hy} {hz}" pos="0 0 {-hz}" '
+                            f'friction="{mu} 0.005 0.0001" contype="0" conaffinity="3" rgba="0.75 0.77 0.8 1"/>'))
+    wb.append(ET.fromstring('<light pos="0.0 -0.6 1.8" dir="0.1 0.4 -1" diffuse="0.6 0.6 0.6"/>'))
+    ob = ET.fromstring(obj_body) if isinstance(obj_body, str) else copy.deepcopy(obj_body)
+    ob.set("pos", "0.05 0 0.2")
+    wb.append(ob)
+    return ET.tostring(root, encoding="unicode")
+
+
+def counts(m):
+    """Bodies and dofs as the engine sees them (jointless bodies fused into their parents), and the raw model's."""
+    moving = [b for b in range(1, m.nbody) if m.body_jntnum[b] > 0]
+    return dict(nbody=int(m.nbody), nbody_fused=1 + len(moving), nv=int(m.nv), nu=int(m.nu), ngeom=int(m.ngeom),
+                npair=int(m.npair))
+
+
+def home(m, d, palm_pos, palm_R=None, iters=80):
+    """In place: the arms' joints of d (start pose POSE, then damped least squares per arm) placing each palm site at
+    palm_pos[side] (with orientation palm_R[side] if given, else palm down with the fingers away from the robot)."""
+    import mujoco
+    for j in range(m.njnt):
+        n = m.joint(j).name
+        for key, val in POSE.items():
+            if key in n and not bimanual._is_hand_joint(n):
+                d.qpos[m.jnt_qposadr[j]] = val
+    for side in SIDES:
+        jid = [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n) for n in arm_joints(side)]
+        dofs = [int(m.jnt_dofadr[j]) for j in jid]
+        site = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, palm_site(side))
+        R = palm_R[side] if palm_R is not None else palm_down(side)
+        q = bimanual.ik(m, d, dofs, site, np.asarray(palm_pos[side], float), R, iters=iters)
+        d.qpos[[m.jnt_qposadr[j] for j in jid]] = q
+    mujoco.mj_forward(m, d)
+
+
+def palm_down(side):
+    """The palm site's orientation with the palm facing down and the fingers pointing away from the robot (+x), from
+    the floating Sharpa scene at rest; the right hand's is its mirror image."""
+    import mujoco
+    mf = mujoco.MjModel.from_xml_string(scene.compose(hand="sharpa"))
+    df = mujoco.MjData(mf)
+    mujoco.mj_forward(mf, df)
+    R = df.site_xmat[mujoco.mj_name2id(mf, mujoco.mjtObj.mjOBJ_SITE, "grasp_site")].reshape(3, 3).copy()
+    return R if side == "left" else np.diag(bimanual.S) @ R @ np.diag(bimanual.S)

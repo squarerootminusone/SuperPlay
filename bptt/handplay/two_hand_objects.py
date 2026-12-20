@@ -1,0 +1,112 @@
+"""Objects for two-hand play on the G1 (task.objects=two): the same one-body layout as Play2Perfect's pool
+(handplay.p2p_objects: a handle along x, cuboid or round, and a cuboid head), so that the engine's per-world object
+geoms (box handle, capsule handle, box head) hold every kind:
+
+- ball: a football-sized sphere, a round handle of BALL_HL half length (a capsule as good as a sphere: 0.1 mm), radius
+  9-12 cm (a size 4 football is 10.3 cm, size 5 11 cm, a basketball 12 cm), 0.35-0.62 kg, a thin shell's inertia. One
+  Sharpa hand cannot close around it: lifting or turning it takes both palms.
+- bigbox: a box of 20-34 cm sides, 1-3 kg, solid inertia. Wider than a hand opens and, held by one hand, heavier than
+  the G1's wrist (5 N m in pitch and yaw) holds at its distance from the wrist.
+- plank: 60-90 cm long, 8-15 cm wide, 2-4 cm thick, 0.8-2 kg. One hand can hold it by its middle; turning it to a goal
+  and placing its ends is easier with a hand at each end.
+- tool: Play2Perfect's own objects (p2p_objects.pool, upstream's seed and order), for handovers between the hands.
+
+Sizes are drawn per kind from one numpy seed; arrays as p2p_objects.arrays plus kind (N,) and r_reward (N,): the
+radius of the object's reward keypoint spheres (task.reward_kp=sphere*), its largest half extent (for a ball its
+radius, for a tool its handle's half length as in the one-hand task)."""
+import numpy as np
+
+from handplay import p2p_objects as po
+
+KINDS = ("ball", "bigbox", "plank", "tool")
+TYPES = po.TYPES + ("ball", "bigbox", "plank")       # type ids continue Play2Perfect's
+BALL_HL = 1e-4
+SEED = 7
+RANGES = dict(
+    ball=dict(r=(0.09, 0.12), mass=(0.35, 0.62)),
+    bigbox=dict(half=((0.10, 0.17),) * 3, mass=(1.0, 3.0)),
+    plank=dict(half=((0.30, 0.45), (0.04, 0.075), (0.01, 0.02)), mass=(0.8, 2.0)),
+)
+
+
+def _rec(kind, cyl, handle, mass, inertia, full):
+    return dict(cyl=cyl, handle=handle, head=None, head_x=0.0, mass=float(mass), inertia=tuple(float(x) for x in inertia),
+                com_x=0.0, dist=len(po.DISTRIBUTIONS) + KINDS.index(kind), type=TYPES.index(kind),
+                scale=tuple(x / po.OBJECT_BASE_SIZE for x in full))
+
+
+def ball(rs, n):
+    R = RANGES["ball"]
+    r, m = rs.uniform(*R["r"], size=n), rs.uniform(*R["mass"], size=n)
+    return [_rec("ball", True, (r[i], BALL_HL, 0.0), m[i], (2 / 3 * m[i] * r[i] ** 2,) * 3, (2 * r[i],) * 3)
+            for i in range(n)]
+
+
+def _box(kind, rs, n):
+    R = RANGES[kind]
+    h = np.stack([rs.uniform(*lim, size=n) for lim in R["half"]], 1)
+    m = rs.uniform(*R["mass"], size=n)
+    out = []
+    for i in range(n):
+        lx, ly, lz = 2 * h[i]
+        I = (m[i] * (ly ** 2 + lz ** 2) / 12, m[i] * (lx ** 2 + lz ** 2) / 12, m[i] * (lx ** 2 + ly ** 2) / 12)
+        out.append(_rec(kind, False, tuple(h[i]), m[i], I, (lx, ly, lz)))
+    return out
+
+
+def tools(n, per_type=100):
+    """n of Play2Perfect's objects: the first n of its shuffled pool (a random mix of its 12 distributions)."""
+    P = po.pool(per_type=per_type)
+    assert n <= len(P["mass"]), n
+    recs = []
+    for k in range(n):
+        cyl = bool(P["cyl"][k])
+        handle = (tuple(P["cyl_size"][k]) + (0.0,)) if cyl else tuple(P["box"][k])
+        head = tuple(P["head"][k]) if P["head_on"][k] else None
+        recs.append(dict(cyl=cyl, handle=handle, head=head, head_x=float(P["head_x"][k]), mass=float(P["mass"][k]),
+                         inertia=tuple(P["inertia"][k]), com_x=float(P["com_x"][k]), dist=int(P["dist"][k]),
+                         type=int(P["type"][k]), scale=tuple(P["scale"][k])))
+    return recs
+
+
+def pool(counts=None, seed=SEED):
+    """The pool: counts {kind: n} (default 150 of each), kinds in KINDS order, then shuffled with the seed so that the
+    worlds of a batch (world i gets object (i + offset) % N) mix the kinds."""
+    counts = dict({k: 150 for k in KINDS}, **(counts or {}))
+    rs = np.random.RandomState(seed)
+    recs, kind = [], []
+    for k in KINDS:
+        n = int(counts.get(k, 0))
+        if n <= 0:
+            continue
+        r = ball(rs, n) if k == "ball" else tools(n) if k == "tool" else _box(k, rs, n)
+        recs += r
+        kind += [KINDS.index(k)] * n
+    idx = rs.permutation(len(recs))
+    P = po.arrays([recs[i] for i in idx])
+    P["kind"] = np.asarray(kind, np.int32)[idx]
+    half_len = np.where(P["cyl"], P["cyl_size"][:, 1], P["box"][:, 0])
+    P["r_reward"] = np.where(P["kind"] == KINDS.index("ball"), P["cyl_size"][:, 0],
+                             np.where(P["kind"] == KINDS.index("tool"), half_len, P["box"].max(1)))
+    return P
+
+
+def parse_counts(text):
+    """'ball:150,bigbox:150,plank:150,tool:150' -> {kind: n}."""
+    out = {}
+    for part in text.replace(" ", "").split(","):
+        if part:
+            k, _, n = part.partition(":")
+            assert k in KINDS, f"objects mix: unknown kind {k!r} (kinds: {', '.join(KINDS)})"
+            out[k] = int(n)
+    return out
+
+
+def describe(P):
+    d = po.describe(P)
+    d["per_kind"] = {k: int((P["kind"] == i).sum()) for i, k in enumerate(KINDS)}
+    for i, k in enumerate(KINDS):
+        s = P["kind"] == i
+        if s.any():
+            d[f"{k}_mass_kg"] = [round(float(P["mass"][s].min()), 3), round(float(P["mass"][s].max()), 3)]
+    return d
