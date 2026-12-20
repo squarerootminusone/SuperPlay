@@ -126,12 +126,31 @@ def build_maps(sj, sa, gj, ga):
     per_hand("palm_rot", 4, QMIR)
     per_hand("fingertip_pos_rel_palm", 15, PMIR)
     per_hand("keypoints_rel_palm", 12, PMIR)
-    for f, n, mir in (("object_rot", 4, QMIR), ("keypoints_rel_goal", 12, PMIR), ("object_scales", 1, [1.0])):
+    for f, n, mir in (("object_rot", 4, QMIR), ("keypoints_rel_goal", 12, PMIR)):   # (object_scales: the G1 pool's
+                                                                                     # scale means another thing)
         for i in range(n):
             maps[0][G[f][0] + i] = (S[f][0] + i, 1.0)
             maps[1][G[f][0] + i] = (S[f][0] + i, float(mir[i % len(mir)]))
     out = [{l: k for k, l, r in finger_a}, {r: k for k, l, r in finger_a}]
     return maps, out, S, G, finger_j, finger_a
+
+
+def prune(maps, src_norm, g1_norm, ratio, shift, S):
+    """The maps without inputs the G1 run's statistics put out of the one-hand actor's range: a spread over `ratio`
+    times the one-hand one (inputs it saw nearly constant), or a mean over `shift` one-hand spreads from its mean. The
+    tower then sees them at the one-hand mean. Returns the pruned maps and the dropped inputs per one-hand field."""
+    mt, vt = (np.asarray(a, np.float64) for a in src_norm)
+    mg, vg = (np.asarray(a, np.float64) for a in g1_norm)
+    st, sg = np.sqrt(vt + 1e-8), np.sqrt(vg + 1e-8)
+    field = lambda j: max((o, k) for k, (o, n) in S.items() if o <= j)[1]
+    out, dropped = [dict(), dict()], {}
+    for t in (0, 1):
+        for i, (j, sgn) in maps[t].items():
+            if sg[i] > ratio * st[j] or abs(sgn * mg[i] - mt[j]) > shift * st[j]:
+                dropped[field(j)] = dropped.get(field(j), 0) + 1
+            else:
+                out[t][i] = (j, sgn)
+    return out, dropped
 
 
 def warm_actor(src, src_norm, g1_norm, maps, outmap, n_in, n_out):
@@ -196,6 +215,8 @@ def main():
     ap.add_argument("--template", default="", help="a short G1 run with the wide actor (its latest full checkpoint)")
     ap.add_argument("--out", default="")
     ap.add_argument("--n", type=int, default=512)
+    ap.add_argument("--ratio", type=float, default=5.0, help="drop inputs whose G1 spread is over this many one-hand ones")
+    ap.add_argument("--shift", type=float, default=5.0, help="drop inputs whose G1 mean is this many one-hand spreads off")
     a = ap.parse_args()
     src_ck = Path(a.src_ckpt) if a.src_ckpt else sorted(Path(a.src, "ckpt").glob("full_*.npz"))[-1]
     ck = load_ckpt(src_ck)
@@ -214,8 +235,10 @@ def main():
     stats = tpl if tpl is not None else load_ckpt(a.stats)
     g1_norm = (stats["cnorm/[0]"], stats["cnorm/[1]"])
     assert len(g1_norm[0]) == n_in, (len(g1_norm[0]), n_in)
+    maps, dropped = prune(maps, src_norm, g1_norm, a.ratio, a.shift, S)
     wide, skipped = warm_actor(src, src_norm, g1_norm, maps, outmap, n_in, n_out)
-    info.update(wide_hidden=[int(L[0].shape[1]) for L in wide[:-1]], inputs_left_out_constant=skipped)
+    info.update(wide_hidden=[int(L[0].shape[1]) for L in wide[:-1]], inputs_left_out_constant=skipped,
+                inputs_dropped_out_of_range=dropped, inputs_kept=[len(maps[0]), len(maps[1])])
     # the wide actor against the towers apart, on observations drawn from the G1 run's statistics
     rng = np.random.default_rng(0)
     mg, vg = (np.asarray(v, np.float64) for v in g1_norm)
