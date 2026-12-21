@@ -216,16 +216,24 @@ class Surface:
 def patch_weights(surf, th, X, Nrm, p):
     """A patch's weights on the (node, angle) grid (len(node), len(th)): p = dict(kind 'disc' | 'strip' | 'sector', and
     its centre c, normal n, radius a, and for strips/sectors the extents)."""
-    if p["kind"] == "disc":
-        d2 = np.sum((X - p["c"]) ** 2, -1)
-        w = np.sqrt(np.clip(1 - d2 / p["a"] ** 2, 0, None))
-        w *= (np.sum(Nrm * p["n"], -1) > 0.3)
-        return w
-    if p["kind"] == "strip":          # on the side r = R: Hertz across (angle about the axis), uniform in z on [z0, z1]
-        side = ((np.abs(surf.r - ROLL["R"]) < 1e-9) & (surf.nr > 0.5))[:, None]
-        dth = np.angle(np.exp(1j * (th[None, :] - p["th"])))
-        w = np.sqrt(np.clip(1 - (ROLL["R"] * dth / p["a"]) ** 2, 0, None))
-        inz = ((surf.z >= p["z0"] - 1e-9) & (surf.z <= p["z1"] + 1e-9))[:, None]
+    if p["kind"] == "disc":           # a pressure profile against the distance from the centre (prof: (d, p)), else Hertz
+        d = np.sqrt(np.sum((X - p["c"]) ** 2, -1))
+        if "prof" in p:
+            w = np.interp(d, p["prof"][0], p["prof"][1], right=0.0)
+        else:
+            w = np.sqrt(np.clip(1 - (d / p["a"]) ** 2, 0, None))
+        return w * (np.sum(Nrm * p["n"], -1) > 0.3)
+    if p["kind"] == "strip":          # on the side r = R: a profile across (angle about the axis, prof_th: (rad, p)) and
+        side = ((np.abs(surf.r - ROLL["R"]) < 1e-9) & (surf.nr > 0.5))[:, None]      # along (prof_z: (z, p)), else
+        dth = np.angle(np.exp(1j * (th[None, :] - p["th"])))                          # uniform on [z0, z1]
+        if "prof_th" in p:
+            w = np.interp(dth, p["prof_th"][0], p["prof_th"][1], left=0.0, right=0.0)
+        else:
+            w = np.sqrt(np.clip(1 - (ROLL["R"] * dth / p["a"]) ** 2, 0, None))
+        if "prof_z" in p:
+            inz = np.interp(surf.z, p["prof_z"][0], p["prof_z"][1])[:, None]
+        else:
+            inz = ((surf.z >= p["z0"] - 1e-9) & (surf.z <= p["z1"] + 1e-9))[:, None]
         return w * side * inz
     if p["kind"] == "sector":         # an end face z = +-h: uniform over the paper's annulus in [th0 - w/2, th0 + w/2]
         face = (np.abs(surf.z - p["zf"]) < 1e-9) & (surf.r >= ROLL["r_core"] - 1e-9) & (surf.nz * np.sign(p["zf"]) > 0.5)

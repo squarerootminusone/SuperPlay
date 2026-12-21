@@ -2,6 +2,9 @@
 
 The engine computes no field. Each frame's contact forces on the object, as the engine computed them, load the
 object's finite-element reference (deform/field.py: linear elastic, inertia relief, patches on the undeformed surface).
+A contact's force spreads over the surface as the reference's own frictionless contact solution
+spreads it at that force (deform/contact_profiles.py: plates and fingertips on each object; a fingertip of another
+radius stretches the profile by its effective radius' cube root).
 Per episode, OUT/<recording>/<episode>.json: the von Mises stress on the surface (a texture) and on a section (the
 roll's cross-section at the contacts' height; the ball's plane through its two strongest contacts) with the section's
 displacement, every frame, quantized (stress on a log scale, 8 bits; displacement 8 bits) and deflated after a
@@ -75,6 +78,36 @@ def worker_state(kind):
     return _W[kind]
 
 
+# ---------------------------------------------------------------------------------------------- contact profiles
+_P = {}
+REFF_ROLL0 = 1 / (1 / fe.ROLL["R"] + 1 / 0.0075)      # the profiles' fingertip (7.5 mm) on each object
+REFF_BALL0 = 1 / (1 / fe.BALL["R"] + 1 / 0.0075)
+
+
+def profiles():
+    if not _P:
+        _P.update(json.loads((Path(__file__).resolve().parent.parent / "deform/out/contact_profiles.json").read_text()))
+    return _P
+
+
+def prof_at(levels, F, xkey, pkey, expo, xs=1.0, xconv=1.0):
+    """(x, p) of the contact profile at force F: between the two levels around F (in log F); below the smallest or
+    above the largest force, that level's shape stretched by (F / F_level)^expo; x times xs and xconv (units)."""
+    lv = [l for l in levels if l["F"] > 1e-6]
+    Fs = np.array([l["F"] for l in lv])
+    F = max(F, 1e-6)
+    if F <= Fs[0] or F >= Fs[-1]:
+        l = lv[0] if F <= Fs[0] else lv[-1]
+        x = np.array(l[xkey]) * (F / l["F"]) ** expo
+        p = np.array(l[pkey])
+    else:
+        i = int(np.searchsorted(Fs, F))
+        t = (np.log(F) - np.log(Fs[i - 1])) / (np.log(Fs[i]) - np.log(Fs[i - 1]))
+        x = np.array(lv[i][xkey])
+        p = (1 - t) * np.array(lv[i - 1][pkey]) + t * np.array(lv[i][pkey])
+    return (x * xs * xconv, p)
+
+
 # ---------------------------------------------------------------------------------------------- contacts to patches
 def _q2m(q):
     w, x, y, z = q
@@ -136,17 +169,28 @@ def roll_patches(cons, cfg):
         if c["rp"] <= 0 and side in ("outer", "top", "bottom"):
             flat.setdefault((c["partner"], side), []).append((c, cen, th))
             continue
-        a = float(np.clip(np.sqrt(min(reff, 1.0) * max(c["depth"], 1e-7)), cfg["a_min"], cfg["a_max"]))
-        out.append(dict(kind="disc", c=cen, n=nc, a=a, f=c["f"]))
+        xs = (min(reff, 1.0) / REFF_ROLL0) ** (1 / 3)
+        prof = prof_at(profiles()["roll_finger"], float(np.linalg.norm(c["f"])), "d_mm", "p_d", 1 / 3, xs, MM)
+        out.append(dict(kind="disc", c=cen, n=nc, prof=prof, f=c["f"]))
     for (g, side), lst in flat.items():
         k = len(lst)
-        for c, cen, th in lst:
-            if side == "outer":
-                L = 2 * h / k
-                z0 = float(np.clip(cen[2] - L / 2, -h, h - L))
-                a = float(np.clip(np.sqrt(R * max(c["depth"], 1e-7)), cfg["a_min"], cfg["a_max"]))
-                out.append(dict(kind="strip", th=th, a=a, z0=z0, z1=z0 + L, f=c["f"]))
+        if side == "outer":            # one strip per flat partner: the FE plate's profile across, and along the roll
+            ft = np.sum([c["f"] for c, _, _ in lst], 0)       # when its contacts span half the length or more
+            w = np.array([np.linalg.norm(c["f"]) for c, _, _ in lst])
+            th_c = float(np.arctan2(np.sum(w * np.sin([t for _, _, t in lst])), np.sum(w * np.cos([t for _, _, t in lst]))))
+            zs = np.array([cen[2] for _, cen, _ in lst])
+            Ft = float(np.linalg.norm(ft))
+            pat = dict(kind="strip", th=th_c, prof_th=prof_at(profiles()["roll_plate"], Ft, "th_deg", "p_th", 0.5, 1.0, np.pi / 180), f=ft)
+            if zs.max() - zs.min() >= h:
+                pat["prof_z"] = prof_at(profiles()["roll_plate"], Ft, "z_mm", "q_z", 0.0, 1.0, MM)
             else:
+                L = 2 * h / 3
+                zc = float(np.sum(w * zs) / max(np.sum(w), 1e-12))
+                pat["z0"] = float(np.clip(zc - L / 2, -h, h - L))
+                pat["z1"] = pat["z0"] + L
+            out.append(pat)
+        else:
+            for c, cen, th in lst:
                 out.append(dict(kind="sector", th=th, w=2 * np.pi / k, zf=float(cen[2]), f=c["f"]))
     return out
 
@@ -157,9 +201,13 @@ def ball_patches(cons, cfg, Rfe):
     out = []
     for c in cons:
         u = c["p"] / max(np.linalg.norm(c["p"]), 1e-12)
-        reff = 1 / (1 / R + 1 / c["rp"]) if c["rp"] > 0 else R
-        a = float(np.clip(np.sqrt(reff * max(c["depth"], 1e-7)), cfg["a_min"], cfg["a_max"]))
-        out.append(dict(kind="disc", c=Rfe.T @ (R * u), n=Rfe.T @ u, a=a, f=Rfe.T @ c["f"]))
+        F = float(np.linalg.norm(c["f"]))
+        if c["rp"] > 0:
+            xs = (1 / (1 / R + 1 / c["rp"]) / REFF_BALL0) ** (1 / 3)
+            prof = prof_at(profiles()["ball_finger"], F, "d_mm", "p_d", 1 / 3, xs, MM)
+        else:
+            prof = prof_at(profiles()["ball_plate"], F, "g_deg", "p_g", 1 / 3, 1.0, R * np.pi / 180)
+        out.append(dict(kind="disc", c=Rfe.T @ (R * u), n=Rfe.T @ u, prof=prof, f=Rfe.T @ c["f"]))
     return out
 
 
@@ -248,7 +296,6 @@ def run_chunk(job):
     # sphere: the surface on the FE grid, resampled to the geom frame's latitude/longitude; the section at th = 0, pi
     Rfe = extra_in
     vs = fe.von_mises(np.moveaxis(fe.synth(S[:, :, :ns], MO, shift=0.0), 1, -1))               # (90, F, MO)
-    al = st["meta"]["surf_al"]
     H = st["meta"]["h"]
     phi = (np.arange(H) + 0.5) * np.pi / H
     tg = (np.arange(cols) + 0.5) * 2 * np.pi / cols
@@ -387,16 +434,17 @@ def test(a):
     b, surf = st["b"], st["surf"]
     R, h = fe.ROLL["R"], fe.ROLL["h"]
     pts = fe.Points(b, [(R, 0.0), (fe.ROLL["r_in"], 0.0)])
-    for F_, dep, w90 in ((86.56, 6.0, 2.561), (7.30, 1.0, 0.266)):
-        a_ = np.sqrt(R * dep * MM)
-        pat = [dict(kind="strip", th=0.0, a=a_, z0=-h, z1=h, f=np.array([-F_, 0, 0])),
-               dict(kind="strip", th=np.pi, a=a_, z0=-h, z1=h, f=np.array([F_, 0, 0]))]
+    for F_, w90, bore90 in ((86.56, 2.561, 2.143), (47.48, 1.499, 1.277), (7.30, 0.266, 0.234)):
+        pth = prof_at(profiles()["roll_plate"], F_, "th_deg", "p_th", 0.5, 1.0, np.pi / 180)
+        pz = prof_at(profiles()["roll_plate"], F_, "z_mm", "q_z", 0.0, 1.0, MM)
+        pat = [dict(kind="strip", th=0.0, prof_th=pth, prof_z=pz, f=np.array([-F_, 0, 0])),
+               dict(kind="strip", th=np.pi, prof_th=pth, prof_z=pz, f=np.array([F_, 0, 0]))]
         L = [fe.frame_loads(surf, 384, pat, N)]
         S, Uu, _ = fe.spectra(b, None, pts, st["rows"], L, N)
         u = fe.at_angles(Uu, np.array([np.pi / 2]))[:, 0, 0]        # u_r at 90 deg (outer, bore)
         u0 = fe.at_angles(Uu, np.array([0.0]))[:, 0, 0]
-        print(f"TEST roll plates {F_} N (strip half-width {a_ * 1e3:.1f} mm): outer at 90 deg {u[0] * 1e3:.3f} mm "
-              f"(FE plates {w90}), bore {u[1] * 1e3:.3f}; at the plate {u0[0] * 1e3:.3f} mm", flush=True)
+        print(f"TEST roll plates {F_} N (the FE plate's own pressure): outer at 90 deg {u[0] * 1e3:.3f} mm (FE plates "
+              f"{w90}), bore {u[1] * 1e3:.3f} (FE {bore90}); at the plate {u0[0] * 1e3:.3f} mm", flush=True)
     # 4. fingertip disc, 64 vs 96 harmonics: peak von Mises under it and 10 mm away
     pts2 = fe.Points(b, [(R, 0.0), (R - 1 * MM, 0.0), (R, 0.01)])
     pat = [dict(kind="disc", c=np.array([R, 0, 0]), n=np.array([1.0, 0, 0]), a=3 * MM, f=np.array([-10.0, 0, 0]))]
@@ -412,12 +460,12 @@ def test(a):
     Rb = fe.BALL["R"]
     NB = CFG["sphere"]["N"]
     ptsb = fe.Points(bb, [(Rb, 1e-3), (Rb, np.pi - 1e-3), (Rb, np.pi / 2), (Rb - 2 * MM, 1e-3)])
-    a_ = np.sqrt(Rb * 2.5 * MM)
-    pat = [dict(kind="disc", c=np.array([0, 0, Rb]), n=np.array([0, 0, 1.0]), a=a_, f=np.array([0, 0, -18.37])),
-           dict(kind="disc", c=np.array([0, 0, -Rb]), n=np.array([0, 0, -1.0]), a=a_, f=np.array([0, 0, 18.37]))]
+    pr = prof_at(profiles()["ball_plate"], 18.37, "g_deg", "p_g", 1 / 3, 1.0, Rb * np.pi / 180)
+    pat = [dict(kind="disc", c=np.array([0, 0, Rb]), n=np.array([0, 0, 1.0]), prof=pr, f=np.array([0, 0, -18.37])),
+           dict(kind="disc", c=np.array([0, 0, -Rb]), n=np.array([0, 0, -1.0]), prof=pr, f=np.array([0, 0, 18.37]))]
     S, Uu, dp = fe.spectra(bb, ex, ptsb, stb["rows"], [fe.frame_loads(sb, 256, pat, NB)], NB)
     U = fe.at_angles(Uu, np.array([0.0]))[:, :, 0]
-    print(f"TEST ball plates 18.37 N (disc {a_ * 1e3:.1f} mm): approach {(U[1, 1] - U[0, 1]) * 1e3:.3f} mm (FE plates 5), "
+    print(f"TEST ball plates 18.37 N (the FE plate's own pressure): approach {(U[1, 1] - U[0, 1]) * 1e3:.3f} mm (FE plates 5), "
           f"equator out {U[2, 0] * 1e3:.3f} mm, air +{dp[0] / 1e3:.2f} kPa", flush=True)
     # 3: equator vs pole
     a_ = 3 * MM
@@ -435,7 +483,7 @@ def test(a):
     print(f"TEST ball equator vs pole (10 N + 2 N shear, disc 3 mm), von Mises kPa: {np.round(ve / 1e3, 2).tolist()} vs "
           f"{np.round(vp / 1e3, 2).tolist()}", flush=True)
     # 5. traction recovery: sigma_rr under the roll fingertip vs the Hertz peak 1.5 F / (pi a^2)
-    print(f"TEST done", flush=True)
+    print("TEST done", flush=True)
 
 
 def main():
