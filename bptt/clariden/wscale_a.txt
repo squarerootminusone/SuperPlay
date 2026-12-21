@@ -1,0 +1,10 @@
+# World scaling Round A (21 Dec): 1 h, noisy default (configs/p2p_tools.toml), seed 0, unpatched env-m26.sh.
+# Separates config throttling from intrinsic task B_crit:
+#   GPU 0: 1,024 worlds baseline
+#   GPU 1: 2,048 worlds naive (only num_envs changed, as in absabl_j / grip_b)
+#   GPU 2: 2,048 worlds properly scaled (targets.batch x2, step_rms/lr x sqrt(2), critic.minibatches x2, utd /2, schedules /2)
+#   GPU 3: 2,048 worlds properly scaled + relaxed per-row clip (cot_clip=8, targets.clip=8)
+0 ws_1k_base_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=0 bench 60
+1 ws_2k_naive_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=2048|run.seed=0 bench 60
+2 ws_2k_scaled_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=2048|learner.targets.batch=32768|learner.targets.step_rms=0.042|learner.targets.lr=0.00085|learner.critic.minibatches=8|learner.collector.utd=0.2|learner.schedule.warmup_steps=50|learner.schedule.decay_steps=2000|learner.ema.decay=0.998|run.seed=0 bench 60
+3 ws_2k_sc_c8_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=2048|learner.targets.batch=32768|learner.targets.step_rms=0.042|learner.targets.lr=0.00085|learner.critic.minibatches=8|learner.collector.utd=0.2|learner.schedule.warmup_steps=50|learner.schedule.decay_steps=2000|learner.ema.decay=0.998|learner.window.cot_clip=8.0|learner.targets.clip=8.0|run.seed=0 bench 60

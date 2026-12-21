@@ -1,0 +1,170 @@
+# World-scaling learner options on top of Clariden's NablaPO-mem (e5ff5c1 + memory.patch, commit 7f31974):
+# apply with `patch -p1` inside a copy of NablaPO-mem.
+#   learner.window.antithetic_k (1: off)      even K dividing num_envs: draws num_envs // K replay starts and runs K
+#                                             CRN replicates per start with paired antithetic (+eps, -eps) action noise
+#   learner.targets.avg_steps   (0: off)      with antithetic_k > 1: averages raw finite action gradients across each
+#                                             K-replicate group on the first avg_steps steps before per-row clipping
+#   learner.window.noise_range  ((): off)     (lo, hi): per-world log-uniform action noise std across the batch
+#                                             (SAPG-style heterogeneous exploration; shared within antithetic_k groups)
+# All off = unpatched NablaPO-mem (identical JAX trace and bits).
+--- a/src/nablapo/core/config.py
++++ b/src/nablapo/core/config.py
+@@ -46,6 +46,12 @@
+                                               "the exact Jacobians; the critic's reward stays r; empty: off", bitwise=True)
+     fail_tau: tuple[float, ...] = opt((0.02, 0.04), "temperatures of the smooth survival of fail_penalty (positions, "
+                                                     "angles)", bitwise=True)
++    antithetic_k: int = opt(1, "> 1 (even, divides num_envs): draw num_envs // K replay starts and run K CRN "
++                               "replicates per start with paired antithetic (+eps, -eps) action noise (1: off)",
++                            min=1, bitwise=True)
++    noise_range: tuple[float, ...] = opt((), "(lo, hi): per-world log-uniform action noise std across the batch "
++                                             "(SAPG-style heterogeneous exploration; shared within antithetic_k "
++                                             "groups); empty: uniform act_noise", bitwise=True)
+ 
+ 
+ @dataclass(frozen=True)
+@@ -89,6 +95,9 @@
+     update_rms_clip: float = opt(0.0, "> 0: after each regression optimizer step, each parameter tensor's update is "
+                                       "scaled so its RMS is at most this many times the step's learning rate; 0: off",
+                                  min=0.0, bitwise=True)
++    avg_steps: int = opt(0, "> 0 with learner.window.antithetic_k > 1: average the raw finite action gradients across "
++                            "each K-replicate group on the first avg_steps steps of the window before per-row clipping "
++                            "(1: t=0 only, exact shared state; 0: off)", min=0, bitwise=True)
+ 
+ 
+ @dataclass(frozen=True)
+--- a/src/nablapo/core/windows.py
++++ b/src/nablapo/core/windows.py
+@@ -113,6 +113,11 @@
+             "learner.window.group_stats needs a task with TaskEnv.row_group and row_groups"
+     pen_on = cfg.term_penalty > 0
+     fail_on = bool(cfg.fail_penalty)
++    anti_k = int(getattr(cfg, "antithetic_k", 1))
++    noise_rng = tuple(float(x) for x in getattr(cfg, "noise_range", ()))
++    assert anti_k == 1 or (anti_k >= 2 and anti_k % 2 == 0), "learner.window.antithetic_k: 1 or an even integer >= 2"
++    assert not noise_rng or (len(noise_rng) == 2 and 0.0 < noise_rng[0] <= noise_rng[1]), \
++        "learner.window.noise_range: (lo, hi) with 0 < lo <= hi"
+     if fail_on:
+         assert hasattr(env, "survival"), "learner.window.fail_penalty needs a task with TaskEnv.survival"
+     if pen_on:
+@@ -123,10 +128,21 @@
+         f = batched(env, tables)
+         e = f["env"]
+         n = jax.tree_util.tree_leaves(state)[0].shape[0] if not hasattr(state, "index") else state.index.shape[0]
++        assert n % anti_k == 0, f"learner.num_envs ({n}) must be divisible by learner.window.antithetic_k ({anti_k})"
+         V = lambda s: critic_apply(critic, normalize(cnorm, f["critic_obs"](s)))  # noqa: E731
+         if hoist:
+             z_cont = act_encode(actor, e.static_goals(state.index, horizon))
+             z_rst = act_encode(actor, e.static_goals(reset_state.index, horizon))
++        if noise_rng:
++            m_grp = n // anti_k
++            t_grid = jnp.linspace(0.0, 1.0, m_grp) if m_grp > 1 else jnp.zeros((1,))
++            std_w = noise_rng[0] * (noise_rng[1] / noise_rng[0]) ** t_grid
++            if anti_k > 1:
++                std_w = jnp.repeat(std_w, anti_k)
++            std_w = std_w[:, None].astype(jnp.float32)
++        else:
++            std_w = cfg.act_noise
++        anti_signs = jnp.tile(jnp.array([1.0, -1.0], jnp.float32), n // 2)[:, None] if anti_k > 1 else None
+ 
+         def body(c, xs):
+             if hoist:
+@@ -145,8 +161,12 @@
+                 if cfg.cot_clip > 0:  # the memory's cotangent passes the same per-sample clip
+                     m2 = clip_rows_to_median(m2, cfg.cot_clip)
+             a_pi = a
+-            if cfg.act_noise > 0:
+-                a = a + cfg.act_noise * jax.random.normal(jax.random.fold_in(k, 7), a.shape)
++            if noise_rng or cfg.act_noise > 0:
++                if anti_k > 1:
++                    z = jax.random.normal(jax.random.fold_in(k, 7), (n // 2, a.shape[-1]))
++                    a = a + std_w * (jnp.repeat(z, 2, axis=0) * anti_signs)
++                else:
++                    a = a + std_w * jax.random.normal(jax.random.fold_in(k, 7), a.shape)
+             grp = jax.vmap(e.row_group)(state) if grouped else None
+             if cfg.cot_clip > 0:
+                 a = clip_rows_to_median(a, cfg.cot_clip, probe, grp, env.row_groups if grouped else 1)
+--- a/src/nablapo/core/targets.py
++++ b/src/nablapo/core/targets.py
+@@ -60,16 +60,19 @@
+ 
+ 
+ def make_update(cfg, horizon, n, cot_clip, decay_steps, action_scale, actor_apply, opt, decay_start=0, mirror=None,
+-                n_groups=1, lr_fn=None, limits=None, sequence=None):
++                n_groups=1, lr_fn=None, limits=None, sequence=None, antithetic_k=1):
+     """sequence: a recurrent actor's nets.actor.make_lstm sequence function: the regression runs the memory over whole
+     windows (cfg.batch // horizon of them per step) from the memory recorded at the window's start.
+     mirror: the task's Mirror (hist, goal, action maps) when cfg.mirror_loss > 0; n_groups: the task's row groups
+     (outs["group"], learner.window.group_stats); lr_fn: the regression optimizer's learning-rate schedule (for
+     cfg.update_rms_clip); limits: (lo, hi) the task's setpoint range in action units (cfg.clip_to_range; the window
+-    records each row's shift as outs["a_shift"] for residual actions)."""
++    records each row's shift as outs["a_shift"] for residual actions); antithetic_k: replicate count per start state."""
+     kappa = cot_clip if cfg.clip < 0 else cfg.clip
+     bound = cfg.action_bound
+     sym = cfg.mirror_loss
++    avg_s = int(getattr(cfg, "avg_steps", 0))
++    assert avg_s == 0 or (antithetic_k > 1 and n % antithetic_k == 0 and avg_s <= horizon), \
++        f"learner.targets.avg_steps ({avg_s}): needs antithetic_k > 1 dividing num_envs and <= horizon ({horizon})"
+     assert sym <= 0 or mirror is not None, "learner.targets.mirror_loss needs a task with TaskEnv.mirror"
+     assert sequence is None or sym <= 0, "learner.targets.mirror_loss: not with a recurrent actor"
+     assert not cfg.clip_to_range or (limits is not None and bound <= 0), \
+@@ -85,6 +88,13 @@
+         g = -grad_a
+         nonfin = jnp.any(~jnp.isfinite(g), -1)
+         g = jnp.where(jnp.isfinite(g), g, 0.0)
++        if avg_s > 0:  # randomized-smoothing mean over K CRN siblings before per-row clipping
++            m_k = n // antithetic_k
++            g_top = g[:avg_s].reshape(avg_s, m_k, antithetic_k, g.shape[-1])
++            fin_top = (~nonfin[:avg_s]).reshape(avg_s, m_k, antithetic_k, 1).astype(g.dtype)
++            g_avg = jnp.sum(g_top, axis=2, keepdims=True) / jnp.maximum(jnp.sum(fin_top, axis=2, keepdims=True), 1.0)
++            g_avg = jnp.repeat(g_avg, antithetic_k, axis=2).reshape(avg_s, n, g.shape[-1])
++            g = g.at[:avg_s].set(g_avg) if avg_s < horizon else g_avg
+         nrm = jnp.sqrt(jnp.sum(g ** 2, -1))
+         live = nrm > 0
+         grp = outs.get("group")  # (H, n) row groups (learner.window.group_stats)
+--- a/src/nablapo/core/trainer.py
++++ b/src/nablapo/core/trainer.py
+@@ -314,7 +314,8 @@
+                                              env.mirror() if T.mirror_loss > 0 else None,
+                                              env.row_groups if W.group_stats else 1, sched_r,
+                                              env.action_limits if T.clip_to_range else None,
+-                                             actor_net.make_lstm(spec)[1] if spec.family == "lstm" else None)
++                                             actor_net.make_lstm(spec)[1] if spec.family == "lstm" else None,
++                                             antithetic_k=W.antithetic_k)
+ 
+         def reset_states(k, probs, tables):  # tables as an argument: never a compile-time constant (13+ GB libraries)
+             st = sample_resets(k, probs, tables, n)
+@@ -372,16 +373,29 @@
+             buf = {"count": jnp.int32(0)}
+         del ck
+ 
++        anti_k = int(W.antithetic_k)
++        assert anti_k == 1 or (use_replay and n % anti_k == 0 and anti_k % 2 == 0), \
++            "learner.window.antithetic_k > 1: needs replay starts and even K dividing learner.num_envs"
++
+         def actor_step(actor, st_a, critic, cnorm, state, pool, ptr, probs, key, tables, buf, wp_=None, reg_steps=None):
+             k1, k2 = jax.random.split(key)
+             k3 = jax.random.fold_in(key, 1)
+             actor_in, st_a_in, opt_in = actor, st_a, buf.get("opt")
+-            reset_state = jax.lax.stop_gradient(sample_resets(k1, probs, tables, n))
+-            if use_replay:
+-                start = collector.draw_starts(env, pool, ptr, n, k3, tables, **start_kw,
+-                                              merge=stream.merge if stream is not None else None)
++            if anti_k > 1:
++                m_s = n // anti_k
++                rep = lambda x: jnp.repeat(x, anti_k, axis=0) if (hasattr(x, "ndim") and x.ndim >= 1) else x  # noqa: E731
++                rs_m = sample_resets(k1, probs, tables, m_s)
++                reset_state = jax.lax.stop_gradient(jax.tree_util.tree_map(rep, rs_m))
++                st_m = collector.draw_starts(env, pool, ptr, m_s, k3, tables, **start_kw,
++                                             merge=stream.merge if stream is not None else None)
++                start = jax.tree_util.tree_map(rep, st_m)
+             else:
+-                start = state
++                reset_state = jax.lax.stop_gradient(sample_resets(k1, probs, tables, n))
++                if use_replay:
++                    start = collector.draw_starts(env, pool, ptr, n, k3, tables, **start_kw,
++                                                  merge=stream.merge if stream is not None else None)
++                else:
++                    start = state
+             stats = {}
+             if T.enabled:
+                 (loss, (state, outs)), (gd, g_probe) = jax.value_and_grad(window, argnums=(8, 7), has_aux=True)(
