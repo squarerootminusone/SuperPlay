@@ -1,0 +1,3 @@
+# smoke of round 3 (debug partition): no rim, and the per-kind group statistics, 4 minutes each
+0 r3smoke nm learner.num_envs=1024|eval.every=500|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0 bench 4
+1 grpsmoke nm learner.num_envs=1024|eval.every=500|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.window.group_stats=true|run.seed=0 bench 4

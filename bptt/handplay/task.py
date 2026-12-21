@@ -805,6 +805,21 @@ class HandEnv(BenchEnv):
         import jax.numpy as jnp
         return jnp.ones(state.ts.qpos.shape[0])
 
+    @property
+    def row_groups(self):
+        """learner.window.group_stats: one row group per object kind of a pool with kinds (the G1 two-hand pool,
+        two_hand_objects.KINDS), so each kind gets its own gradient-clip median and step size; 0 (no groups) for pools
+        without kinds."""
+        pool = getattr(self.task.spec, "pool", None)
+        return int(np.max(pool["kind"])) + 1 if isinstance(pool, dict) and "kind" in pool else 0
+
+    def row_group(self, state):
+        """One world's row group: its object's kind (learner.window.group_stats, called per world under vmap)."""
+        import jax
+        import jax.numpy as jnp
+        kind = jnp.asarray(np.asarray(self.task.spec.pool["kind"], np.int32))
+        return kind[jax.lax.stop_gradient(state.ts.aux["oid"]).astype(jnp.int32)]
+
     def contact_cut(self, state, nxt):
         """learner.window.contact_cut (the learner copy NablaPO-asm, from the assembly branch): a fingertip made or broke
         contact with the object in this step (aux tipc, 0/1 per fingertip). An AHAC-style cut point."""

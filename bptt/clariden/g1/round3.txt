@@ -1,0 +1,8 @@
+# G1 two-hand play, round 3 (21 Dec, approved): 2 h, 1,024 worlds, configs/g1_play.toml (goal bank v2, no table rim
+# since 21 Dec). GPUs 0-1: the pool as in round 2, seeds 0 and 1 (control). GPUs 2-3: the same with one gradient-clip
+# median and step size per object kind (learner.window.group_stats, HandEnv.row_group: tools were 1/3 of the rows but
+# 7-8% of the step energy at round 2's end, tools/g1gradshare.py), seeds 0 and 1.
+0 g1r3_s0 nm learner.num_envs=1024|eval.every=500|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0 bench 120
+1 g1r3_s1 nm learner.num_envs=1024|eval.every=500|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=1 bench 120
+2 g1grp_s0 nm learner.num_envs=1024|eval.every=500|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.window.group_stats=true|run.seed=0 bench 120
+3 g1grp_s1 nm learner.num_envs=1024|eval.every=500|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.window.group_stats=true|run.seed=1 bench 120
