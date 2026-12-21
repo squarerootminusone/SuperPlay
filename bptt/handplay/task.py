@@ -282,6 +282,7 @@ class HandplayConfig(BenchConfig):
                                 "much, m (-1: off; a long tool standing at a low goal would be inside the table)", bitwise=True)
     w_reach: float = opt(0.5, "reward weight: fingertips and palm near the cube", bitwise=True)
     w_lift: float = opt(1.0, "reward weight: cube height up to the goal height", bitwise=True)
+    lift_low: bool = opt(False, "reward=levels: the lift term from the object's lowest point (its contact shapes' support, the table top at z = 0) in place of its centre, so that tilting a tool up with one end on the table pays nothing (21 Dec: G1 tools policies levered the handle's far end for the centre's lift)", bitwise=True)
     w_goal: float = opt(2.0, "reward weight: keypoint distance to the goal", bitwise=True)
     w_bonus: float = opt(1.5, "reward weight: keypoints within about 2 cm of the goal", bitwise=True)
     w_far: float = opt(0.0, "reward weight, per m: w_far x max(0.6 - mean keypoint distance, 0), a slope that does not "

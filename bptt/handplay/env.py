@@ -721,6 +721,25 @@ class HandPlay(Spec):
         d = jnp.maximum(jnp.sqrt(jnp.minimum(hand2, head2) + 1e-12) - rad, 0.0)
         return jnp.sqrt(d * d + 1e-8) - 1e-4
 
+    def low_point(self, env, s, F):
+        """(B,) height (m) of the object's lowest point: the support of its contact shapes (handle box, or round handle
+        along x as a capsule with obj_capsule, and head box at head_x) under its pose."""
+        pool = self.consts(env)["pool"]
+        assert pool is not None, "task.lift_low: needs the object pool (shapes)"
+        P = pool["P"]
+        oid = jax.lax.stop_gradient(s.aux["oid"]).astype(jnp.int32)
+        g = lambda k: jnp.asarray(np.asarray(P[k], np.float32))[oid]
+        op, R = self.obj_pose(env, F)
+        rz = R[:, 2, :]                                # world height of each body axis
+        az = jnp.abs(rz)
+        box = op[:, 2] - jnp.sum(az * g("box"), -1)
+        cs = g("cyl_size")                             # radius, half length
+        side = cs[:, 0] if self.cfg.obj_capsule else cs[:, 0] * jnp.sqrt(jnp.maximum(1.0 - rz[:, 0] ** 2, 1e-12))
+        cyl = op[:, 2] - az[:, 0] * cs[:, 1] - side
+        hand = jnp.where(g("cyl") > 0.5, cyl, box)
+        head = op[:, 2] + g("head_x") * rz[:, 0] - jnp.sum(az * g("head"), -1)
+        return jnp.minimum(hand, jnp.where(g("head_on") > 0.5, head, 1e6))
+
     def point_vel(self, env, s, F=None):
         """(B, 12, 3) world velocities of 12 points on the tool: +-r and +-r/2 on its body axes (r half the handle's
         length, as the sphere12 keypoints), from the free joint's linear (world) and angular (body) velocity."""
@@ -1088,7 +1107,8 @@ class HandPlay(Spec):
             lift = jnp.where(s.aux["stage"] > 0.5, 1.0, jnp.clip((op[:, 2] - rest) / cfg.socket_pre, 0.0, 1.0)) \
                 if cfg.socket_pre > 0 else jnp.ones_like(rest)
         else:
-            lift = jnp.clip((op[:, 2] - rest) / (gz - rest), 0.0, 1.0)
+            up_ = self.low_point(env, s2, F) if cfg.lift_low else op[:, 2] - rest
+            lift = jnp.clip(up_ / (gz - rest), 0.0, 1.0)
         reach_w = cfg.w_reach * (1.0 - (1.0 - cfg.reach_hold) * jax.lax.stop_gradient(lift))
         terms = {"reach": reach_w * (1.0 - jnp.tanh(d_reach / 0.08)), "lift": cfg.w_lift * lift,
                  "goal": cfg.w_goal * (1.0 - jnp.tanh(d_r / 0.10)),
