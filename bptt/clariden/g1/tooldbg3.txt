@@ -1,0 +1,7 @@
+# tool debug 3 (21 Dec, debug partition, 22 min, no rim): no lift term (debug 2: tools without handovers 2.04 goals per
+# episode at 22 min, against 0.00 with it) on the whole mix (compare round 3's controls at the same update), with and
+# without handovers, and tools only with handovers in half the goals (v2) or a fifth (v2c20)
+0 mN nm learner.num_envs=1024|eval.every=500|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.w_lift=0.0|run.seed=0 bench 22
+1 mN_nocross nm learner.num_envs=1024|eval.every=500|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.w_lift=0.0|run.seed=0|task.g1_bank="g1_bank_v2nc.npz" bench 22
+2 tN nm learner.num_envs=1024|eval.every=500|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.w_lift=0.0|run.seed=0|task.g1_kinds=tool bench 22
+3 tN_c20 nm learner.num_envs=1024|eval.every=500|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.w_lift=0.0|run.seed=0|task.g1_kinds=tool|task.g1_bank="g1_bank_v2c20.npz" bench 22
