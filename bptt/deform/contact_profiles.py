@@ -30,7 +30,7 @@ def _profile(x, f, edges):
     return (p / p.max()).tolist() if p.max() > 0 else p.tolist()
 
 
-def roll_profiles(G_path, h_plate=1.5e-3, h_finger=0.5e-3):
+def roll_profiles(G_path, h_plate=1.5e-3, h_finger=0.75e-3):
     pap = paper(1.2e6, 0.6e6, 109.63e3, G_r=32.889e3)
     G = np.load(G_path)
     ref = RollRef(pap, n_max=G.shape[0] - 1, n_z=50, supported=False, G=G)
@@ -65,7 +65,11 @@ def roll_profiles(G_path, h_plate=1.5e-3, h_finger=0.5e-3):
         cens = rig.finger_centres(fs, [d, d])
         cand, Cc, A = rig._solve(None, rig.sphere_gap(cens, [rig.rf] * 2))
         X = rig.P["X"][cand]
-        f, _, _ = lcp(Cc, rig.sphere_gap(cens, [rig.rf] * 2)(X), A, reg=1e-9)
+        try:
+            f, _, _ = lcp(Cc, rig.sphere_gap(cens, [rig.rf] * 2)(X), A, reg=1e-9, it=3000)
+        except RuntimeError as e:
+            print(f"roll finger {d / MM:.1f} mm: {e}, skipped", flush=True)
+            continue
         own = X[:, 0] > 0
         dist = np.linalg.norm(X[own] - np.array([R, 0, 0]), axis=1)
         act = f[own] > 0
@@ -113,6 +117,7 @@ def ball_profiles(h_plate=0.8e-3, h_finger=0.4e-3):
 
 
 if __name__ == "__main__":
-    out = dict(**ball_profiles(), **roll_profiles("deform/out/roll_Et12.G.npy"))
+    out = ball_profiles()
+    out.update(roll_profiles("deform/out/roll_Et12.G.npy"))
     json.dump(out, open(sys.argv[1], "w"))
-    print("wrote", sys.argv[1])
+    print("wrote", sys.argv[1], {k: len(v) for k, v in out.items()})
