@@ -248,3 +248,21 @@ same config), over the evals up to update 20,000: 18.7 and 18.6 goals per episod
 0.81 and 0.85 here, 0.84 and 0.84 there. Learning per update is unchanged within seed spread; the hour holds about 8%
 more updates (5.80 against 5.35 per second on average; evals every 500 updates and four runs per node dilute the 12%
 of the 6-minute bench).
+
+## Merged as NablaEngine m26 (21 Dec, Paul)
+
+m26 = 15a5ef7 on main: m25 + `DK_SORT_CONTACTS`, `DK_CONTACT_ROLL=3`, `DK_RF_DIV_OOL`, `parity/bitcmp.py` (the two-warp
+switches stay on `feat/xmimic-speed`). Checks, Clariden debug:
+
+- P2P (job 4245890, `runs/m26`): m26 with env-m18d.sh's switches, and with `DK_CONTACT_ROLL=3` and `DK_RF_DIV_OOL=1`
+  added, bitwise equal to env-m18d.sh (the reference runs' build); m26 with env-m18.sh's switches (no defer) bitwise
+  equal to m18. 6-minute bench, identical trajectories: env-m18d.sh 0.1722 s per update, m26 with the same switches
+  0.1745, + roll 3 0.1727, + roll 3 + RF division 0.1711.
+- Parity chain quarter subset, switches off, parity code of 97bc2fc (m25's reference): validate 138/147, every scene bit
+  for bit as m25; gradcheck 130/147, 146 scenes identical, every verdict the same. The one that differs
+  (`s38_twohands_binoculars_bowl_clutter2_artic_hf`) matches a 19 Dec main run (93cf95e) to 15 digits, so it varies
+  between runs, not with this merge.
+
+P2P's default engine is `bptt/clariden/env-m26.sh` (SuperPlay main 57ab062): m26 with env-m25d.sh's switches plus
+`DK_CONTACT_ROLL=3 DK_RF_DIV_OOL=1`, bitwise equal to the reference runs' build. Since 5f9398f (another session) the
+default config has `hand_pad = 0`, so the reference runs above are of the previous config.
