@@ -21,8 +21,9 @@ FINGER = re.compile(r"thumb|index|middle|ring|pinky|finger|DP|MP|PP")
 
 
 def body_class(name):
-    """palm: the hand's base body (Sharpa's palm link); finger: the finger links; other: wrists, forearms, torso."""
-    if "palm" in name or name.endswith(("hand", "hand_base")):
+    """palm: the Sharpa's palm link (<side>_hand_C_MC) and its pinky metacarpal (<side>_pinky_MC, part of the palm);
+    finger: the finger links; other: wrists, forearms, torso."""
+    if name.endswith(("hand_C_MC", "pinky_MC")) or "palm" in name:
         return "palm"
     if FINGER.search(name):
         return "finger"
