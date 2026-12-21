@@ -94,7 +94,11 @@ def profiles():
 def prof_at(levels, F, xkey, pkey, expo, xs=1.0, xconv=1.0):
     """(x, p) of the contact profile at force F: between the two levels around F (in log F); below the smallest or
     above the largest force, that level's shape stretched by (F / F_level)^expo; x times xs and xconv (units)."""
-    lv = [l for l in levels if l["F"] > 1e-6]
+    lv, last = [], 1e-6                 # levels whose force rises with depth (a fingertip pressed deeper than its own
+    for l in levels:                    # radius stops loading the small-strain reference: dropped)
+        if l["F"] > last:
+            lv.append(l)
+            last = l["F"]
     Fs = np.array([l["F"] for l in lv])
     F = max(F, 1e-6)
     if F <= Fs[0] or F >= Fs[-1]:
