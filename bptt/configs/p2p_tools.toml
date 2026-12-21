@@ -25,12 +25,12 @@
 # Since the night of 17 Dec: the goal, bonus and far terms measure the tool on 12 keypoints on two spheres around it (radius
 # half the handle's length, and half that; reward_kp = "sphere12"); the goal test, near payment and observations keep
 # Play2Perfect's keypoint box. 1 h on Clariden, 2 seeds: 20.8 and 21.9 goals per episode against 17.7 and 17.0 with the box.
-# Engine since 21 Dec (Paul): bptt/clariden/env-m25d.sh, NablaEngine m25 (e0de80a) with env-m18d.sh's switches; m20 allows
-# task.cone=elliptic with the per-world tools. Before, since 20 Dec: env-m18d.sh = env-m18.sh (m18 bbb7741) + DK_DEFER_BOX=1,
+# Engine since 21 Dec (Paul): bptt/clariden/env-m26.sh, NablaEngine m26 (15a5ef7) with env-m25d.sh's switches plus the
+# smaller forward contact code (DK_CONTACT_ROLL=3, DK_RF_DIV_OOL=1): bitwise equal to env-m18d.sh on this config (hand_pad
+# 0.002), ~2% faster per update. Before: env-m25d.sh (21 Dec), NablaEngine m25 (e0de80a) with env-m18d.sh's switches; m20
+# allows task.cone=elliptic with the per-world tools. Since 20 Dec: env-m18d.sh = env-m18.sh (m18 bbb7741) + DK_DEFER_BOX=1,
 # contacts in a fixed order and the hand's box pairs in the batched collision kernel: 12% faster per update, not bitwise
 # equal to env-m18.sh (row order). Reference runs: 1 h, seeds 0 and 1, this config and p2p_tools_clean.toml's settings.
-# Engine since 21 Dec (Paul): bptt/clariden/env-m26.sh, NablaEngine m26 (15a5ef7) with env-m18d.sh's switches plus the
-# smaller forward contact code (DK_CONTACT_ROLL=3, DK_RF_DIV_OOL=1): bitwise equal to env-m18d.sh, ~2% faster per update.
 # Since 18 Dec (Paul): arm targets move at up to 0.5 rad/s on every joint (d_arm 0.01; before the fitted arm_d above).
 # Round smn on p2p_tools_noisy.toml, m17, seed 0, goals per episode after update 8,000: 0.5 rad/s 12.9, 1.0 rad/s 11.5,
 # fitted x 1.3 10.8, fitted 10.2 (real tool masses: 10.1, 9.7, 9.8, 7.7). Without the noise 1.0 rad/s led (round sm).
