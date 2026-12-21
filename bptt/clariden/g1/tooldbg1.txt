@@ -1,0 +1,7 @@
+# why the G1 does not learn tools (21 Dec, debug partition, 22 min each, tools only, no rim): handovers (bank v2: half
+# the goals cross-zone; v2nc: none) x the reward (G1: lift term, reach to the surface; one-hand P2P run nl10_clean:
+# w_lift 0, reach to the centre, which had 7.8 goals per episode after 15 min)
+0 tA_ctrl nm learner.num_envs=1024|eval.every=500|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.g1_kinds=tool|run.seed=0 bench 22
+1 tB_nocross nm learner.num_envs=1024|eval.every=500|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.g1_kinds=tool|run.seed=0|task.g1_bank="g1_bank_v2nc.npz" bench 22
+2 tC_nocross_1hrew nm learner.num_envs=1024|eval.every=500|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.g1_kinds=tool|run.seed=0|task.g1_bank="g1_bank_v2nc.npz"|task.w_lift=0.0|task.reach_to="centre" bench 22
+3 tD_1hrew nm learner.num_envs=1024|eval.every=500|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.g1_kinds=tool|run.seed=0|task.w_lift=0.0|task.reach_to="centre" bench 22
