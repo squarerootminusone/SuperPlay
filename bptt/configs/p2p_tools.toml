@@ -27,7 +27,7 @@
 # Play2Perfect's keypoint box. 1 h on Clariden, 2 seeds: 20.8 and 21.9 goals per episode against 17.7 and 17.0 with the box.
 # Engine since 21 Dec (Paul): bptt/clariden/env-m26.sh, NablaEngine m26 (15a5ef7) with env-m25d.sh's switches plus the
 # smaller forward contact code (DK_CONTACT_ROLL=3, DK_RF_DIV_OOL=1): bitwise equal to env-m18d.sh on this config (hand_pad
-# 0.002), ~2% faster per update. Before: env-m25d.sh (21 Dec), NablaEngine m25 (e0de80a) with env-m18d.sh's switches; m20
+# 0.002), ~2% faster per update. task.cone=elliptic needs m28 (env-m28d.sh: the fix with DK_CY_POOL=1). Before: env-m25d.sh (21 Dec), NablaEngine m25 (e0de80a) with env-m18d.sh's switches; m20
 # allows task.cone=elliptic with the per-world tools. Since 20 Dec: env-m18d.sh = env-m18.sh (m18 bbb7741) + DK_DEFER_BOX=1,
 # contacts in a fixed order and the hand's box pairs in the batched collision kernel: 12% faster per update, not bitwise
 # equal to env-m18.sh (row order). Reference runs: 1 h, seeds 0 and 1, this config and p2p_tools_clean.toml's settings.
