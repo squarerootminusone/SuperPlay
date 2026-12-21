@@ -224,7 +224,7 @@ def export(a):
                 share = both / max(f, 1)
                 ent = rec.entry["episodes"][-1]
                 ent.update(ok=w["goals"] >= 1, tag=tag,
-                           label=f"{kind} {w['oid']}: {tag} in {w['seconds']:.0f} s, both hands on it {100 * share:.0f}%")
+                           label=f"{kind.replace('bigbox', 'box')} {w['oid']}, {w['seconds']:.0f} s, both hands on it {100 * share:.0f}%")
                 ent["meta"]["both_hands_share"] = round(share, 3)
                 print(f"EXPORT {kind} world {e} goals {w['goals']} frames {f} both {share:.2f} bytes {st['bytes']}",
                       flush=True)
