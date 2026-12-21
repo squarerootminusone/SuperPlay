@@ -7,7 +7,7 @@ spreads it at that force (deform/contact_profiles.py: plates and fingertips on e
 radius stretches the profile by its effective radius' cube root).
 Per episode, OUT/<recording>/<episode>.json: the von Mises stress on the surface (a texture) and on a section (the
 roll's cross-section at the contacts' height; the ball's plane through its two strongest contacts) with the section's
-displacement, every frame, quantized (stress on a log scale, 8 bits; displacement 8 bits) and deflated after a
+displacement, every other frame (--stride), quantized (stress on a log scale, 8 bits; displacement 8 bits) and deflated after a
 difference along time.
 
   python tools/dent_field.py test                    (checks against the FE plate tests and between harmonic sets)
@@ -35,9 +35,9 @@ from deform import field as fe  # noqa: E402
 MM = 1e-3
 CFG = {
     "tube": dict(N=96, ML=384, MO=288, cols=72, sides=("s1", "t1", "t0", "s0"), a_min=2 * MM, a_max=15 * MM,
-                 lo=2.0, hi=6.5, umax=8 * MM),
+                 lo=2.7, hi=6.7, umax=12 * MM),
     "sphere": dict(N=64, ML=256, MO=144, cols=72, sides=("s1",), a_min=1.5 * MM, a_max=15 * MM,
-                   lo=2.0, hi=6.5, umax=10 * MM),
+                   lo=2.7, hi=6.7, umax=10 * MM),
 }
 
 
@@ -47,7 +47,8 @@ def roll_points():
     zo = -h + (np.arange(40) + 0.5) * 2 * h / 40
     zb = -h + (np.arange(20) + 0.5) * 2 * h / 20
     re = ri + (np.arange(10) + 0.5) * (R - ri) / 10
-    surf = ([(R, z) for z in zo] + [(ri, z) for z in zb] + [(r, h) for r in re] + [(r, -h) for r in re])
+    # the bore's rows: the paper just outside the card core (the core's own stress is some 10 times the paper's)
+    surf = ([(R, z) for z in zo] + [(rc + 0.25 * MM, z) for z in zb] + [(r, h) for r in re] + [(r, -h) for r in re])
     rs = rc + (np.arange(10) + 0.5) * (R - rc) / 10
     zs = np.linspace(-h, h, 41)
     sec = [(r, z) for r in rs for z in zs]
@@ -366,8 +367,8 @@ def run(a):
     jobs, eps = [], []
     for rid, e, info, ep in read_clips(clips):
         kind, cfg = info["kind"], CFG[info["kind"]]
-        F = e["frames"]
-        conss = [object_contacts(ep, info, f, ep["pos"], ep["quat"]) for f in range(F)]
+        F = len(range(0, e["frames"], a.stride))
+        conss = [object_contacts(ep, info, f, ep["pos"], ep["quat"]) for f in range(0, e["frames"], a.stride)]
         if kind == "tube":
             ext = roll_zc(conss)
             pats = [roll_patches(cs, cfg) for cs in conss]
@@ -402,7 +403,7 @@ def run(a):
                             quant_u(np.moveaxis(disp, 2, 0).reshape(F, -1), cfg["umax"])], 1)
         st = worker_state(E["kind"])
         vmax = np.maximum(surf.max((0, 2)), sec.max((0, 2)))
-        doc = dict(kind=E["kind"], frames=F, lo=cfg["lo"], hi=cfg["hi"], umax=cfg["umax"],
+        doc = dict(kind=E["kind"], frames=F, stride=a.stride, lo=cfg["lo"], hi=cfg["hi"], umax=cfg["umax"],
                    surf=dict(w=cfg["cols"], h=surf.shape[0], **({"rows": st["meta"]["rows"]} if E["kind"] == "tube" else {})),
                    sec=dict(n=sec.shape[0], m=sec.shape[2], r=[round(float(x), 6) for x in st["meta"]["sec_r"]]),
                    vmax_kPa=[round(float(x) / 1e3, 2) for x in vmax], bytes_per_frame=int(q.shape[1]))
@@ -495,6 +496,7 @@ def main():
     r.add_argument("out")
     r.add_argument("--workers", type=int, default=96)
     r.add_argument("--chunk", type=int, default=60)
+    r.add_argument("--stride", type=int, default=2)
     a = ap.parse_args()
     {"test": test, "run": run}[a.cmd](a)
 
