@@ -79,6 +79,11 @@ timestep = 0.006666666666666667
 # 1.7x per update and gave 8-16% fewer goals at 60 min (2 seeds), so training keeps 6.67 ms.
 play_timestep = 0.0033333333333333335
 cone = "pyramidal"
+# Since 21 Dec (Paul): impratio 3 (before: the hand MJCF's 10, which MuJoCo advises against with pyramidal cones). Round 6
+# (Clariden, noisy, seed 0, 2 h, 1,024 worlds): in-training eval 23.1 goals (share 0.90) against 18.7 / 20.5 (0.86 / 0.89)
+# at impratio 10, rattle 13.6 against 12.0 / 12.7 goals, grip median 19.7 N, force jump p95 9.9 / 18.6 N at 3.33 / 6.67 ms
+# against 14 / 28.6 N (kinkfix6/kf7_pyr_i3_s0 against kf6_base_noisy_s0/s1); impratio 5 and elliptic 3 / 5 similar goals.
+impratio = 3.0
 goal_angle_min = 0
 goal_angle_max = 180
 objects = "p2p"
