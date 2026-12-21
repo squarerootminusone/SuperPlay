@@ -3,11 +3,11 @@
 # 2-minute run of the G1 config with the actor twice as wide (the template: its config and a full checkpoint), the
 # one-hand policy $SRC copied into two towers of it (tools/g1warm.py: runs/$RUN/g1warm_s<seed>/ckpt/full_000000.npz at
 # update 0), then training from there for $HOURS h (nablapo-train --resume). A rerun (requeue) skips the first two
-# steps once the warm checkpoint exists and resumes from the newest full checkpoint.
+# steps once warm.json exists and resumes from the newest full checkpoint.
 set -uo pipefail
 G=$1 SEED=$2 TPL=g1warm_tpl_s$2 NEW=g1warm_s$2
 A="learner.num_envs=1024|eval.every=500|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=$SEED|learner.actor.hidden=[2048,2048,1024,1024]"
-if [ ! -e $RUN/$NEW/ckpt/full_000000.npz ]; then
+if [ ! -e $RUN/$NEW/warm.json ]; then  # (the trainer keeps only its newest full checkpoint)
   CONFIG=configs/g1_play.toml ARMS="$G $TPL nm $A bench 2" TASK_OVERRIDE=' ' PREBUILD_SCENES=none RUN=$RUN \
     bash $SNAP/nabla_runs.sh
   CUDA_VISIBLE_DEVICES=$G python tools/g1warm.py --src $SRC --template $RUN/$TPL --out $RUN/$NEW > $RUN/$NEW.warm.log 2>&1
