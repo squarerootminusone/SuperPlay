@@ -27,6 +27,7 @@ No gravity compensation: the arm servos hold arms, hands and object within the G
 import copy
 import json
 import xml.etree.ElementTree as ET
+from pathlib import Path
 
 import numpy as np
 
@@ -277,6 +278,71 @@ def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT
     ob = ET.fromstring(obj_body) if isinstance(obj_body, str) else copy.deepcopy(obj_body)
     ob.set("pos", "0.05 0 0.2")
     wb.append(ob)
+    return ET.tostring(root, encoding="unicode")
+
+
+G1_MESH_DIR = bimanual.G1_XML.parent / "assets"  # Menagerie's unitree_g1/assets STL files (not in git; drawing only)
+
+
+def add_visuals(xml, hand_vis_xml, mesh_dir=G1_MESH_DIR, mount=False):
+    """For drawing only: the scene's MJCF (build's text) with the visual meshes of the G1 (Menagerie's, from mesh_dir;
+    not its rubber hands) and of both Sharpa hands (hand_vis_xml: scene.compose(hand="sharpa", visual=True); the right
+    hand's meshes reflected through its y = 0 like its bodies, mesh scale y -1, pos (x, -y, z), quat qref), and the
+    robot's contact shapes in group 3 (hidden). The bodies, joints and state layout stay the scene's. mount: the
+    Sharpa's KUKA mount plate too (off: it pokes into the G1's wrist)."""
+    root = ET.fromstring(xml)
+    bodies = {b.get("name"): b for b in root.iter("body")}
+    pelvis = bodies["pelvis"]
+    for b in pelvis.iter("body"):                      # the contact shapes: hidden
+        for g in b.findall("geom"):
+            g.set("group", "3")
+    asset = root.find("asset")
+    if asset is None:
+        asset = ET.Element("asset")
+        root.insert(2, asset)
+    g1x = ET.parse(bimanual.G1_XML).getroot()
+    mat = {m.get("name"): m.get("rgba") for m in g1x.find("asset").findall("material")}
+    files = {m.get("name"): m.get("file") for m in g1x.find("asset").findall("mesh")}
+    used = set()
+    for b in g1x.iter("body"):
+        tgt = bodies.get(b.get("name"))
+        if tgt is None or tgt.get("name").startswith(("left_hand_", "right_hand_")):
+            continue
+        for g in b.findall("geom"):
+            if g.get("class") != "visual" or "rubber_hand" in g.get("mesh", ""):
+                continue
+            used.add(g.get("mesh"))
+            ET.SubElement(tgt, "geom", type="mesh", mesh="g1v_" + g.get("mesh"), pos=g.get("pos", "0 0 0"),
+                          quat=g.get("quat", "1 0 0 0"), rgba=mat.get(g.get("material", "silver"), "0.7 0.7 0.7 1"),
+                          contype="0", conaffinity="0", group="2", density="0")
+    for n in sorted(used):
+        ET.SubElement(asset, "mesh", name="g1v_" + n, file=str(Path(mesh_dir) / files[n]))
+    hv = ET.fromstring(hand_vis_xml)
+    vis_default = next(d for d in hv.iter("default") if d.get("class") == "sharpa_visual").find("geom").attrib
+    hfiles = {m.get("name"): m for m in hv.find("asset").findall("mesh") if m.get("file")}
+    hused = set()
+    for b in hv.iter("body"):
+        for g in b.findall("geom"):
+            if g.get("class") != "sharpa_visual" or (g.get("mesh") == "sharpa_mount" and not mount):
+                continue
+            rgba = g.get("rgba", vis_default.get("rgba", "0.82 0.82 0.85 1"))
+            p = np.array([float(x) for x in g.get("pos", "0 0 0").split()])
+            q = np.array([float(x) for x in g.get("quat", "1 0 0 0").split()])
+            for side in SIDES:
+                nm = b.get("name") if side == "left" else "right_" + b.get("name").replace("left_", "", 1)
+                tgt = bodies.get(nm)
+                assert tgt is not None, f"no body {nm} for the Sharpa visual {g.get('mesh')}"
+                pp, qq = (p, q) if side == "left" else (p * bimanual.S, bimanual.qref(q))
+                ET.SubElement(tgt, "geom", type="mesh", mesh=f"shv_{side}_{g.get('mesh')}",
+                              pos=" ".join(f"{x:.9g}" for x in pp), quat=" ".join(f"{x:.9g}" for x in qq), rgba=rgba,
+                              contype="0", conaffinity="0", group="2", density="0")
+            hused.add(g.get("mesh"))
+    for n in sorted(hused):
+        m = hfiles[n]
+        sc = np.array([float(x) for x in m.get("scale", "1 1 1").split()])
+        for side in SIDES:
+            ET.SubElement(asset, "mesh", name=f"shv_{side}_{n}", file=m.get("file"),
+                          scale=" ".join(f"{x:.9g}" for x in (sc if side == "left" else sc * bimanual.S)))
     return ET.tostring(root, encoding="unicode")
 
 

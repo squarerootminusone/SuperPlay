@@ -11,6 +11,7 @@ base = "p2p_tools_clean.toml"
 [task]
 robot = "g1"
 g1_bank = "g1_bank_v2.npz"
+g1_rim = 0.0              # since 21 Dec (Paul): no rim round the table; rounds 1 and 2 had a 2 cm one
 arm = ""                 # the G1's own arms: its servos (G1 gains, kp x 5) and torque limits; arm_servo, arm_torque,
 arm_table = false        # arm_x, arm_z, arm_pose and table are the KUKA scene's and unused
 arm_damping_ratio = 0.0  # the KUKA's damping from its inertia; the G1 keeps its servo dampings

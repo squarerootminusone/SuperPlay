@@ -138,7 +138,7 @@ class G1Play(HandPlay):
             hand = scene.set_tip_pad(hand, [float(x) for x in c.tip_pad.replace(";", ",").split(",")])
         solimp = c.obj_solimp + (";" + c.obj_solref if c.obj_solref or c.obj_solmix else "") + (
             f";{c.obj_solmix:g}" if c.obj_solmix else "")
-        xml = g1.build(scene.p2p_body(self.p2p_b, mu, solimp), hand, mu=mu, cross="tips")
+        xml = g1.build(scene.p2p_body(self.p2p_b, mu, solimp), hand, mu=mu, cross="tips", rim=c.g1_rim)
         if c.obj_condim != 3:
             xml = scene.set_obj_condim(xml, c.obj_condim, c.obj_torsion)
         import re as _re
@@ -155,7 +155,9 @@ class G1Play(HandPlay):
         return xml
 
     def visual_xml(self):
-        return self.xml                                # no visual meshes of the G1 yet (g1.build)
+        """The scene with the G1's and both Sharpas' visual meshes and its contact shapes hidden (g1.add_visuals), for
+        drawing only."""
+        return g1.add_visuals(self.xml, scene.compose(hand="sharpa", visual=True))
 
     def arm_joints(self):
         return tuple(n for s in g1.SIDES for n in g1.arm_joints(s))

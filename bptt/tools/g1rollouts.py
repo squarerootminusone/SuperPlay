@@ -168,7 +168,15 @@ def export(a):
                     x = int(m0.body_parentid[x])
                 if x == r:
                     hand_bodies[s].add(b)
-        b, ex = pa.scene_from_mujoco(m0, keep=lambda g: m0.geom_bodyid[g] != ob, object_body="obj")
+        # the drawing: the run's scene with the G1's and the Sharpas' visual meshes (G1Play.visual_xml); contacts and
+        # the object from the physics model (same bodies and state layout)
+        from nablapo.config import resolve
+        from handplay.task import spec_class
+        tc = resolve(Path(info["run"]) / "config.resolved.toml").config.task
+        mv = mujoco.MjModel.from_xml_string(spec_class(tc)(tc).visual_xml())
+        assert (mv.nq, mv.nv, mv.nbody) == (m0.nq, m0.nv, m0.nbody), "the drawing model changed the body tree"
+        assert mujoco.mj_name2id(mv, mujoco.mjtObj.mjOBJ_BODY, "obj") == ob
+        b, ex = pa.scene_from_mujoco(mv, keep=lambda g: mv.geom_bodyid[g] != ob, contact_model=m0, object_body="obj")
         rec = idx.recording(name, label, scene=idx.add_scene(b.glb(ex)), group=a.group, desc=a.desc)
         col = list(z["world"])
         every, dt, oq = max(1, a.every), info["dt"], info["obj_q"]

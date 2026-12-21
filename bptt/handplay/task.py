@@ -47,6 +47,9 @@ class HandplayConfig(BenchConfig):
                         "objects of other kinds are left out)", bitwise=True)
     g1_hands: str = opt("both", "robot=g1: both hands, or left: the right arm parked behind the table's near edge with "
                         "its hand still (its actions do nothing)", choices=("both", "left"), bitwise=True)
+    g1_rim: float = opt(0.02, "robot=g1: height (m) of the 1 cm rim round the table, 0 for none (rounds 1 and 2: "
+                        "0.02; without it a ball let go on the table rolls off, the engine having no rolling friction)",
+                        bitwise=True)
     objects: str = opt("", "p2p: Play2Perfect's procedural handle-and-head objects in place of the cube, one per world "
                        "(world i gets pool object (i + offset) % N; needs cone=pyramidal; reward and success on "
                        "Play2Perfect's fixed-size keypoints; the policy sees its object scale and scaled keypoints)",
