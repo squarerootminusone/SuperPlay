@@ -72,6 +72,14 @@ arm() {  # arm GPU NAME LEARNER CHANGES MODE MIN
   esac                                                                                   # not training time)
   local out=$RUN/$nm t0=$SECONDS bind=()
   [ "${BIND_NUMA:-0}" = 1 ] && bind=(numactl --cpunodebind=$g --membind=$g)
+  if [ "${RESUME:-0}" = 1 ] && ls $out/ckpt/full_*.npz > /dev/null 2>&1; then  # RESUME=1: from the newest full checkpoint,
+    echo "arm $nm gpu $g resume $(date +%T) from $(ls $out/ckpt/full_*.npz | tail -1)"  # same budget (wall clock carries over)
+    "${bind[@]}" env "${unsets[@]}" CUDA_VISIBLE_DEVICES=$g "${envs[@]}" timeout --kill-after=30 $(python -c "print(int($min * 90 + 900))") \
+      nablapo-train --out $out --resume latest --set run.hours=$(python -c "print($min / 60)") >> $out.log 2>&1 < /dev/null
+    echo "arm $nm gpu $g rc=$? $((SECONDS - t0)) s $(date +%T) (resumed)"
+    grep -m2 -E "Traceback|Error|error:" $out.log | cut -c1-300
+    return
+  fi
   rm -rf $out
   echo "arm $nm gpu $g start $(date +%T) learner=$lr changes=[$ch] mode=$mode min=$min"
   "${bind[@]}" env "${unsets[@]}" CUDA_VISIBLE_DEVICES=$g "${envs[@]}" timeout --kill-after=30 $(python -c "print(int($min * 90 + 900))") \
