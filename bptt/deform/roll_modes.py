@@ -16,10 +16,12 @@ import numpy as np
 
 from deform.ball_model import power_law
 
-# FE plates (scratch roll_plates_bulge.py on roll_Et12): approach (both plates, m), force (N), outer surface's outward
-# motion at 90 deg and the bore's toward 90 deg (m)
-PLATES = dict(approach=np.array([2, 4, 8, 12]) * 1e-3, F=np.array([7.30, 18.13, 47.48, 86.56]),
-              out90=np.array([0.266, 0.622, 1.499, 2.561]) * 1e-3, bore90=np.array([0.234, 0.541, 1.277, 2.143]) * 1e-3)
+# FE plates (deform.plate_contact, mode plate, on roll_Et12): approach (both plates, m), force (N), outer surface's outward
+# motion at 90 deg and the bore's toward 90 deg (m). Each point is pushed along the plates' normal. The earlier table
+# (scratch roll_plates_bulge.py: 7.30, 18.13, 47.48, 86.56 N) pushed points along the body's normal, so the end faces
+# near the rims took axial pushes no plate can give, a third of the force at 12 mm.
+PLATES = dict(approach=np.array([2, 4, 8, 12]) * 1e-3, F=np.array([5.94, 13.75, 32.69, 55.26]),
+              out90=np.array([0.256, 0.589, 1.389, 2.326]) * 1e-3, bore90=np.array([0.234, 0.537, 1.259, 2.092]) * 1e-3)
 NPT = 3          # the engine's points along a flat on the side (the two lowest rim points and the side point)
 
 

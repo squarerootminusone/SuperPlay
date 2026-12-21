@@ -53,15 +53,15 @@ DEFAULTS = {
     # which a contact the modes may close is reported. Roll: the ring's two n = 2 modes along the whole length (NablaEngine
     # dent_modes kind 2; modes=0: none, the local law carries everything): a squeeze across flattens it along the squeeze
     # and widens it across, k2 per mode and the bore's amplitude `bore` from the FE (deform/roll_modes.py: 12 mm of
-    # plates widen the roll 2 x 2.56 mm), damping c (c / k2 = 15 ms), armature 5x the floor (the mass); the side law by
+    # plates, 55 N, widen the roll 2 x 2.33 mm; the plates push along their normal), damping c (c / k2 = 21 ms), armature 5x the floor (the mass); the side law by
     # the contact's normal: the end face's law within 45 deg of the axis, else the side's (each for the partner's radius,
     # refitted to what the modes leave; a flat: three points along the line); tube=1: the hollow cylinder's exact
     # contact for the fingers' capsules (NablaEngine's dent_tube, bore r_in; else MuJoCo's CCD on a solid cylinder), and
     # the hollow roll's inertia.
     "smoothball": dict(radius=0.02, mass=0.024, modes=6, k0=85131.0, k2=14263.6, c=8831.0, armature=0.12,
                        floss=0.001, eta=0.504, k3=0.0, mu=1.0, margin=0.002, laws=1, d1=0.00317, qx=0.5798),
-    "smoothroll": dict(r_out=0.055, r_in=0.021, height=0.10, mass=0.13, modes=2, k0=0.0, k2=66082.0, c=1000.0,
-                       armature=0.65, floss=0.0, eta=0.0, k3=0.0, mu=0.6, margin=0.003, laws=1, tube=1, bore=0.86),
+    "smoothroll": dict(r_out=0.055, r_in=0.021, height=0.10, mass=0.13, modes=2, k0=0.0, k2=47358.0, c=1000.0,
+                       armature=0.65, floss=0.0, eta=0.0, k3=0.0, mu=0.6, margin=0.003, laws=1, tube=1, bore=0.908),
     "spatula": dict(handle_x=0.11, handle_y=0.012, handle_z=0.004, mass=0.045, blade_x=0.035, blade_y=0.024,
                     blade_z=0.0025, blade_mass=0.012, n_blade=2, k_bend=0.4, c_bend=0.004, travel=0.6,
                     armature=0.0005, mu=0.5, mu_blade=1.0),
@@ -105,7 +105,7 @@ LAWS = {"smoothball": ((0.0075, 3.841e4, 1.291), (0.0095, 5.029e4, 1.318), (0.0,
         "smoothroll": ((0.0075, 4831.2, 1.3562), (0.0095, 8464.0, 1.4205), (0.0, 2.2738e5, 1.6415))}
 # the roll with its ring modes: the side laws on what the modes leave, a flat's over the engine's three points along the
 # line (deform/out/roll_Et12_modes.json)
-LAWS_ROLL_MODES = ((0.0075, 5191.0, 1.3642), (0.0095, 9379.0, 1.4325), (0.0, 3.516e5, 1.6675))
+LAWS_ROLL_MODES = ((0.0075, 5345.0, 1.3674), (0.0095, 9782.0, 1.4375), (0.0, 4.589e4, 1.3999))
 LAWS_END = {"smoothroll": ((0.0075, 17441.9, 1.3350), (0.0095, 29998.9, 1.3948), (0.0, 3.4715e8, 1.8973))}
 
 
