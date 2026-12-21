@@ -374,6 +374,13 @@ class HandplayConfig(BenchConfig):
     vib_ramp: str = opt("", "w_vib brought in late, 'G0,G1', as grip_ramp", bitwise=True)
     grip_ramp: str = opt("", "w_grip brought in late, 'G0,G1': w_grip times clip((gema - G0) / (G1 - G0), 0, 1), gema the "
                          "batch's goals per finished episode (goals=p2p); empty: w_grip from the start", bitwise=True)
+    grip_r0: float = opt(0.0, "> 0: the w_grip effort cost only for grip beyond grip_r0 times what the carry needs, and "
+                         "only while the tool is up: its weight times clip(ln(F / (grip_r0 x need)), 0, 3) x a gate rising "
+                         "from 1.5 to 2.5 cm of lift, without gradient (the gradient stays on the smooth effort); F the "
+                         "hand-tool normal force, need = tool mass x |tool acceleration + gravity| / grip_mu, so 20 N on "
+                         "500 g and 10 N on 250 g cost the same; 0: the flat effort cost", min=0.0, bitwise=True)
+    grip_mu: float = opt(1.0, "grip_r0: the friction coefficient in the needed force (the fingertips' 1.0)", min=0.01,
+                         bitwise=True)
     obs_effort: bool = opt(False, "obs_set=p2p: the policy also sees each finger servo's effort, kp (target - angle) / force "
                            "limit (the real hand can estimate it from motor current)", bitwise=True)
     w_band: float = opt(0.0, "reward=levels: a two-sided band on the hand-tool normal force while the tool is lifted: above "

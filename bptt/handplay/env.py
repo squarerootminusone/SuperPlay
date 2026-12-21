@@ -567,7 +567,7 @@ class HandPlay(Spec):
             Rg = jnp.broadcast_to(jnp.eye(3, dtype=F32), (B, 3, 3))
             ang = zero
             extra = {**extra, "stage": zero}
-        if cfg.w_band > 0:                             # the hand-tool normal force of the last step, N (w_band)
+        if cfg.w_band > 0 or cfg.grip_r0 > 0:          # the hand-tool normal force of the last step, N (w_band, grip_r0)
             extra = {**extra, "hforce": zero}
         if cfg.w_slip > 0 or cfg.grip_ctrl > 0:        # the tool's keypoints in the palm's frame, last step (w_slip)
             extra = {**extra, "slip_rel": jnp.zeros((B, 12), F32), "slip_ok": zero}
@@ -599,6 +599,20 @@ class HandPlay(Spec):
         if not c["fabs"].any():
             return jnp.mean(action ** 2, -1)
         return jnp.sum(jnp.where(jnp.asarray(c["fabs"]), 0.0, action ** 2), -1) / action.shape[-1]
+
+    def _grip_gate(self, c, s, s2, op, rest):
+        """(B,) task.grip_r0's weight on the effort cost, no gradient: clip(ln(F / (grip_r0 x need)), 0, 3) times a gate
+        rising from 1.5 to 2.5 cm of lift; F the hand-tool normal force at the step's last substep, need = tool mass x
+        |tool acceleration over the step + gravity| / grip_mu."""
+        cfg, sg = self.cfg, jax.lax.stop_gradient
+        assert c["pool"] is not None, "task.grip_r0: needs the object pool (per-world masses)"
+        m_obj = jnp.asarray(c["pool"]["inert"])[sg(s2.aux["oid"]).astype(jnp.int32), 0]
+        ov = c["L"]["obj_v"]
+        acc = (s2.qvel[:, ov:ov + 3] - s.qvel[:, ov:ov + 3]) / cfg.control_dt
+        need = m_obj * jnp.linalg.norm(acc + jnp.asarray([0.0, 0.0, 9.81], jnp.float32), axis=-1) / cfg.grip_mu
+        ratio = s2.aux["hforce"] / jnp.maximum(cfg.grip_r0 * need, 1e-3)
+        up = jnp.clip((op[:, 2] - rest - 0.015) / 0.01, 0.0, 1.0)
+        return sg(up * jnp.clip(jnp.log(jnp.maximum(ratio, 1e-6)), 0.0, 3.0))
 
     def _grip_effort(self, env, c, s2):
         """Mean over the finger actuators of (kp (target - angle) / force limit)^2: how hard the finger servos push."""
@@ -1082,7 +1096,10 @@ class HandPlay(Spec):
                 assert cfg.goals == "p2p", "task.grip_ramp: needs goals=p2p (its goals-per-episode mean)"
                 g0, g1 = (float(x) for x in cfg.grip_ramp.split(","))
                 wg = wg * jnp.clip((jax.lax.stop_gradient(s2.aux["gema"]) - g0) / (g1 - g0), 0.0, 1.0)
-            terms["grip"] = -wg * self._grip_effort(env, c, s2)
+            eff = self._grip_effort(env, c, s2)
+            if cfg.grip_r0 > 0:                        # only the grip beyond grip_r0 x what the carry needs, while up
+                eff = eff * self._grip_gate(c, s, s2, op, rest)
+            terms["grip"] = -wg * eff
         if cfg.w_band > 0:                            # the hand-tool force against the band around what the carry needs
             pool = c["pool"]
             assert pool is not None, "task.w_band: needs the object pool (per-world masses)"
@@ -1445,7 +1462,7 @@ class HandTask(EngineTask):
             aux = state.aux
         s2 = self._attach(TaskState(q, v, w, state.t + 1, aux))
         a2 = self.spec.after(self, s2, tgt, self.tip_contacts(con))
-        if cfg.w_band > 0:                             # the hand-tool normal force at the step's last substep (w_band)
+        if cfg.w_band > 0 or cfg.grip_r0 > 0:          # the hand-tool normal force at the step's last substep
             a2 = {**a2, "hforce": self.hand_force(con)}
         return self._attach(s2._replace(aux=a2), s2)
 
