@@ -1,0 +1,6 @@
+# tool debug 2 (21 Dec, debug partition, 22 min, tools only, no rim): which of the one-hand reward's two changes
+# unlocked tool goals in debug 1 (tC: 1.57 goals per episode at 22 min, no handovers), and repeats with seed 1
+0 tE_nocross_nolift nm learner.num_envs=1024|eval.every=500|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.g1_kinds=tool|task.g1_bank="g1_bank_v2nc.npz"|task.w_lift=0.0|run.seed=0 bench 22
+1 tF_nocross_centre nm learner.num_envs=1024|eval.every=500|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.g1_kinds=tool|task.g1_bank="g1_bank_v2nc.npz"|task.reach_to="centre"|run.seed=0 bench 22
+2 tC_s1 nm learner.num_envs=1024|eval.every=500|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.g1_kinds=tool|task.g1_bank="g1_bank_v2nc.npz"|task.w_lift=0.0|task.reach_to="centre"|run.seed=1 bench 22
+3 tD_s1 nm learner.num_envs=1024|eval.every=500|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.g1_kinds=tool|task.w_lift=0.0|task.reach_to="centre"|run.seed=1 bench 22
