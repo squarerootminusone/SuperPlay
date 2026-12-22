@@ -6,12 +6,12 @@
 # in R2/runs/kinkfix; then tools/rattle.py on each arm's last checkpoint under its own config (goals, drops, force,
 # force change per step) on every tool from 1 start.
 set -uo pipefail
-R2=/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214; CODE=$R2/${CODE:?}; ENVF=$CODE/bptt/clariden/${ENVSH:-env-m17.sh}
+R2=${ROOT:-/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214}; CODE=$R2/${CODE:?}; ENVF=$CODE/bptt/clariden/${ENVSH:-env-m17.sh}
 RUN=$R2/runs/${RUNDIR:-kinkfix}; mkdir -p $RUN
 echo "job $SLURM_JOB_ID $(hostname) $(date +%T) arms=$ARMS_FILE code=$(cat $CODE/COMMIT)"
 SNAP=$RUN/scripts-$SLURM_JOB_ID; mkdir -p $SNAP; cp $CODE/timing/nabla_runs.sh $CODE/bptt/$ARMS_FILE $SNAP/
 ARMS=$(grep -v '^#' $CODE/bptt/$ARMS_FILE | while read -r g n rest; do [ -e $RUN/$n/DONE ] || echo "$g $n $rest"; done)
-UE="uenv --repo /iopsstor/scratch/cscs/wkim/.uenv-images run pytorch/v2.9.1:v2 --view=default --"
+UE="uenv --repo ${UENV_REPO:-/iopsstor/scratch/cscs/wkim/.uenv-images} run pytorch/v2.9.1:v2 --view=default --"
 if [ -n "${PRECHECK:-}" ] && [ -n "$ARMS" ]; then   # a check before training (exit 1: stop)
   export RUN UE ENVF CODE; bash $CODE/bptt/$PRECHECK || { echo "PRECHECK stopped the job $(date +%T)"; exit 1; }
 fi
