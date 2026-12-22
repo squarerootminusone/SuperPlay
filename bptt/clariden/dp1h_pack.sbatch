@@ -1,9 +1,11 @@
 #!/bin/bash
 #SBATCH --account=ab037 --partition=preemptable --nodes=1 --ntasks-per-node=1 --cpus-per-task=288 --time=01:30:00
 #SBATCH --output=/capstor/scratch/cscs/paulmist/p2p-wscale/logs/%x-%j.out
-# Pack 1-GPU 1h arms onto one 4-GPU node (1 GPU + 72 Grace cores each, zero wasted nodes):
-#   GPU 0 (CPUs 0-71)   : 1x2,048 worlds (collector 4,096, targets.batch 16,384)
-#   GPU 1 (CPUs 72-143) : 1x4,096 worlds (collector 4,096, targets.batch 16,384)
+# Pack ALL FOUR 1-GPU 1h world-scaling arms onto ONE 4-GPU node (1 GPU + 72 Grace cores each):
+#   GPU 0 (CPUs 0-71)    : 1x1,024 worlds (collector 4,096, targets.batch 16,384)
+#   GPU 1 (CPUs 72-143)  : 1x2,048 worlds (collector 4,096, targets.batch 16,384)
+#   GPU 2 (CPUs 144-215) : 1x4,096 worlds (collector 4,096, targets.batch 16,384)
+#   GPU 3 (CPUs 216-287) : 1x8,192 worlds (collector 8,192, targets.batch 16,384)
 set -uo pipefail
 export ROOT=${ROOT:-/capstor/scratch/cscs/paulmist/p2p-wscale}
 R2=$ROOT; C=$R2/${CODE:-code-wscale}; ENVF=$C/bptt/clariden/${ENVSH:-env-agp-cap.sh}
@@ -32,7 +34,7 @@ run_one() {
     export XLA_FLAGS='$XLA_CBW'
     export CUDA_VISIBLE_DEVICES=$gpu
     cd \$HP_CODE
-    echo \"=== PACK arm=$arm gpu=$gpu cpus=$cpus worlds=$n start=\$(date +%T) ===\"
+    echo \"=== PACK arm=$arm gpu=$gpu cpus=$cpus worlds=$n col=$nc start=\$(date +%T) ===\"
     taskset -c $cpus nablapo-train configs/p2p_tools.toml --out $O \
       --set run.hours=$HOURS run.updates=1000000 eval.every=500 run.ckpt_every=2000 run.log_every=10 \
       learner.window.remat=true task.remat_names=true task.log_cur=true run.seed=$SEED \
@@ -46,9 +48,9 @@ run_one() {
   " < /dev/null 2>&1 | grep -v skybox
 }
 
-run_one 2k   0 0-71   2048 4096 16384 &
-P0=$!
-run_one 4k1g 1 72-143 4096 4096 16384 &
-P1=$!
-wait $P0 $P1
-echo "DP1H_PACK_DONE $(date +%T)"
+run_one 1k   0 0-71    1024 4096 16384 & P0=$!
+run_one 2k   1 72-143  2048 4096 16384 & P1=$!
+run_one 4k1g 2 144-215 4096 4096 16384 & P2=$!
+run_one 8k1g 3 216-287 8192 8192 16384 & P3=$!
+wait $P0 $P1 $P2 $P3
+echo "DP1H_PACK4_DONE $(date +%T)"
