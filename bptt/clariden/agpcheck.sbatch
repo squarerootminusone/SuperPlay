@@ -31,8 +31,8 @@ srun --overlap --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "
   echo '=== CUOBJDUMP RESOURCE USAGE & SASS SIZE ==='
   for so in \$(ls -t \$DK_CACHE_DIR/*.so 2>/dev/null | head -n 6); do
     echo \"-- \$so --\"
-    cuobjdump -res-usage \"\$so\" 2>&1 | grep -A1 -E 'Function : (k_adjoint|k_agp_|k_post|k_pre)([^a-z_]|$)'
-    cuobjdump -elf \"\$so\" 2>&1 | grep -E '\.text\.(k_adjoint|k_agp_|k_post|k_pre)' | head -n 20
+    cuobjdump -res-usage \"\$so\" 2>&1 | grep -A1 -E 'k_(adjoint|agp_|post|pre)([^a-z_]|$)'
+    cuobjdump -elf \"\$so\" 2>&1 | grep -E '\.text\..*k_(adjoint|agp_|post|pre)' | head -n 20
   done" < /dev/null 2>&1 | grep -v skybox
 
 # Phase 2: 4-minute speed scaling (1,024 vs 2,048 worlds; off vs uncap / 168 / 128 cap)
