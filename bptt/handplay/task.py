@@ -383,6 +383,7 @@ class HandplayConfig(BenchConfig):
                          bitwise=True)
     obs_effort: bool = opt(False, "obs_set=p2p: the policy also sees each finger servo's effort, kp (target - angle) / force "
                            "limit (the real hand can estimate it from motor current)", bitwise=True)
+    obs_mass: bool = opt(False, "obs_set=p2p: the policy and the critic also see the tool's mass, as log(m / 100 g)", bitwise=True)
     w_band: float = opt(0.0, "reward=levels: a two-sided band on the hand-tool normal force while the tool is lifted: above "
                         "the band the mean effort of the touching fingers' servos is charged, below it paid, each scaled by "
                         "how far outside; the band is band_lo to band_hi times the force the carry needs, tool mass x "

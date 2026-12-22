@@ -967,6 +967,8 @@ class HandPlay(Spec):
                  "object_scales": size["obj_scale"], **vel}
             if self.cfg.obs_effort:                    # each finger servo's push over its limit
                 d = {**d, "servo_effort": self._finger_load(env, c, s)}
+            if self.cfg.obs_mass:                      # the tool's mass, as log(m / 100 g)
+                d = {**d, "object_mass": jnp.log(jnp.asarray(c["pool"]["inert"])[oid, :1] / 0.1)}
             if self.cfg.obs_barrier:  # each piece once, then a plain join
                 d = dict(zip(d, jax.lax.optimization_barrier(tuple(d.values()))))
             return d
