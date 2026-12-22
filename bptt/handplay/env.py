@@ -837,9 +837,18 @@ class HandPlay(Spec):
         """after() with Play2Perfect's goals (cfg.goals = p2p): goal hits, the next goal, the tolerance curriculum."""
         cfg = self.cfg
         B = dmax.shape[0]
+        try:
+            jax.lax.axis_index("dp")
+            in_dp = True
+        except NameError:
+            in_dp = False
         # the batch's tolerance: the tightest any world has (new episodes carry -1); its goals per finished episode
         known = a["tol"] > 0
-        tol = jnp.where(jnp.any(known), jnp.min(jnp.where(known, a["tol"], 1.0)), cfg.p2p_tol0)
+        if in_dp:
+            k_any = jax.lax.pmax(jnp.any(known).astype(jnp.int32), "dp") > 0
+            tol = jnp.where(k_any, jax.lax.pmin(jnp.min(jnp.where(known, a["tol"], 1.0)), "dp"), cfg.p2p_tol0)
+        else:
+            tol = jnp.where(jnp.any(known), jnp.min(jnp.where(known, a["tol"], 1.0)), cfg.p2p_tol0)
         near = a["near"] + self._near_goal(dmax, rot, tol).astype(F32)
         hit = near >= cfg.hold_steps
         goals = a["goals"] + hit
@@ -884,12 +893,23 @@ class HandPlay(Spec):
         out = self._out(p)
         end = (since >= round(10.0 / cfg.control_dt)) | (goals >= P2P_MAX_GOALS) | jax.lax.stop_gradient(out)
         nend = jnp.sum(end)
+        gend = jnp.sum(goals * end)
         g_known = a["gema"] >= 0
-        gema = jnp.where(jnp.any(g_known), jnp.sum(jnp.where(g_known, a["gema"], 0.0)) / jnp.maximum(jnp.sum(g_known), 1), 0.0)
+        g_sum = jnp.sum(jnp.where(g_known, a["gema"], 0.0))
+        g_cnt = jnp.sum(g_known)
+        clk_max = jnp.max(a["clk"])
+        if in_dp:
+            nend = jax.lax.psum(nend, "dp")
+            gend = jax.lax.psum(gend, "dp")
+            g_sum = jax.lax.psum(g_sum, "dp")
+            g_cnt = jax.lax.psum(g_cnt, "dp")
+            clk_max = jax.lax.pmax(clk_max, "dp")
+        g_any = g_cnt > 0
+        gema = jnp.where(g_any, g_sum / jnp.maximum(g_cnt, 1), 0.0)
         w = 1.0 - 0.999 ** nend                        # each finished episode moves the mean by about 0.1%
-        gema = jnp.where(nend > 0, (1 - w) * jnp.where(jnp.any(g_known), gema, jnp.sum(goals * end) / jnp.maximum(nend, 1))
-                         + w * jnp.sum(goals * end) / jnp.maximum(nend, 1), gema)
-        clk = jnp.max(a["clk"]) + 1.0
+        gema = jnp.where(nend > 0, (1 - w) * jnp.where(g_any, gema, gend / jnp.maximum(nend, 1))
+                         + w * gend / jnp.maximum(nend, 1), gema)
+        clk = clk_max + 1.0
         tighten = (clk >= round(cfg.p2p_cur_s / cfg.control_dt)) & (gema >= cfg.p2p_cur_goals)
         tol = jnp.where(tighten, jnp.maximum(0.9 * tol, cfg.p2p_tol1), tol)
         clk = jnp.where(tighten, 0.0, clk)
@@ -898,7 +918,7 @@ class HandPlay(Spec):
             _, up_, kp_, tip_ = self._p2p_records(env, s2, a)
             a = {**a, "rec_lift": up_, "rec_kp": jnp.where(hit, -1.0, kp_), "rec_tip": jnp.where(hit[:, None], -1.0, tip_)}
         return {**a, "tgt": tgt, "tipc": tipc, "hold": near, "since": since, "goals": goals.astype(F32), "near": near,
-                "tol": tol * one, "gema": jnp.where(jnp.any(g_known) | (nend > 0), gema, -1.0) * one, "clk": clk * one,
+                "tol": tol * one, "gema": jnp.where(g_any | (nend > 0), gema, -1.0) * one, "clk": clk * one,
                 "goal_pos": gpos, "goal_R": Rg.reshape(B, 9), "goal_kp": gkp.reshape(B, 12),
                 "succ": jnp.maximum(a["succ"], hit.astype(F32)),
                 "lifted": jnp.maximum(a["lifted"], (z > a["rest_z"] + 0.03).astype(F32)),
