@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --account=ab037 --partition=preemptable --nodes=1 --ntasks-per-node=1 --cpus-per-task=288 --time=01:30:00
+#SBATCH --account=ab037 --partition=preemptable --nodes=1 --ntasks-per-node=1 --cpus-per-task=288 --time=01:08:00
 #SBATCH --output=/capstor/scratch/cscs/paulmist/p2p-wscale/logs/%x-%j.out
 # Resume 4-GPU 4x1,024 Play2Perfect run from 1h checkpoint to 2.0h total + rattle.py (3.33 ms play eval).
 set -uo pipefail
@@ -20,7 +20,7 @@ srun --overlap --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "
   export XLA_FLAGS='$XLA_CBW'
   cd \$HP_CODE
   CUDA_VISIBLE_DEVICES=0,1,2,3 nablapo-train configs/p2p_tools.toml --out $O --resume $CKPT \
-    --set run.hours=2.0 run.updates=1000000 eval.every=500 run.ckpt_every=2000 run.log_every=10 \
+    --set run.hours=2.0 run.updates=1000000 eval.every=1000 run.ckpt_every=2000 run.log_every=10 \
     learner.window.remat=true task.remat_names=true task.log_cur=true run.seed=0 \
     learner.num_envs=4096 learner.collector.envs=16384 learner.targets.batch=65536 \
     >> $O/train.log 2>&1 < /dev/null
