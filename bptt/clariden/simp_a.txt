@@ -1,0 +1,5 @@
+# Arm speed cost and the arm/wrist/hand work ratio, on the 19 Dec default (effort cost ramped in), 1 h, seed 0.
+0 sp2_def_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0 bench 60
+1 sp2_varm01_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.w_vel_arm=0.1 bench 60
+2 sp2_varm03_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.w_vel_arm=0.3 bench 60
+3 sp2_vbig_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.w_vel_arm_j=0.1,0.1,0.1,0.1,0.03,0.03,0.03 bench 60

@@ -10,7 +10,9 @@
 #         shnm / shref = the same two learners with the Shadow hand in place of the Sharpa (SHADOW below)
 #         changes     = tokens joined by '|': "%VAR=VALUE" sets an environment variable, anything else is a --set
 #         mode nsys   = stage timers + an nsys report over updates PROF_START..+PROF_N-1 (the run ends there)
+#              nsysq  = the nsys report without stage timers (no waits between stages: the true host/GPU overlap)
 #              timers = stage timers only; plain = neither (the true update time, no waits between stages)
+#   BIND_NUMA=1 runs each arm on the CPU cores and memory of its GPU's Grace (numactl, NUMA node = GPU index)
 set -uo pipefail
 mkdir -p $RUN
 TASK="task.arm=iiwa14 task.hand=sharpa task.arm_x=-0.9 task.arm_table=true task.goal_angle_min=180 task.goal_angle_max=180"
@@ -30,6 +32,7 @@ xla_preset() {  # named XLA flag sets (a token "%XLA=<name>")
     lhs) echo "--xla_gpu_enable_latency_hiding_scheduler=true";;
     opt) echo "--xla_gpu_autotune_level=4 --xla_gpu_enable_latency_hiding_scheduler=true --xla_gpu_enable_while_loop_double_buffering=true";;
     cbw) echo "--xla_gpu_enable_command_buffer=+WHILE,+CONDITIONAL,+DYNAMIC_SLICE_FUSION,+CUSTOM_CALL,+CUBLAS,+CUBLASLT --xla_gpu_graph_min_graph_size=1";;  # CUDA graphs over loops too
+    cbwdump) echo "$(xla_preset cbw) --xla_dump_to=$RUN/xla_dump --xla_dump_hlo_as_text --xla_dump_hlo_module_re=.*actor_step.*";;  # cbw + the actor step's HLO
     *) echo "";;
   esac
 }
@@ -53,7 +56,8 @@ arm() {  # arm GPU NAME LEARNER CHANGES MODE MIN
   fi
   local pre=()
   case $mode in
-    nsys) envs+=(NABLAPO_STAGE_TIMERS=1 NABLAPO_PROF_START=$PROF_START NABLAPO_PROF_N=$PROF_N NSYS_NVTX_PROFILER_REGISTER_ONLY=0)
+    nsys|nsysq) envs+=(NABLAPO_PROF_START=$PROF_START NABLAPO_PROF_N=$PROF_N NSYS_NVTX_PROFILER_REGISTER_ONLY=0)
+          [ $mode = nsys ] && envs+=(NABLAPO_STAGE_TIMERS=1)
           pre=($NSYS profile -o $RUN/$nm --force-overwrite=true --trace=cuda,nvtx --sample=none --cpuctxsw=none
                --cuda-graph-trace=node --capture-range=nvtx --nvtx-capture=PROFILE --capture-range-end=stop-shutdown
                --env-var=NSYS_NVTX_PROFILER_REGISTER_ONLY=0);;
@@ -66,10 +70,19 @@ arm() {  # arm GPU NAME LEARNER CHANGES MODE MIN
     timers) envs+=(NABLAPO_STAGE_TIMERS=1);;
     plain) case $lr in *nm) sets+=(eval.every=50);; *) sets+=(eval.every=200);; esac;;  # success curve (eval time is
   esac                                                                                   # not training time)
-  local out=$RUN/$nm t0=$SECONDS
+  local out=$RUN/$nm t0=$SECONDS bind=()
+  [ "${BIND_NUMA:-0}" = 1 ] && bind=(numactl --cpunodebind=$g --membind=$g)
+  if [ "${RESUME:-0}" = 1 ] && ls $out/ckpt/full_*.npz > /dev/null 2>&1; then  # RESUME=1: from the newest full checkpoint,
+    echo "arm $nm gpu $g resume $(date +%T) from $(ls $out/ckpt/full_*.npz | tail -1)"  # same budget (wall clock carries over)
+    "${bind[@]}" env "${unsets[@]}" CUDA_VISIBLE_DEVICES=$g "${envs[@]}" timeout --kill-after=30 $(python -c "print(int($min * 90 + 900))") \
+      nablapo-train --out $out --resume latest --set run.hours=$(python -c "print($min / 60)") >> $out.log 2>&1 < /dev/null
+    echo "arm $nm gpu $g rc=$? $((SECONDS - t0)) s $(date +%T) (resumed)"
+    grep -m2 -E "Traceback|Error|error:" $out.log | cut -c1-300
+    return
+  fi
   rm -rf $out
   echo "arm $nm gpu $g start $(date +%T) learner=$lr changes=[$ch] mode=$mode min=$min"
-  env "${unsets[@]}" CUDA_VISIBLE_DEVICES=$g "${envs[@]}" timeout --kill-after=30 $(python -c "print(int($min * 60 + 900))") \
+  "${bind[@]}" env "${unsets[@]}" CUDA_VISIBLE_DEVICES=$g "${envs[@]}" timeout --kill-after=30 $(python -c "print(int($min * 90 + 900))") \
     "${pre[@]}" nablapo-train ${CONFIG:-configs/bptt.toml} --out $out \
     --set run.hours=$(python -c "print($min / 60)") $TASK $COMMON "${sets[@]}" > $out.log 2>&1 < /dev/null
   echo "arm $nm gpu $g rc=$? $((SECONDS - t0)) s $(date +%T) $(grep -m1 'compiled the update' $out.log)"

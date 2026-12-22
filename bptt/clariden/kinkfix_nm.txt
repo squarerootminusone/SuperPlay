@@ -1,0 +1,6 @@
+# Grasp rattle fix, round 1 (19-20 Dec): 30 min on the merged default (self-contact pairs + the 19 Dec default, noisy),
+# 1,024 worlds, seed 0, one arm per GPU: as is, impratio 1, 3.33 ms physics steps, both.
+0 kf_base nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0 bench 30
+1 kf_imp1 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.impratio=1|run.seed=0 bench 30
+2 kf_dt3 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.timestep=0.0033333333333333335|run.seed=0 bench 30
+3 kf_imp1dt3 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.impratio=1|task.timestep=0.0033333333333333335|run.seed=0 bench 30

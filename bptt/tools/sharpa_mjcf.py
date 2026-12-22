@@ -28,6 +28,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 ROOT = "left_hand_C_MC"
 BOX = ("left_hand_C_MC", "left_pinky_MC")
+SLAB = {"PP": 0.5, "MP": 0.75, "DP": 0.75}              # the side slabs' share of the enclosing box's height, per phalanx
+ENCLOSE_ALSO = ("left_thumb_MCP_VL",)                 # a knuckle link without a collision shape that the thumb's pairs need
 NO_COLLIDE = ("left_thumb_CMC_VL", "left_thumb_MCP_VL", "left_index_MCP_VL", "left_middle_MCP_VL",
               "left_ring_MCP_VL", "left_pinky_MCP_VL")
 # robots.KUKA_SHARPA: stiffness (Nm/rad), damping (Nm s/rad), armature (kg m^2)
@@ -106,6 +108,33 @@ def fit(V, kind):
     return dict(type="capsule", size=np.array([r]), fromto=np.concatenate([ctr - U[:, 0] * hl, ctr + U[:, 0] * hl]))
 
 
+def fit_enclose(V, kind):
+    """A box or capsule that encloses every point of V (N, 3) (the visual meshes): principal axes; a capsule's radius is
+    the largest distance from the axis line through the cross-sections' centres, its ends where the hemispheres just
+    reach every point (an end at the extreme point minus the radius would leave a blunt link's rim outside)."""
+    c0 = V.mean(0)
+    _, _, Wt = np.linalg.svd(V - c0, full_matrices=False)
+    U = Wt.T
+    if np.linalg.det(U) < 0:
+        U[:, 2] *= -1
+    P = (V - c0) @ U
+    if kind == "box":
+        lo, hi = P.min(0), P.max(0)
+        return dict(type="box", size=0.5 * (hi - lo), pos=c0 + U @ (0.5 * (hi + lo)), quat=mat_quat(U))
+    t = P[:, 0]
+    A = np.stack([t, np.ones_like(t)], 1)
+    cy, cz = (np.linalg.lstsq(A, P[:, k], rcond=None)[0] for k in (1, 2))
+    rho = np.hypot(P[:, 1] - (cy[0] * t + cy[1]), P[:, 2] - (cz[0] * t + cz[1]))
+    r = float(rho.max())
+    h = np.sqrt(np.maximum(r * r - rho ** 2, 0.0))
+    t0, t1 = float((t + h).min()), float((t - h).max())
+    if t1 < t0:                                         # one point reaches them all
+        c = 0.5 * (t0 + t1)
+        t0, t1 = c - 1e-4, c + 1e-4
+    ends = [c0 + U @ np.array([x, cy[0] * x + cy[1], cz[0] * x + cz[1]]) for x in (t0, t1)]
+    return dict(type="capsule", size=np.array([r]), fromto=np.concatenate(ends))
+
+
 def fmt(x):
     return " ".join(f"{v:.6g}" for v in np.ravel(x))
 
@@ -163,6 +192,7 @@ def main():
         return M, c, I
 
     meshes = set()
+    enclose = []
 
     def body(name, T_parent, parent_el):
         group = fused(name, np.eye(4))
@@ -202,6 +232,8 @@ def main():
                 attrs.update(fromto=fmt(g["fromto"]))
             ET.SubElement(el, "geom", **attrs)
             report[name] = {k: np.round(v, 4).tolist() for k, v in g.items() if k != "type"} | {"type": g["type"]}
+        if name not in NO_COLLIDE or name in ENCLOSE_ALSO:
+            enclose.append((name, el))                 # its enclosing shape: fitted once the meshes are compiled
         for c in kids.get(name, []):
             jc = joints[c]
             if jc.get("type") == "revolute":
@@ -221,6 +253,9 @@ def main():
                   conaffinity="0", group="2", rgba="0.82 0.82 0.85 1")
     ET.SubElement(ET.SubElement(dft, "default", **{"class": "sharpa_collision"}), "geom", group="3", condim="3",
                   friction="1 0.005 0.0001", solimp="0.5 0.99 0.0001", solref="0.005 1")
+    ET.SubElement(ET.SubElement(dft, "default", **{"class": "sharpa_enclose"}), "geom", contype="0", conaffinity="0",
+                  group="4", condim="3", friction="1 0.005 0.0001", solimp="0.5 0.99 0.0001", solref="0.005 1",
+                  rgba="0.9 0.3 0.3 0.3")
     asset = ET.SubElement(root, "asset")
     wb = ET.SubElement(root, "worldbody")
     act = ET.Element("actuator")
@@ -243,6 +278,101 @@ def main():
         write_stl(mdir / f"iiwa_link_{i}.stl", read_stl(src / "new_iiwa14_meshes" / "visual" / f"link_{i}.stl"))
 
     xml_path = out / "sharpa_left_hand.xml"
+    xml_path.write_text(ET.tostring(root, encoding="unicode"))
+    m = mujoco.MjModel.from_xml_path(str(xml_path))
+    # the shapes that enclose each link's visual meshes (<body>_e: self-contact pairs, task.hand_shapes=enclose; in no
+    # contact here), fitted to the vertices of the compiled meshes (those that are drawn and collided), the mount left out
+    for name, el in enclose:
+        b = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, name)
+        Vb = []
+        for g in range(m.ngeom):
+            k = m.geom_dataid[g]
+            if m.geom_bodyid[g] != b or m.geom_type[g] != mujoco.mjtGeom.mjGEOM_MESH or \
+                    mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_MESH, k) == "sharpa_mount":
+                continue
+            R = np.zeros(9)
+            mujoco.mju_quat2Mat(R, m.geom_quat[g])
+            Vb.append(m.mesh_vert[m.mesh_vertadr[k]:m.mesh_vertadr[k] + m.mesh_vertnum[k]] @ R.reshape(3, 3).T + m.geom_pos[g])
+        g = fit_enclose(np.concatenate(Vb).astype(np.float64), "box" if name in BOX else "capsule")
+        attrs = {"name": f"{name}_e", "class": "sharpa_enclose", "type": g["type"], "size": fmt(g["size"])}
+        attrs.update(dict(pos=fmt(g["pos"]), quat=fmt(g["quat"])) if g["type"] == "box" else dict(fromto=fmt(g["fromto"])))
+        last = max(i for i, c in enumerate(el) if c.tag == "geom")
+        el.insert(last + 1, ET.Element("geom", **attrs))
+    # side slabs (<body>_s, class sharpa_self: the self-contact pairs of side-by-side fingers): each finger phalanx's
+    # enclosing box at a share of its height (SLAB), exact across the finger's width, so that neighbours that sit 1-2 mm
+    # apart in the open hand do not touch there (the full box's and an enclosing capsule's rims would)
+    ET.SubElement(ET.SubElement(dft, "default", **{"class": "sharpa_self"}), "geom", type="box", contype="0",
+                  conaffinity="0", group="4", condim="3", friction="1 0.005 0.0001", solimp="0.5 0.99 0.0001",
+                  solref="0.005 1", rgba="0.3 0.5 0.9 0.3")
+    for f in ("index", "middle", "ring", "pinky"):
+        for p, share in SLAB.items():
+            name = f"left_{f}_{p}"
+            b = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, name)
+            Vb = []
+            for g in range(m.ngeom):
+                k = m.geom_dataid[g]
+                if m.geom_bodyid[g] != b or m.geom_type[g] != mujoco.mjtGeom.mjGEOM_MESH:
+                    continue
+                R = np.zeros(9)
+                mujoco.mju_quat2Mat(R, m.geom_quat[g])
+                Vb.append(m.mesh_vert[m.mesh_vertadr[k]:m.mesh_vertadr[k] + m.mesh_vertnum[k]] @ R.reshape(3, 3).T + m.geom_pos[g])
+            g = fit_enclose(np.concatenate(Vb).astype(np.float64), "box")
+            size = np.array(g["size"], float)
+            size[1 + int(np.argmax(size[1:]))] *= share          # the height: the larger of the two minor axes
+            el = next(e for e in root.iter("body") if e.get("name") == name)
+            last = max(i for i, c in enumerate(el) if c.tag == "geom")
+            el.insert(last + 1, ET.Element("geom", **{"name": f"{name}_s", "class": "sharpa_self", "size": fmt(size),
+                                                      "pos": fmt(g["pos"]), "quat": fmt(g["quat"])}))
+
+    # trimmed shapes for the pairs whose links sit within a millimetre or two in the open hand (class sharpa_self):
+    # the index, middle and ring proximal phalanges' fitted capsules 0.25 mm thinner (<body>_p); the palm's surface
+    # next to the pinky's knuckle (<palm>_k: the box around the palm's vertices within 18 mm of the knuckle, its
+    # knuckle side pulled back 2 mm) and the knuckle's enclosing capsule (<pinky_MCP_VL>_v); the ring's knuckle's
+    # enclosing capsule 0.6 mm thinner (<ring_MCP_VL>_v), against the pinky's metacarpal
+    def add(name, attrs):
+        el = next(e for e in root.iter("body") if e.get("name") == name)
+        last = max(i for i, c in enumerate(el) if c.tag == "geom")
+        el.insert(last + 1, ET.Element("geom", **{"class": "sharpa_self", **attrs}))
+
+    def verts(name):
+        b = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, name)
+        Vb = []
+        for g in range(m.ngeom):
+            k = m.geom_dataid[g]
+            if m.geom_bodyid[g] != b or m.geom_type[g] != mujoco.mjtGeom.mjGEOM_MESH or \
+                    mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_MESH, k) == "sharpa_mount":
+                continue
+            R = np.zeros(9)
+            mujoco.mju_quat2Mat(R, m.geom_quat[g])
+            Vb.append(m.mesh_vert[m.mesh_vertadr[k]:m.mesh_vertadr[k] + m.mesh_vertnum[k]] @ R.reshape(3, 3).T + m.geom_pos[g])
+        return np.concatenate(Vb).astype(np.float64)
+    for f in ("index", "middle", "ring"):
+        name = f"left_{f}_PP"
+        c = next(g for g in next(e for e in root.iter("body") if e.get("name") == name).findall("geom")
+                 if g.get("name") == f"{name}_c")
+        add(name, {"name": f"{name}_p", "type": "capsule", "size": fmt([float(c.get("size")) - 0.25e-3]),
+                   "fromto": c.get("fromto")})
+    dk = mujoco.MjData(m)
+    mujoco.mj_forward(m, dk)
+    bk, bp = (mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, n) for n in ("left_pinky_MCP_VL", ROOT))
+    Vk = verts("left_pinky_MCP_VL") @ dk.xmat[bk].reshape(3, 3).T + dk.xpos[bk]
+    Vp = verts(ROOT)
+    Vpw = Vp @ dk.xmat[bp].reshape(3, 3).T + dk.xpos[bp]
+    near = np.array([np.linalg.norm(Vk - v, axis=1).min() for v in Vpw]) < 18e-3
+    g = fit_enclose(Vp[near], "box")
+    Rb = np.zeros(9)
+    mujoco.mju_quat2Mat(Rb, np.asarray(g["quat"], float))
+    Rb = Rb.reshape(3, 3)
+    kc = dk.xmat[bp].reshape(3, 3).T @ (dk.xpos[bk] - dk.xpos[bp])
+    off = Rb.T @ (kc - g["pos"])
+    ax = int(np.argmax(np.abs(off) / g["size"]))
+    size, pos = np.array(g["size"], float), np.array(g["pos"], float)
+    size[ax] -= 1e-3
+    pos -= Rb[:, ax] * np.sign(off[ax]) * 1e-3
+    add(ROOT, {"name": f"{ROOT}_k", "type": "box", "size": fmt(size), "pos": fmt(pos), "quat": fmt(g["quat"])})
+    for name, trim in (("left_pinky_MCP_VL", 0.0), ("left_ring_MCP_VL", 0.6e-3)):
+        g = fit_enclose(verts(name), "capsule")
+        add(name, {"name": f"{name}_v", "type": "capsule", "size": fmt([g["size"][0] - trim]), "fromto": fmt(g["fromto"])})
     xml_path.write_text(ET.tostring(root, encoding="unicode"))
     m = mujoco.MjModel.from_xml_path(str(xml_path))
     d = mujoco.MjData(m)

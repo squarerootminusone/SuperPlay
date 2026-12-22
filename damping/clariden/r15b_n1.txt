@@ -1,0 +1,10 @@
+# code: 65165aa (these lines mean their labels only on that copy: later code takes arm_d, arm_ff, p2p_rot_tol, capsules and
+# the reward from main's default; round.sbatch refuses another copy)
+# Round r15b (17 Dec): Play2Perfect's delays and noise in training; 2 seeds per setup, two setups per node, 9,200 updates.
+# r15ff = the 17 Dec default (fitted limits, 80% feed-forward, 15 deg); r15one/two/half = one limit of 1.0/2.0/0.5 rad/s;
+# r15noff = 1.0 rad/s without feed-forward; r15no15 = 1.0 rad/s without the 15 deg limit; r15gn1 = 1.0 rad/s with P2P's
+# clipping (global norm 1, per-row clips off); r15cot10 = 1.0 rad/s with milder per-row clips (10x the median, not 3x).
+0 r15ff_s0 nm run.seed=0|run.updates=9200|eval.every=200|task.arm_d=0.00421,0.00504,0.00587,0.00816,0.01394,0.00891,0.01346|task.delay_act=2|task.delay_obs=2|task.delay_obj=9|task.noise_obj_pos=0.01|task.noise_obj_rot=5|task.p2p_rot_tol=15.0|task.arm_ff=0.8 bench 240
+1 r15ff_s1 nm run.seed=1|run.updates=9200|eval.every=200|task.arm_d=0.00421,0.00504,0.00587,0.00816,0.01394,0.00891,0.01346|task.delay_act=2|task.delay_obs=2|task.delay_obj=9|task.noise_obj_pos=0.01|task.noise_obj_rot=5|task.p2p_rot_tol=15.0|task.arm_ff=0.8 bench 240
+2 r15one_s0 nm run.seed=0|run.updates=9200|eval.every=200|task.d_arm=0.02|task.delay_act=2|task.delay_obs=2|task.delay_obj=9|task.noise_obj_pos=0.01|task.noise_obj_rot=5|task.p2p_rot_tol=15.0|task.arm_ff=0.8 bench 240
+3 r15one_s1 nm run.seed=1|run.updates=9200|eval.every=200|task.d_arm=0.02|task.delay_act=2|task.delay_obs=2|task.delay_obj=9|task.noise_obj_pos=0.01|task.noise_obj_rot=5|task.p2p_rot_tol=15.0|task.arm_ff=0.8 bench 240

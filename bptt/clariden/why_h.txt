@@ -1,0 +1,6 @@
+# node H: is the drop rate set by what the gradient can see? A penalty on the tool sliding in the hand (w_slip 1, 5),
+# a 64-step window (1.28 s; default 32), and the slip penalty with the finger effort cost of weight 5
+0 w_slip1_s0 nm run.seed=0|task.w_slip=1|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
+1 w_slip5_s0 nm run.seed=0|task.w_slip=5|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
+2 w_h64_s0 nm run.seed=0|learner.window.horizon=64|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
+3 w_slip1grip5_s0 nm run.seed=0|task.w_slip=1|task.w_grip=5|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60

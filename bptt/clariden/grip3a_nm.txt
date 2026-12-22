@@ -1,0 +1,8 @@
+# Grip safety-factor cost on the impratio 3 default (21 Dec), node a of 2: the effort cost only for grip beyond
+# grip_r0 x what the carry needs, only while the tool is up, ramped in as now (grip_ramp 3,12); weight 4 on this node,
+# with a default baseline (seed 0); 1 h, noisy (configs/p2p_tools.toml: impratio 3, pyramidal), seed 0 for the r0 arms,
+# 1,024 worlds, no hand pad, env-m28d.sh. Replaces runs/gripsf (impratio 10, frozen by an iopsstor stall at 17k updates).
+0 g3_base_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=0 bench 60
+1 g3_r5w4_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=0|task.grip_r0=5|task.w_grip=4 bench 60
+2 g3_r10w4_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=0|task.grip_r0=10|task.w_grip=4 bench 60
+3 g3_r20w4_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=0|task.grip_r0=20|task.w_grip=4 bench 60

@@ -1,0 +1,5 @@
+# Final validation (18 Dec, 1 h of training): the default config (93 hand-hand pairs, enclosing shapes padded 1 mm for
+# the hand's contacts with the object and the table, clear start), three seeds.
+0 w_s0 nm run.seed=0|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
+1 w_s1 nm run.seed=1|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
+2 w_s2 nm run.seed=2|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60

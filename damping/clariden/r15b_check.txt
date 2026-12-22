@@ -1,0 +1,7 @@
+# code: 65165aa (these lines mean their labels only on that copy: later code takes arm_d, arm_ff, p2p_rot_tol, capsules and
+# the reward from main's default; round.sbatch refuses another copy)
+# check of round r15b: the new options for 2 minutes (CHECK=1)
+0 r15half_s0 nm run.seed=0|run.updates=9200|eval.every=200|task.d_arm=0.01|task.delay_act=2|task.delay_obs=2|task.delay_obj=9|task.noise_obj_pos=0.01|task.noise_obj_rot=5|task.p2p_rot_tol=15.0|task.arm_ff=0.8 bench 240
+1 r15no15_s0 nm run.seed=0|run.updates=9200|eval.every=200|task.d_arm=0.02|task.delay_act=2|task.delay_obs=2|task.delay_obj=9|task.noise_obj_pos=0.01|task.noise_obj_rot=5|task.arm_ff=0.8 bench 240
+2 r15gn1_s0 nm run.seed=0|run.updates=9200|eval.every=200|task.d_arm=0.02|task.delay_act=2|task.delay_obs=2|task.delay_obj=9|task.noise_obj_pos=0.01|task.noise_obj_rot=5|task.p2p_rot_tol=15.0|task.arm_ff=0.8|learner.window.cot_clip=0.0|learner.targets.clip=0.0|learner.optim.global_clip=1.0 bench 240
+3 r15cot10_s0 nm run.seed=0|run.updates=9200|eval.every=200|task.d_arm=0.02|task.delay_act=2|task.delay_obs=2|task.delay_obj=9|task.noise_obj_pos=0.01|task.noise_obj_rot=5|task.p2p_rot_tol=15.0|task.arm_ff=0.8|learner.window.cot_clip=10.0|learner.targets.clip=10.0 bench 240

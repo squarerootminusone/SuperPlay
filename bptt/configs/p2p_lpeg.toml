@@ -1,0 +1,143 @@
+# Stage 2 of the Play2Perfect port: insert an L-peg into a socket on the table (task.goals = socket, 18 Dec 2026).
+# The arm, hand, table, servos and learner are p2p_tools.toml's; the tool pool and Play2Perfect's goal chain give way to
+# one L-peg of two boxes (task.shape = lpeg) and a socket of five boxes round an L-shaped hole (scene.socket_boxes).
+# Native CCD stays off (task.nativeccd = false), so every peg-socket contact is box-box by the separating-axis routine
+# (exact faces, up to 8 contacts per pair), not by the convex routine. Two stages: the peg upright 40 mm above its
+# inserted pose, then the inserted pose; the reward is the levels reward (reach, lift, the dense keypoint term w_goal,
+# its bonus and w_far) against the stage's goal, plus w_stage once above the socket. The loose hole (5 mm per side)
+# first; the clearance curriculum then tightens socket_clear down to 0.5 mm.
+techniques = []
+
+[task]
+family = "handplay"
+env = "cube"
+squash = "clip"
+clamp_grad = "ste"
+iterations = 10
+arm = "iiwa14"
+hand = "sharpa"
+arm_x = -0.8
+arm_z = -0.53
+arm_pose = "p2p"
+arm_table = true
+table = "p2p"
+mu_tip = 1.0
+mu_rest = 0.5
+timestep = 0.006666666666666667
+cone = "pyramidal"
+shape = "lpeg"
+lpeg = "60,20,20,50"   # long arm 60 mm, 20 mm wide, short arm 20 mm beyond it, 50 mm high
+mass = 0.1
+goals = "socket"
+socket_clear = 0.005   # the loose hole: 5 mm on every side (the clearance curriculum tightens it)
+socket_depth = 0.025
+socket_wall = 0.015
+socket_x = 0.02
+socket_y = 0.09
+socket_pre = 0.04      # first stage: the peg 40 mm above its inserted pose (15 mm above the socket)
+socket_pre_tol = 0.01
+w_stage = 3.0
+obj_x0 = 0.02          # the peg starts upright 16 cm from the socket, yaw within +-30 deg
+obj_y0 = -0.07
+obj_xy = 0.02
+start_yaw = 30.0
+kp_len = 0.03
+tol = 0.005
+hold_steps = 10
+reward_kp = "goal"
+finger_action = "absolute"
+d_arm = 0.01
+arm_ff = 0.8
+arm_servo = "p2p"
+arm_damping_ratio = 0.8
+arm_damping_joints = 4
+arm_torque = "real"
+w_vel_arm = 0.03
+w_vel_hand = 0.003
+quat_sign = "continuous"
+value_grad = 0.2
+episode_s = 10.0
+w_far = 2.0
+
+[learner]
+num_envs = 1024
+gamma = 0.99
+
+[learner.window]
+horizon = 32
+act_noise = 0.1
+cot_clip = 3.0
+restart_value = false
+max_episode_steps = 500
+remat = false
+
+[learner.targets]
+enabled = true
+steps = 8
+windows = 1
+step_rms = 0.03
+step_floor = 0.3
+lr = 0.0006
+batch = 16384
+clip = 3.0
+action_bound = 1.0
+
+[learner.critic]
+hidden = [1024, 1024, 512, 512]
+lam = 0.95
+epochs = 5
+minibatches = 4
+state = "pre"
+init = "mup"
+activation = "silu"
+out_scale = 0.0
+norm_kind = "count"
+norm_eps = 1e-08
+norm_source = "pre"
+grad_clip = 1.0
+norm = "ln1p"
+
+[learner.optim]
+lr = 0.0002
+b1 = 0.9
+b2 = 0.95
+global_clip = 0.0
+elem_clip = 0.0
+muon_rms = 0.1
+mup_scale = true
+
+[learner.schedule]
+warmup_steps = 100
+decay_steps = 4000
+decay_to = 0.1
+
+[learner.ema]
+decay = 0.999
+warmup = true
+
+[learner.actor]
+hidden = [1024, 1024, 512, 512]
+activation = "silu"
+init = "mup"
+out_scale = 0.0
+input_norm = true
+precision = "bf16x"
+norm = "ln1p"
+
+[learner.collector]
+replay_steps = 1000
+envs = 4096
+noise = 0.1
+
+[sampler]
+start = "uniform"
+env_reset_every = 16
+
+[run]
+updates = 1000000
+ckpt_every = 1000000
+log_every = 10
+
+[eval]
+protocol = "configs/eval_engine.toml"
+every = 500

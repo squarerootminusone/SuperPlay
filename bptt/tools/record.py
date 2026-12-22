@@ -3,7 +3,7 @@ Copied from play2perfect-adapt bptt/tools/record.py, with Play2Perfect's objects
 keeps its own object, so it gets its own physics model (scene.p2p_model) for the contacts, and its object geoms go
 into its episode file (extra_geoms, goal_geoms) instead of the shared robot drawing.
 
-  python tools/record.py rollout RUN OUT [--episodes 3] [--fail 3] [--envs 256] [--seed 1] [--set task.x=y ...]
+  python tools/record.py rollout RUN OUT [--episodes 3] [--fail 3] [--envs 256] [--seed 1] [--steps T] [--set task.x=y ...]
   python tools/record.py export OUT [--every 1]
 
 rollout (needs the engine): RUN's last light checkpoint (the actor the evals score), deterministic, from the
@@ -51,7 +51,7 @@ def rollout(a):
         cur = getattr(tcfg, k)
         tcfg = dataclasses.replace(tcfg, **{k: (v.lower() in ("1", "true")) if isinstance(cur, bool) else type(cur)(v)})
     task = registry.get(tcfg.family)(tcfg)
-    env = task.make_env()
+    env = task.make_env(eval_mode=True)               # task.play_timestep, if set
     spec = actor_spec_for(env, cfg, task.actor_family)
     act = _actor(spec, {})
     cks = dict(light_checkpoints(run))
@@ -79,11 +79,11 @@ def rollout(a):
             F = tk.frames(s.ts)
             kp, kpmax, pos, rot = sp.errors(tk, s.ts, F)
             x = s.ts
-            return s2, dict(qpos=x.qpos, qvel=x.qvel, ctrl=s2.ts.aux["tgt"], goal_pos=x.aux["goal_pos"],
+            return s2, dict(qpos=x.qpos, qvel=x.qvel, ctrl=tk.command(x, s2.ts.aux["tgt"], env.applied(full)), goal_pos=x.aux["goal_pos"],
                             goal_R=x.aux["goal_R"], act=act_, rew=r, terms=jnp.stack([terms[k] for k in sorted(terms)], -1),
                             kp=kp, kpmax=kpmax, pos=pos, rot=rot, succ=x.aux["succ"], tipc=x.aux["tipc"].sum(-1),
                             goals=x.aux["goals"] if chain else x.aux["succ"])
-        s2, tr = jax.lax.scan(body, s, None, length=env.time_limit)
+        s2, tr = jax.lax.scan(body, s, None, length=a.steps or env.time_limit)
         F = tk.frames(s2.ts)
         kp, kpmax, pos, rot = sp.errors(tk, s2.ts, F)
         last = dict(qpos=s2.ts.qpos, qvel=s2.ts.qvel, goal_pos=s2.ts.aux["goal_pos"], goal_R=s2.ts.aux["goal_R"],
@@ -285,6 +285,7 @@ def main():
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--set", nargs="*", default=[])
     p.add_argument("--pick", type=int, nargs="*", default=[], help="export these worlds instead")
+    p.add_argument("--steps", type=int, default=0, help="roll this many control steps (default: the episode)")
     p = sub.add_parser("export")
     p.add_argument("out")
     p.add_argument("--every", type=int, default=1)

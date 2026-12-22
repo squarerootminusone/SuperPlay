@@ -1,0 +1,6 @@
+# Self-collision cost (17 Dec): the 2 h default (absabl_i.txt noise01: p2p_tools.toml, code-n1, NablaEngine m15),
+# hand self-collision off and on, at 1,024 and 4,096 environments, 20 min each.
+0 sc_off nm eval.every=100|run.seed=0|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 20
+1 sc_on nm eval.every=100|run.seed=0|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.self_collide=true bench 20
+2 sc_off4k nm eval.every=100|run.seed=0|learner.num_envs=4096|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 20
+3 sc_on4k nm eval.every=100|run.seed=0|learner.num_envs=4096|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.self_collide=true bench 20

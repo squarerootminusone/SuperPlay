@@ -1,0 +1,6 @@
+# Window length on the 19 Dec default (p2p_tools.toml: noisy, no bonus, no far) without the finger effort cost
+# (task.w_grip=0), so the 32-step baseline is rc_nobonusfar_s0 (code-r30, the same settings). 1 h, 1,024 worlds, code-r33.
+0 win48_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.w_grip=0|run.seed=0|learner.window.horizon=48 bench 60
+1 win48_s1 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.w_grip=0|run.seed=1|learner.window.horizon=48 bench 60
+2 win64_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.w_grip=0|run.seed=0|learner.window.horizon=64 bench 60
+3 win64_s1 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.w_grip=0|run.seed=1|learner.window.horizon=64 bench 60

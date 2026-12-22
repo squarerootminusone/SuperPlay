@@ -27,7 +27,7 @@ ARM_JOINTS = tuple(f"joint{i}" for i in range(1, 8))
 ARM_ACTS = tuple(f"actuator{i}" for i in range(1, 8))
 FLANGE = "0 0 0.045"                    # the arm's attachment site in link7; the hand's forearm starts there
 LYING = "0.70710678 0 0.70710678 0"     # geom frame with its z axis along the body's x axis
-SHAPES = ("box", "sphere", "capsule", "cylinder", "roll", "p2p")
+SHAPES = ("box", "sphere", "capsule", "cylinder", "roll", "p2p", "lpeg")
 BASE = (("x", "slide", "1 0 0"), ("y", "slide", "0 1 0"), ("z", "slide", "0 0 1"), ("rx", "hinge", "1 0 0"),
         ("ry", "hinge", "0 1 0"), ("rz", "hinge", "0 0 1"))
 TIPS = ("rh_ffdistal", "rh_mfdistal", "rh_rfdistal", "rh_lfdistal", "rh_thdistal")
@@ -115,13 +115,60 @@ def p2p_geoms(bounds):
     return tuple(g for g in P2P_GEOMS if g != "obj_hcyl" or bounds["cyl"] is not None)
 
 
+def lpeg_boxes(la, w, lb, h, grow=0.0):
+    """The L-peg's two boxes in its body frame: [(centre, half extents)], the long arm along x (full length la, width
+    w) centred on the origin and the short arm sticking out lb along +y at its +x end, both of height h. grow widens
+    every box by this much on each side in x and y (the socket's hole at clearance grow)."""
+    return [((0.0, 0.0, 0.0), (la / 2 + grow, w / 2 + grow, h / 2)),
+            ((la / 2 - w / 2, w / 2 + lb / 2, 0.0), (w / 2 + grow, lb / 2 + grow, h / 2))]
+
+
+def lpeg_body(lp, mass, mu, obj_solimp=""):
+    """The L-peg body (two boxes, lpeg_boxes; mass split by volume) standing on the table, as the cube's."""
+    att = f'condim="3" friction="{mu} 0.005 0.0001" contype="2" conaffinity="1"' + obj_contact(obj_solimp)
+    boxes = lpeg_boxes(lp["la"], lp["w"], lp["lb"], lp["h"])
+    vol = [8 * hx * hy * hz for _, (hx, hy, hz) in boxes]
+    g = "".join(f'<geom name="{n}" type="box" size="{hx} {hy} {hz}" pos="{cx} {cy} {cz}" mass="{mass * v / sum(vol)}" '
+                f'{att} rgba="0.2 0.5 0.85 1"/>'
+                for n, ((cx, cy, cz), (hx, hy, hz)), v in zip(("obj", "obj_b"), boxes, vol))
+    return f'<body name="obj" pos="0 0 {lp["h"] / 2}"><freejoint name="obj"/>{g}</body>'
+
+
+def socket_boxes(lp, clear, depth, wall):
+    """The socket for the L-peg standing at the origin (identity orientation): the solid around an L-shaped hole that is
+    the peg's footprint widened by clear on every side, depth high on the table, walls wall thick, as five boxes
+    [(centre, half extents)]: four walls round the hole's bounding box and the block in the L's notch."""
+    la, w, lb, c, t = lp["la"], lp["w"], lp["lb"], clear, wall
+    xlo, xhi, ylo, yhi = -la / 2 - c, la / 2 + c, -w / 2 - c, w / 2 + lb + c
+    rects = [(xlo - t, xhi + t, ylo - t, ylo), (xlo - t, xhi + t, yhi, yhi + t), (xlo - t, xlo, ylo, yhi),
+             (xhi, xhi + t, ylo, yhi), (xlo, la / 2 - w - c, w / 2 + c, yhi)]
+    return [(((x0 + x1) / 2, (y0 + y1) / 2, depth / 2), ((x1 - x0) / 2, (y1 - y0) / 2, depth / 2))
+            for x0, x1, y0, y1 in rects]
+
+
+def add_socket(xml, lp, clear, depth, wall, at, mu, arm_table=False):
+    """The scene's MJCF text with the socket (socket_boxes) at `at` (x, y) on the table: static boxes named socket0..4
+    that collide with the hand and the object as the table does."""
+    root = ET.fromstring(xml)
+    wb = root.find("worldbody")
+    i = list(wb).index(next(g for g in wb.iter("geom") if g.get("name") == "table"))
+    for k, ((cx, cy, cz), (hx, hy, hz)) in enumerate(socket_boxes(lp, clear, depth, wall)):
+        wb.insert(i + 1 + k, ET.fromstring(
+            f'<geom name="socket{k}" type="box" size="{hx} {hy} {hz}" pos="{cx + at[0]} {cy + at[1]} {cz}" '
+            f'friction="{mu} 0.005 0.0001" contype="0" conaffinity="{7 if arm_table else 3}" rgba="0.45 0.5 0.55 1"/>'))
+    return ET.tostring(root, encoding="unicode")
+
+
 def obj_contact(spec):
-    """The object geoms' contact attributes from "SOLIMP[;SOLREF]" (HandplayConfig.obj_solimp and obj_solref, joined
-    by env.py): priority 1, so that every contact of the object takes them, the hand's and the table's alike."""
+    """The object geoms' contact attributes from "SOLIMP[;SOLREF[;SOLMIX]]" (HandplayConfig.obj_solimp, obj_solref and
+    obj_solmix, joined by env.py): priority 1, so that every contact of the object takes them, the hand's and the
+    table's alike (friction and condim too); with SOLMIX, solmix instead (solref/solimp mixed SOLMIX : 1 towards the
+    object's, friction and condim by the equal-priority rule)."""
     if not spec:
         return ""
-    si, _, sr = spec.partition(";")
-    return (' priority="1"' + (f' solimp="{si.replace(",", " ")}"' if si else "")
+    si, _, rest = spec.partition(";")
+    sr, _, sm = rest.partition(";")
+    return ((f' solmix="{sm}"' if sm else ' priority="1"') + (f' solimp="{si.replace(",", " ")}"' if si else "")
             + (f' solref="{sr.replace(",", " ")}"' if sr else ""))
 
 
@@ -311,17 +358,90 @@ def arm_modes(M, kp, kd):
     return sorted((float(-x.real / abs(x)), float(abs(x))) for x in osc), sorted(float(-1 / x.real) for x in w if abs(x.imag) <= 1e-9)
 
 
-def p2p_arm_servo(xml, kd_set=None, effort=None):
+def p2p_arm_servo(xml, kd_set=None, effort=None, kp_set=None):
     """The scene's MJCF text with Play2Perfect's arm servos in place of the published model's (kd_set: other
-    dampings; effort: torque limits per joint in place of its 300 N m)."""
+    dampings; effort: torque limits per joint in place of its 300 N m; kp_set: other gains)."""
     root = ET.fromstring(xml)
     acts = {a.get("name"): a for a in root.find("actuator")}
-    for n, kp, kd, f in zip(ARM_ACTS, P2P_ARM_KP, kd_set or P2P_ARM_KD, effort or (P2P_ARM_EFFORT,) * 7):
+    for n, kp, kd, f in zip(ARM_ACTS, kp_set or P2P_ARM_KP, kd_set or P2P_ARM_KD, effort or (P2P_ARM_EFFORT,) * 7):
         a = acts[n]
         a.set("gainprm", f"{kp}")
         a.set("biasprm", f"0 {-kp} {-kd}")
         a.set("forcelimited", "true")
         a.set("forcerange", f"{-f} {f}")
+    return ET.tostring(root, encoding="unicode")
+
+
+def scale_finger_servo(xml, scale):
+    """The scene's MJCF text with every hand position servo (a_left_*) at kp x scale and kv x sqrt(scale)."""
+    root = ET.fromstring(xml)
+    n = 0
+    for a in root.find("actuator"):
+        if (a.get("name") or "").startswith("a_left_") and a.tag == "position":
+            a.set("kp", f"{float(a.get('kp')) * scale:.6g}")
+            if a.get("kv") is not None:
+                a.set("kv", f"{float(a.get('kv')) * scale ** 0.5:.6g}")
+            n += 1
+    assert n == 22, f"scale_finger_servo: {n} hand servos"
+    return ET.tostring(root, encoding="unicode")
+
+
+def set_tip_pad(xml, pad):
+    """The scene's MJCF text with soft pads on the five fingertip geoms: pad = (solref time constant, solimp dmin, dmax,
+    width, torsional friction); condim 4 (a contact takes the larger condim, so the tool's contacts with the table keep
+    3) and solmix 100 (a contact mixes its two geoms' solref and solimp by solmix: the pad's win)."""
+    t, d0, d1, w, tor = pad
+    root = ET.fromstring(xml)
+    tips = set(json.loads(SHARPA_META.read_text())["tips"])
+    n = 0
+    for b in root.find("worldbody").iter():
+        if b.get("name") not in tips:
+            continue
+        for g in b.findall("geom"):
+            if g.get("class") == "sharpa_visual":
+                continue
+            g.set("solref", f"{t} 1")
+            g.set("solimp", f"{d0} {d1} {w} 0.5 2")
+            g.set("condim", "4")
+            g.set("solmix", "100")
+            f = (g.get("friction") or "1 0.005 0.0001").split()
+            g.set("friction", f"{f[0]} {tor} {f[2] if len(f) > 2 else 0.0001}")
+            n += 1
+    assert n == 5, f"set_tip_pad: {n} fingertip geoms"
+    return ET.tostring(root, encoding="unicode")
+
+
+def set_friction(xml, rest, tip):
+    """The scene's MJCF text with sliding friction tip on the five fingertip bodies' geoms and rest on all others (MuJoCo
+    gives a contact the larger value of its two geoms)."""
+    root = ET.fromstring(xml)
+    tips = set(json.loads(SHARPA_META.read_text())["tips"])
+    n = 0
+    for b in root.find("worldbody").iter():
+        for g in b.findall("geom"):
+            if g.get("class") in ("sharpa_self", "sharpa_enclose") and g.get("contype") in (None, "0") or \
+                    g.get("contype") == "0" and g.get("name", "").endswith(("_c", "_e")):   # shapes only in explicit
+                continue                                                                  # (frictionless) self pairs
+            on = b.get("name") in tips
+            n += on and g.get("class") != "sharpa_visual"
+            g.set("friction", f"{tip if on else rest} 0.005 0.0001")
+    assert n == 5, f"{n} fingertip geoms"
+    return ET.tostring(root, encoding="unicode")
+
+
+def set_obj_condim(xml, condim, torsion):
+    """The scene's MJCF text with the object geoms (obj, obj_*) at this contact dimension and torsional friction (a contact
+    takes the larger of its two geoms' condim and friction values)."""
+    root = ET.fromstring(xml)
+    n = 0
+    for g in root.iter("geom"):
+        nm = g.get("name") or ""
+        if nm == "obj" or nm.startswith("obj_"):       # the L-peg's long arm is "obj", its short arm "obj_b"
+            g.set("condim", str(condim))
+            f = (g.get("friction") or "1 0.005 0.0001").split()
+            g.set("friction", f"{f[0]} {torsion} {f[2] if len(f) > 2 else 0.0001}")
+            n += 1
+    assert n > 0, "set_obj_condim: no obj_ geoms"
     return ET.tostring(root, encoding="unicode")
 
 
@@ -339,8 +459,9 @@ def p2p_table(xml):
 def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_collide=False, kp_lin=20000.0,
             kv_lin=800.0, kp_rot=400.0, kv_rot=20.0, lin_range=(0.35, 0.35, 0.5), rot_range=(0.8, 0.8, 1.6),
             obj_first=False, shape="box", half_y=0.0, half_z=0.0, arm="", arm_x=-1.1, arm_z=0.0, cone="elliptic",
-            obj_solimp="", hand="shadow", arm_table=False, visual=False, p2p=None, nativeccd=False):
-    """MJCF text of the scene. nativeccd: MuJoCo's native CCD on (box-box and the cylinder pairs by GJK/EPA in both
+            obj_solimp="", hand="shadow", arm_table=False, visual=False, p2p=None, nativeccd=False, self_pairs="",
+            self_margin=0.0, hand_shapes="fit", hand_contact="", self_contact="", hand_margin=0.0, hand_pad=0.0, lpeg=None):
+    """MJCF text of the scene. shape="lpeg" with lpeg=dict(la, w, lb, h): the L-peg (lpeg_body). self_pairs (Sharpa only): explicit hand-hand contact pairs (sharpa_self_pairs). nativeccd: MuJoCo's native CCD on (box-box and the cylinder pairs by GJK/EPA in both
     simulators); off (default): box-box by the separating-axis routine, but MuJoCo C then collides cylinder pairs
     with libccd while the engine always uses native CCD for them. shape="p2p" with p2p=p2p_bounds(pool): Play2Perfect's handle-and-head object body
     (p2p_body) at the pool's largest sizes, whose per-world sizes the engine sets. The base joints are named base_<x|y|z|rx|ry|rz>, their servos base_a<...>, the object
@@ -353,7 +474,10 @@ def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_col
     if hand == "sharpa":
         return _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, kv_lin, kp_rot, kv_rot,
                                lin_range, rot_range, obj_first, shape, half_y, half_z, arm, arm_x, arm_z, cone,
-                               obj_solimp, arm_table, visual, p2p, nativeccd)
+                               obj_solimp, arm_table, visual, p2p, nativeccd, self_pairs, self_margin, hand_shapes,
+                               hand_contact, self_contact, hand_margin, hand_pad, lpeg)
+    assert not self_pairs and hand_shapes == "fit" and not hand_contact and not self_contact and not hand_margin and not hand_pad, \
+        "self_pairs, hand_shapes, hand_contact, self_contact: the Sharpa hand only"
     root = ET.parse(HAND_XML).getroot()
     comp = root.find("compiler")
     comp.attrib.pop("meshdir", None)
@@ -400,29 +524,116 @@ def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_col
     wb.remove(hand)
     return _finish(root, wb, hand, (FLANGE, "1 0 0 0"), MOUNT_QUAT, mu, kp_lin, kv_lin, kp_rot, kv_rot, lin_range,
                    rot_range, obj_first, shape, half, half_y, half_z, mass, arm, arm_x, arm_z, obj_solimp, arm_table,
-                   visual, p2p)
+                   visual, p2p, lpeg)
+
+
+def _sharpa_mod(root):
+    """Diagnostics only (the gradient check's bisection of the Sharpa model): HP_SHARPA_MOD, comma separated: nokv (the
+    hand servos without velocity gain), noforce (without force limits), armature=X and damping=X (every hand joint).
+    The integrator is set later: HP_SHARPA_MOD=euler there. Unset: the model as published."""
+    import os
+    mods = [x for x in os.environ.get("HP_SHARPA_MOD", "").split(",") if x]
+    for m in mods:
+        k, _, v = m.partition("=")
+        for el in root.iter():
+            if k == "nokv" and el.tag == "position":
+                el.attrib.pop("kv", None)
+            elif k == "noforce" and el.tag == "position":
+                el.attrib.pop("forcerange", None)
+                el.set("forcelimited", "false")
+            elif k in ("armature", "damping") and el.tag == "joint":
+                el.set(k, v)
+
+
+# Hand-hand contacts of the Sharpa (task.self_pairs), as explicit pairs of its collision shapes, so that only the pairs
+# that can meet are tested (self_collide=True instead turns on all 126 pairs, including ones that overlap in the open
+# hand). Chosen from the visual meshes' overlaps on recorded frames of both policies (tools/selfgeom.py): the ring
+# and pinky crossing, the thumb through the four fingers, thumb and fingertips into the palm and the pinky metacarpal.
+# Left out: the pairs Play2Perfect filters (palm-thumb metacarpal, palm-proximal phalanges, pinky MC-pinky PP, thumb
+# MC-thumb PP: they touch across the two-joint knuckles), jointed pairs, and the side-by-side index-middle and
+# middle-ring pairs (their side-to-side joints move +-2 deg; meshes overlap there by at most 2.4 mm).
+# Frictionless (condim 1): one constraint row per contact, and fingers slide past each other. self_margin: the pairs'
+# contact margin; MuJoCo holds the shapes about that far apart, so soft-contact sag does not show as overlap.
+SELF_PAIR_ATTR = dict(condim="1", solref="0.005 1", solimp="0.5 0.99 0.0001", margin="0", gap="0")
+
+
+
+
+def sharpa_enclosing():
+    """The shapes that enclose each Sharpa link's visual meshes: the <body>_e geoms of sharpa_left_hand.xml (class
+    sharpa_enclose, fitted by tools/sharpa_mjcf.py), {body: dict(type, size, pos and quat | fromto)} in the body frame."""
+    import xml.etree.ElementTree as ET
+    out = {}
+    for b in ET.parse(SHARPA_XML).getroot().iter("body"):
+        for g in b.findall("geom"):
+            if g.get("class") == "sharpa_enclose":
+                v = lambda k: [float(x) for x in g.get(k).split()]
+                out[b.get("name")] = dict(type=g.get("type"), size=v("size"),
+                                          **(dict(pos=v("pos"), quat=v("quat")) if g.get("type") == "box"
+                                             else dict(fromto=v("fromto"))))
+    return out
+
+
+def sharpa_self_pairs(mode):
+    """(geom1, geom2) names of the hand-hand pairs. p2p: the fitted collision shapes (<body>_c), ring against pinky and
+    the thumb against the rest. env: side-by-side fingers (every phalanx against the neighbour's but the proximal pair)
+    by their side slabs (<body>_s), the proximal pairs, the palm against the pinky's knuckle and the pinky's metacarpal
+    against the ring's knuckle by trimmed shapes (<body>_p, _k, _v, _c), the thumb (with its knuckle link) against the fingers,
+    the palm and the pinky's metacarpal, and the fingers' MP and DP against the palm, by the shapes that enclose each
+    link's visual meshes (<body>_e); both in sharpa_left_hand.xml."""
+    assert mode in ("p2p", "env"), f"self_pairs={mode!r}: 'p2p' or 'env'"
+    L = lambda f, p: f"left_{f}_{p}"
+    F, PH = ("index", "middle", "ring", "pinky"), ("PP", "MP", "DP")
+    c, e = (lambda b: f"{b}_c"), ((lambda b: f"{b}_e") if mode == "env" else (lambda b: f"{b}_c"))
+    thumb = ("MC", "PP", "DP") + (("MCP_VL",) if mode == "env" else ())
+    if mode == "env":    # side-by-side fingers, every phalanx against every phalanx of the neighbour but the proximal
+        # pair, by their side slabs (<body>_s: the enclosing box at part of its height; the proximal phalanges sit
+        # 1.7-2.2 mm apart in the open hand, where every box or capsule that encloses them already touches)
+        s_ = lambda b: f"{b}_s"
+        out = [(s_(L(f1, a)), s_(L(f2, b))) for f1, f2 in (("index", "middle"), ("middle", "ring"), ("ring", "pinky"))
+               for a in PH for b in PH if (a, b) != ("PP", "PP")]
+        # the pairs that sit within a millimetre or two in the open hand, by trimmed shapes (sharpa_mjcf.py): the
+        # proximal phalanges side by side, the palm against the pinky's knuckle, the pinky's metacarpal against the
+        # ring's knuckle
+        out += [(L("index", "PP") + "_p", L("middle", "PP") + "_p"), (L("middle", "PP") + "_p", L("ring", "PP") + "_p"),
+                (L("ring", "PP") + "_c", L("pinky", "PP") + "_c"), ("left_hand_C_MC_k", "left_pinky_MCP_VL_v"),
+                ("left_pinky_MC_c", "left_ring_MCP_VL_v")]
+    else:
+        out = [(c(L("ring", a)), c(L("pinky", b))) for a in PH for b in PH]
+    out += [(e(L("thumb", t)), e(L(f, p))) for t in thumb for f in F for p in PH]
+    out += [(e(L("thumb", t)), e(x)) for t in ("PP", "DP") for x in ("left_hand_C_MC", "left_pinky_MC")]
+    out += [(e(L(f, p)), e("left_hand_C_MC")) for f in F for p in ("MP", "DP")]
+    out += [(e(L(f, p)), e("left_pinky_MC")) for f in ("ring", "pinky") for p in ("MP", "DP")]
+    return out
 
 
 def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, kv_lin, kp_rot, kv_rot, lin_range,
                     rot_range, obj_first, shape, half_y, half_z, arm, arm_x, arm_z, cone, obj_solimp, arm_table, visual,
-                    p2p=None, nativeccd=False):
+                    p2p=None, nativeccd=False, self_pairs="", self_margin=0.0, hand_shapes="fit", hand_contact="",
+                    self_contact="", hand_margin=0.0, hand_pad=0.0, lpeg=None):
     meta = json.loads(SHARPA_META.read_text())
     root = ET.parse(SHARPA_XML).getroot()
+    _sharpa_mod(root)
     comp = root.find("compiler")
     comp.attrib.pop("meshdir", None)
     opt = root.find("option")
     opt.set("timestep", str(timestep))
-    opt.set("integrator", "implicitfast")
+    import os
+    opt.set("integrator", "Euler" if "euler" in os.environ.get("HP_SHARPA_MOD", "").split(",") else "implicitfast")
     opt.set("iterations", str(iterations))
     opt.set("cone", cone)
     opt.set("ls_iterations", "20")
     if not nativeccd:
         ET.SubElement(opt, "flag", nativeccd="disable")
     asset = root.find("asset")
-    if visual:
-        for el in asset.findall("mesh"):
+    for el in asset.findall("mesh"):
+        if el.get("file") is None:                     # a convex hull given by its points (<body>_hull): kept
+            continue
+        if visual:
             el.set("file", str(MESH_DIR / el.get("file")))
-    else:
+        else:                                          # the visual meshes: drawing only
+            asset.remove(el)
+    if len(asset) == 0:
         root.remove(asset)
     wb = root.find("worldbody")
     hand = wb.find("body")
@@ -433,10 +644,82 @@ def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, 
                 if not visual:
                     body.remove(g)
                 continue
+            if g.get("class") in ("sharpa_enclose", "sharpa_self"):   # in no contact (but the explicit pairs) unless
+                continue                                               # hand_shapes=enclose (below: the enclosing ones)
             g.set("contype", "1")                     # hand: collides with the object and the table
             g.set("conaffinity", "1" if self_collide else "0")
             g.set("rgba", "0.85 0.6 0.35 1")
             g.set("group", "3" if visual else "0")
+    assert hand_shapes in ("fit", "enclose"), f"hand_shapes={hand_shapes!r}: 'fit' or 'enclose'"
+    # shapes that enclose each link's visual meshes (<body>_e, class sharpa_enclose: in no contact). Unused (no env
+    # pairs, hand_shapes=fit), they and their class leave the model, so it stays the model without them. hand_shapes=
+    # enclose: they are the hand's contact shapes with the object and the table (the fitted <body>_c then touch nothing
+    # but the explicit side-by-side pairs); fit: they serve only the self pairs
+    enc = hand_shapes == "enclose"
+    if self_pairs == "env" or enc:
+        for body in hand.iter("body"):
+            for g in body.findall("geom"):
+                if g.get("class") == "sharpa_enclose" and enc:
+                    g.attrib.update({"contype": "1", "conaffinity": "1" if self_collide else "0",
+                                     "group": "3" if visual else "0", "rgba": "0.85 0.6 0.35 1"})
+                elif g.get("name") == f"{body.get('name')}_c" and enc:
+                    g.attrib.update(contype="0", conaffinity="0", group="4")
+    else:
+        for body in hand.iter("body"):
+            for g in body.findall("geom"):
+                if g.get("class") == "sharpa_enclose":
+                    body.remove(g)
+        for d in root.iter("default"):
+            for k in list(d):
+                if k.tag == "default" and k.get("class") == "sharpa_enclose":
+                    d.remove(k)
+    if self_pairs != "env":     # the side slabs (<body>_s, class sharpa_self) serve only the env pairs
+        for body in hand.iter("body"):
+            for g in body.findall("geom"):
+                if g.get("class") == "sharpa_self":
+                    body.remove(g)
+        for d in root.iter("default"):
+            for k in list(d):
+                if k.tag == "default" and k.get("class") == "sharpa_self":
+                    d.remove(k)
+    if hand_pad > 0:            # the hand's contacts with the object and the table by copies of the enclosing shapes
+        assert enc, "hand_pad needs hand_shapes=enclose"    # hand_pad (m) larger all round (<body>_w); the explicit self
+        for body in hand.iter("body"):                      # pairs keep <body>_e, which then touch nothing else
+            for g in list(body.findall("geom")):
+                if g.get("class") != "sharpa_enclose":
+                    continue
+                w = ET.Element("geom", dict(g.attrib))
+                w.set("name", g.get("name")[:-2] + "_w")
+                sz = [float(x) for x in g.get("size").split()]
+                if g.get("type") == "box":
+                    sz = [x + hand_pad for x in sz]
+                else:
+                    assert g.get("type") in ("capsule", "sphere"), g.get("type")
+                    sz[0] += hand_pad
+                w.set("size", " ".join(f"{x:.6g}" for x in sz))
+                g.attrib.update(contype="0", conaffinity="0", group="4")
+                body.insert(list(body).index(g) + 1, w)
+    if hand_margin > 0:         # the hand's contacts with the object and the table start hand_margin (m) before touch: the
+        for g in hand.iter("geom"):     # soft contact's give happens in that gap, not in the shapes (that enclose the meshes)
+            if g.get("contype") == "1":
+                g.set("margin", f"{hand_margin:g}")
+    if hand_contact:            # every contact of the hand (with the object and the table) takes the hand's solimp/solref
+        si, _, sr = hand_contact.partition(";")
+        for g in hand.iter("geom"):
+            g.set("priority", "2")
+            if si:
+                g.set("solimp", si.replace(",", " "))
+            if sr:
+                g.set("solref", sr.replace(",", " "))
+    if self_pairs:
+        con = root.find("contact")
+        if con is None:
+            con = ET.SubElement(root, "contact")
+        for g1, g2 in sharpa_self_pairs(self_pairs):
+            at = SELF_PAIR_ATTR | dict(margin=f"{self_margin:g}")
+            si, _, sr = self_contact.partition(";")
+            at.update({k: v.replace(",", " ") for k, v in (("solimp", si), ("solref", sr)) if v})
+            ET.SubElement(con, "pair", geom1=g1, geom2=g2, **at)
     # The engine reads its tendon-actuator table without checking that there is one: with no tendon actuator (the
     # Sharpa has none, the Shadow four) k_post reads address 0 (round a16, compute-sanitizer). A fixed tendon on an
     # inert pad joint with one weak servo avoids it; env.py gives that servo no action (dscale 0). Ported from 70d7a3f.
@@ -456,11 +739,11 @@ def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, 
         ET.SubElement(b, "inertial", pos="0 0 0", mass="0.01", diaginertia="1e-5 1e-5 1e-5")
     return _finish(root, wb, hand, (meta["mount_pos"], meta["mount_quat"]), meta["floating_quat"], mu, kp_lin, kv_lin,
                    kp_rot, kv_rot, lin_range, rot_range, obj_first, shape, half, half_y, half_z, mass, arm, arm_x,
-                   arm_z, obj_solimp, arm_table, visual, p2p)
+                   arm_z, obj_solimp, arm_table, visual, p2p, lpeg)
 
 
 def _finish(root, wb, hand, mount, floating_quat, mu, kp_lin, kv_lin, kp_rot, kv_rot, lin_range, rot_range, obj_first,
-            shape, half, half_y, half_z, mass, arm, arm_x, arm_z, obj_solimp, arm_table, visual, p2p=None):
+            shape, half, half_y, half_z, mass, arm, arm_x, arm_z, obj_solimp, arm_table, visual, p2p=None, lpeg=None):
     """The parts both hands share: the arm or the servo base, the table, the object and the base servos."""
     if arm:
         assert arm == "iiwa14", arm
@@ -489,6 +772,10 @@ def _finish(root, wb, hand, mount, floating_quat, mu, kp_lin, kv_lin, kp_rot, kv
     if shape == "p2p":
         assert p2p is not None and not obj_first, "shape p2p: needs p2p bounds, not with obj_first"
         wb.append(ET.fromstring(p2p_body(p2p, mu, obj_solimp)))
+        return _actuators(root, arm, kp_lin, kv_lin, kp_rot, kv_rot, lin_range, rot_range)
+    if shape == "lpeg":
+        assert lpeg is not None and not obj_first, "shape lpeg: needs the peg's sizes, not with obj_first"
+        wb.append(ET.fromstring(lpeg_body(lpeg, mass, mu, obj_solimp)))
         return _actuators(root, arm, kp_lin, kv_lin, kp_rot, kv_rot, lin_range, rot_range)
     geom, rest_z = obj_geom(shape, half, half_y, half_z)
     (wb.append if not obj_first else (lambda el: wb.insert(0, el)))(ET.fromstring(

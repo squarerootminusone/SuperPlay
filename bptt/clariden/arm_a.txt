@@ -1,0 +1,6 @@
+# Arm speed on the noisy config (p2p_tools_noisy.toml: delays, stale noisy pose, latched pushes, last 4 actions, two
+# spheres), 1 h: d_arm = speed x 0.02 s. 0.5 rad/s (d_arm 0.01) is the default.
+0 sp_040_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.d_arm=0.008 bench 60
+1 sp_030_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.d_arm=0.006 bench 60
+2 sp_0225_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.d_arm=0.0045 bench 60
+3 sp_015_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.d_arm=0.003 bench 60

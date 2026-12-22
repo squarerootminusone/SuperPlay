@@ -41,11 +41,18 @@ def main():
     ap.add_argument("--control_dt", type=float, default=0.02, help="control step (= --timestep: one substep per step, "
                     "so the engine's contact table is the start state's)")
     ap.add_argument("--seed", type=int, default=3)
+    ap.add_argument("--cone", default="pyramidal", choices=("pyramidal", "elliptic"), help="task.cone")
+    ap.add_argument("--impratio", type=float, default=0.0, help="task.impratio (0: the hand MJCF's, 10)")
     ap.add_argument("--invweight", default="", help="task.invweight (model, per_world, per_world_mass); default: "
                     "per_world with the pool objects (which require it), else model")
     ap.add_argument("--arm", action="store_true", help="the hand on the KUKA arm (links touching the table)")
     ap.add_argument("--table", default="plane", choices=("plane", "p2p"), help="task.table")
     ap.add_argument("--hand", default="shadow", choices=("shadow", "sharpa"), help="task.hand (sharpa: arm_x -0.9)")
+    ap.add_argument("--self_pairs", default="", help="task.self_pairs (Sharpa hand-hand contact pairs: p2p, env)")
+    ap.add_argument("--self_margin", type=float, default=0.0, help="task.self_margin")
+    ap.add_argument("--hand_shapes", default="fit", help="task.hand_shapes (fit, enclose)")
+    ap.add_argument("--hand_margin", type=float, default=0.0, help="task.hand_margin")
+    ap.add_argument("--hand_pad", type=float, default=0.0, help="task.hand_pad")
     ap.add_argument("--sizes", default="", help="boxes through the per-world object path (task.sizes, mm), not p2p")
     ap.add_argument("--cdump", type=int, default=0, help="contact comparison per pair at the last substep "
                     "(the engine's contact table); N detailed object-pair mismatches kept")
@@ -80,6 +87,15 @@ def main():
     ap.add_argument("--tolfloor", action="store_true", help="also step MuJoCo C with a tight GJK/EPA (1e-12, 200 "
                     "iterations) from the same state: the floor of its own tolerance (tpos, thand)")
     ap.add_argument("--dists", default="", help="only these pool distributions, comma separated (default all)")
+    ap.add_argument("--lpeg", type=float, default=-1.0, help="with --cube: the L-peg and its socket (task.shape=lpeg, "
+                    "goals=socket) at this clearance, m; the peg is put into the hole every --reseat steps")
+    ap.add_argument("--reseat", type=int, default=10, help="with --lpeg: every this many steps the peg is put in the hole "
+                    "(offset up to 1.2 x the clearance, tilted up to 4 deg, up to 5 mm high; every other time 5 mm "
+                    "above the socket's top instead), at rest; MuJoCo drives it in between")
+    ap.add_argument("--clamp_kv", type=int, default=-1, help="the engine adjoint's clamp_kv (0: MuJoCo Warp's, keeps "
+                    "-kv lambda on a dof whose actuator force is clamped; 1: drops it, exact; -1: the engine's default)")
+    ap.add_argument("--grad_dirs", default="all", choices=("all", "acted", "unacted"), help="gradient directions only "
+                    "along the controls the policy moves (dscale > 0: acted) or only the others (the Sharpa's pad servo)")
     ap.add_argument("--iters", type=int, default=50, help="solver iterations of both simulators (engine and MuJoCo)")
     ap.add_argument("--mjinvw", default="own", choices=("own", "build"),
                     help="MuJoCo copies' constraint inverse weights: their own (mj_setConst) or the build model's (as "
@@ -97,16 +113,19 @@ def main():
 
     if not a.invweight:
         a.invweight = "model" if (a.cube or a.sizes) else "per_world"
-    kw = dict(ccd_tol=a.ccd_tol, ccd_iters=a.ccd_iters, nativeccd=bool(a.nativeccd), cone="pyramidal", timestep=a.timestep, control_dt=a.control_dt, goal_angle_min=0.0, goal_angle_max=180.0, invweight=a.invweight)
+    kw = dict(ccd_tol=a.ccd_tol, ccd_iters=a.ccd_iters, nativeccd=bool(a.nativeccd), cone=a.cone, impratio=a.impratio, timestep=a.timestep, control_dt=a.control_dt, goal_angle_min=0.0, goal_angle_max=180.0, invweight=a.invweight)
     if a.tight_worker:
         kw.update(ccd_tol=1e-12, ccd_iters=200)
     if a.arm:
         kw.update(arm="iiwa14", arm_table=True, arm_x=-0.9 if a.hand == "sharpa" else -1.1)
     if a.arm and a.table == "p2p" and a.hand == "sharpa":   # Play2Perfect's arm base and configuration
         kw.update(arm_x=-0.8, arm_z=-0.53, arm_pose="p2p")
-    kw.update(table=a.table, hand=a.hand)
+    kw.update(table=a.table, hand=a.hand, self_pairs=a.self_pairs, self_margin=a.self_margin, hand_shapes=a.hand_shapes, hand_margin=a.hand_margin, hand_pad=a.hand_pad)
     if a.cube and a.shape:
         kw.update(shape=a.shape)
+    if a.lpeg >= 0:
+        assert a.cube, "--lpeg: with --cube"
+        kw.update(shape="lpeg", goals="socket", socket_clear=a.lpeg)
     if a.cube and a.boxdims:
         hx, hy, hz = (float(x) for x in a.boxdims.split(","))
         kw.update(half=hx, half_y=hy, half_z=hz)
@@ -203,9 +222,11 @@ def main():
     warm0 = jnp.zeros(ts.warm.shape, RD)
     fr = jnp.ones((B,), RD)
 
+    ckw = {} if a.clamp_kv < 0 else {"clamp_kv": a.clamp_kv}
+
     @jax.jit
     def eng(qq, vv, uu):
-        q1, v1, _w, ctab = tk._ffi.step(qq, vv, warm0, uu, fr, com, iterations=a.iters, substeps=n_sub, contacts=True)
+        q1, v1, _w, ctab = tk._ffi.step(qq, vv, warm0, uu, fr, com, iterations=a.iters, substeps=n_sub, contacts=True, **ckw)
         con = tk._ffi.contact_table(ctab)
         return q1, v1, jnp.sum(con["valid"], -1), con["pair"], con["dist"], con["pos"]
 
@@ -248,7 +269,20 @@ def main():
     hand_q = np.asarray(L["hand_q"])
     recs = []
     grad_states = []
+    rng_s = np.random.default_rng(a.seed + 7)
     for t in range(a.steps):
+        if a.lpeg >= 0 and t % a.reseat == 0:   # the peg into (or just above) the hole, at rest
+            S = c["socket"]
+            off = rng_s.uniform(-1.2, 1.2, (B, 2)) * a.lpeg
+            axl = rng_s.normal(size=(B, 2))
+            axl = np.c_[axl / np.linalg.norm(axl, axis=1, keepdims=True), np.zeros(B)]
+            th = np.radians(rng_s.uniform(0.0, 4.0, B))
+            up = cfg.socket_depth + 0.005 if (t // a.reseat) % 2 else 0.0
+            q = q.copy(); v = v.copy()
+            q[:, oq:oq + 3] = np.c_[S["in_pos"][0] + off[:, 0], S["in_pos"][1] + off[:, 1],
+                                    S["in_pos"][2] + up + rng_s.uniform(0.0, 0.005, B)]
+            q[:, oq + 3:oq + 7] = np.c_[np.cos(th / 2), axl * np.sin(th / 2)[:, None]]
+            v[:, ov:ov + 6] = 0.0
         act = rng.uniform(-1, 1, (B, tk.nu))
         if t < a.steps // 3 and bz is not None:
             act[:, bz] = -1.0
@@ -371,6 +405,10 @@ def main():
                 dvec = rng.normal(size=tk.nu)
                 if a.grad_free:      # only the controls inside their range (a clamped one is a kink at u itself)
                     dvec = dvec * free_u
+                if a.grad_dirs != "all":
+                    dvec = dvec * ((dscale > 0) == (a.grad_dirs == "acted"))
+                    if not np.any(dvec):
+                        dvec = ((dscale > 0) == (a.grad_dirs == "acted")).astype(np.float64)
                 dvecs[si, di] = dvec / np.linalg.norm(dvec)
         fd_tight = None
         if a.grad_ref_tight:   # central differences of the tight build (GJK/EPA 1e-12, 200 iterations), own process
@@ -395,10 +433,22 @@ def main():
                 return jnp.sum(q1[i] * wq) + jnp.sum(v1[i] * wv)
 
             def _step(U):
-                out = tk._ffi.step(Q, V, warm0, U, fr, com, iterations=a.iters, substeps=n_sub)
+                out = tk._ffi.step(Q, V, warm0, U, fr, com, iterations=a.iters, substeps=n_sub, **ckw)
                 return out[0], out[1]
             u0 = jnp.asarray(uu, RD)
             g = np.asarray(jax.jit(jax.grad(f))(u0), np.float64)
+            _q, _v, _n, cp_, cd_, _x = eng(Q, V, jnp.broadcast_to(u0, (B, tk.nu)))   # contacts at the last substep
+            cp_, cd_ = np.asarray(cp_)[i], np.asarray(cd_)[i]
+            pairs = sorted(("/".join(sorted(pnames[int(cp_[k])])), round(float(cd_[k]) * 1e3, 4))
+                           for k in range(len(cp_)) if cp_[k] >= 0)
+            dsat = mujoco.MjData(ms[i])      # actuators at their force limit in MuJoCo at this state (first substep)
+            dsat.qpos[:], dsat.qvel[:], dsat.ctrl[:] = np.asarray(qq), np.asarray(vv), np.asarray(uu)
+            mujoco.mj_forward(ms[i], dsat)
+            mi_ = ms[i]
+            sat = [mi_.actuator(k).name for k in range(mi_.nu) if mi_.actuator_forcelimited[k]
+                   and min(abs(dsat.actuator_force[k] - mi_.actuator_forcerange[k][0]),
+                           abs(dsat.actuator_force[k] - mi_.actuator_forcerange[k][1])) < 1e-9]
+            sat_dir = [bool(np.any(np.abs(dvecs[si, di][[mi_.actuator(nm).id for nm in sat]]) > 0)) for di in range(4)]
             fj = jax.jit(f)
             errs, side, kink, status, tight = [], [], [], [], []
             free_u = (np.asarray(uu) > np.asarray(lo) + 1e-9) & (np.asarray(uu) < np.asarray(hi) - 1e-9)
@@ -492,7 +542,8 @@ def main():
             gres.append({"world": int(i), "dist": None if dists is None else int(dists[i]), "clamped": int((~free_u).sum()),
                          "rel_err": [float(x) for x in errs], "kink": kink, "status": status,
                          "rel_err_vs_tight": [float(x) for x in tight], "rel_err_one_sided": [float(x) for x in side],
-                         "gnorm": float(np.linalg.norm(g))})
+                         "gnorm": float(np.linalg.norm(g)), "pairs": pairs, "saturated": sat,
+                         "dir_moves_saturated": sat_dir})
         summ["grad"] = {"states": len(gres), "rel_err_median": float(np.median([e for r in gres for e in r["rel_err"]])),
                         "rel_err_max": float(np.max([e for r in gres for e in r["rel_err"]])),
                         "pass_1e-3": int(sum(max(r["rel_err"]) < 1e-3 for r in gres)),

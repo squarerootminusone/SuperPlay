@@ -1,0 +1,6 @@
+# Padded world contact shapes (18 Dec, 20 min each): the default config (seed 0), the enclosing shapes 0.5 mm larger
+# for the hand's contacts with the object and the table (seed 0), and 1 mm larger (seeds 0, 1).
+0 base nm run.seed=0|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 20
+1 p05 nm run.seed=0|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.hand_pad=0.0005 bench 20
+2 p1_s0 nm run.seed=0|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.hand_pad=0.001 bench 20
+3 p1_s1 nm run.seed=1|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.hand_pad=0.001 bench 20

@@ -1,0 +1,7 @@
+# 2 h on the 1,200 tools (17 Dec), the P2P default (p2p_tools.toml, capsule handles since e547244), CONFIG=configs/p2p_tools.toml
+# with TASKO=' ', CODE=code-n1, ENVF=code-n1/bptt/clariden/env-m15.sh (NablaEngine m15). Exploration noise: the default's 0.1
+# (window act_noise and collector noise) against 0.3, 0.6 and 1.0, toward Play2Perfect's 1.0 to 1.4 of the action range.
+0 noise01 nm eval.every=100|run.seed=0|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 120
+1 noise03 nm eval.every=100|run.seed=0|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.window.act_noise=0.3|learner.collector.noise=0.3 bench 120
+2 noise06 nm eval.every=100|run.seed=0|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.window.act_noise=0.6|learner.collector.noise=0.6 bench 120
+3 noise10 nm eval.every=100|run.seed=0|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.window.act_noise=1.0|learner.collector.noise=1.0 bench 120

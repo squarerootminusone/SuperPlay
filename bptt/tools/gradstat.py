@@ -10,6 +10,7 @@ learner; no critic term). norms[K][t, env] = ||dJ_K / dd_t||: row 0 is the sensi
 action at the window's first step. Written to OUT/gradstat_u<update>_t<t0>.npz; a summary line per file is printed.
 """
 import argparse
+import dataclasses
 import json
 import sys
 from pathlib import Path
@@ -17,7 +18,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-KS = (1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64)
+KS = (1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128)
 PCT = (5, 25, 50, 75, 90, 99, 99.9, 100)
 
 
@@ -30,6 +31,7 @@ def main():
     ap.add_argument("--starts", type=int, nargs="+", default=[0, 20, 100])
     ap.add_argument("--updates", type=int, nargs="+", default=[50, -1], help="checkpoints (nearest saved; -1: last)")
     ap.add_argument("--seed", type=int, default=3)
+    ap.add_argument("--set", nargs="*", default=[], help="task options to change, task.x=y")
     a = ap.parse_args()
     import jax
     import jax.numpy as jnp
@@ -44,7 +46,12 @@ def main():
     run, out = Path(a.run), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     cfg = resolve(run / "config.resolved.toml").config
-    task = registry.get(cfg.task.family)(cfg.task)
+    tcfg = cfg.task
+    for kv in a.set:
+        k, v = kv.split("=", 1)
+        cur = getattr(tcfg, k[5:])
+        tcfg = dataclasses.replace(tcfg, **{k[5:]: type(cur)(v)})
+    task = registry.get(tcfg.family)(tcfg)
     env = task.make_env()
     spec = actor_spec_for(env, cfg, task.actor_family)
     act = _actor(spec, {})

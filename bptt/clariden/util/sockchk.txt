@@ -1,0 +1,5 @@
+# The L-peg socket scene (configs/p2p_lpeg.toml) at 1,024 worlds: contacts per world from reset under random actions, with
+# the peg seated in the hole (offset up to 1.2 x the clearance, tilted up to 4 deg) and dropped into it; three clearances.
+0 c5 --set task.socket_clear=0.005
+1 c05 --set task.socket_clear=0.0005
+2 c10 --set task.socket_clear=0.010
