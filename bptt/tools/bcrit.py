@@ -321,10 +321,11 @@ def main():
 
             # Reshape world axis into (n_sub, m_sub) so we get exact disjoint m_sub-world gradients
             def reg_grad_one(hs, gs, ys, ws):
-                hf = hs.reshape(-1, hs.shape[-1]).astype(jnp.float32)
-                gf = gs.reshape(-1, gs.shape[-1]).astype(jnp.float32)
-                yf = ys.reshape(-1, ys.shape[-1])
-                wf = ws.reshape(-1)
+                n_row = hs.shape[0] * hs.shape[1]
+                hf = hs.reshape(n_row, hs.shape[-1]).astype(jnp.float32)
+                gf = gs.reshape(n_row, gs.shape[-1]).astype(jnp.float32)
+                yf = ys.reshape(n_row, ys.shape[-1])
+                wf = ws.reshape(n_row)
 
                 def lf(p):
                     err = (act_apply(p, hf, gf) - yf) * action_scale
@@ -335,9 +336,10 @@ def main():
 
             def direct_grad_one(hs, gs, g_asc):
                 # Chain rule: d(-J)/dtheta = sum_{t,e} (-g_asc_{t,e}) * d(a_pi)/dtheta / m_sub
-                hf = hs.reshape(-1, hs.shape[-1]).astype(jnp.float32)
-                gf = gs.reshape(-1, gs.shape[-1]).astype(jnp.float32)
-                cot = (-g_asc).reshape(-1, g_asc.shape[-1]) / float(m_sub)
+                n_row = hs.shape[0] * hs.shape[1]
+                hf = hs.reshape(n_row, hs.shape[-1]).astype(jnp.float32)
+                gf = gs.reshape(n_row, gs.shape[-1]).astype(jnp.float32)
+                cot = (-g_asc).reshape(n_row, g_asc.shape[-1]) / float(m_sub)
 
                 def lin(p):
                     return jnp.sum(act_apply(p, hf, gf) * cot)
