@@ -160,7 +160,7 @@
          (actor, st), ls = jax.lax.scan(reg, (actor, buf["opt"]), jax.random.split(key, steps or cfg.steps))
 --- a/src/nablapo/core/trainer.py
 +++ b/src/nablapo/core/trainer.py
-@@ -128,22 +128,34 @@
+@@ -128,22 +128,41 @@
          W, T, C, K = L.window, L.targets, L.critic, L.collector
          jax_setup()
          (out / "ckpt").mkdir(parents=True, exist_ok=True)
@@ -169,9 +169,16 @@
 +        ndev = len(devs)
 +        dp = ndev > 1
 +        dp_axis = "dp" if dp else None
-+        repl = (lambda x: jax.device_put_replicated(x, devs)) if dp else (lambda x: x)
++        if dp:
++            _dp_sh = jax.sharding.NamedSharding(jax.sharding.Mesh(np.array(devs), ("dp",)),
++                                                jax.sharding.PartitionSpec("dp"))
++            repl = lambda x: jax.tree_util.tree_map(  # noqa: E731
++                lambda a: jax.device_put(jnp.broadcast_to(jnp.asarray(a), (ndev, *jnp.asarray(a).shape)), _dp_sh), x)
++            dp_keys = lambda k: jax.device_put(jax.random.split(k, ndev), _dp_sh)  # noqa: E731
++        else:
++            repl = lambda x: x  # noqa: E731
++            dp_keys = lambda k: k  # noqa: E731
 +        unrepl = (lambda x: jax.tree_util.tree_map(lambda a: a[0], x)) if dp else (lambda x: x)
-+        dp_keys = (lambda k: jax.device_put_sharded(list(jax.random.split(k, ndev)), devs)) if dp else (lambda k: k)
  
          task = self.task
 -        n = L.num_envs
@@ -200,7 +207,7 @@
              f"{env.obs.goal_dim} critic {env.obs.critic_dim}")
  
          spec = actor_spec_for(env, cfg, task.actor_family)
-@@ -240,9 +252,14 @@
+@@ -240,9 +259,14 @@
              return batched(env, tables)["reset"](jax.random.split(k2, size), idx)
  
          key, kr = jax.random.split(key)
@@ -217,7 +224,7 @@
          elif draw_bins:
              probs0 = jax.jit(sampler.bin_probs)(samp, samp_aux)
          else:
-@@ -308,20 +325,21 @@
+@@ -308,20 +332,21 @@
                               remat_policy=remat_policy, skip=skip, eps=C.norm_eps, wmodel=wmodel,
                               record_aux=bool(aux_models), record_sym=T.enabled and T.mirror_loss > 0,
                               record_shift=T.enabled and T.clip_to_range)
@@ -242,7 +249,7 @@
          if L.actor.input_ema > 0 and spec.family == "enc_dec" and not self.resume:  # statistics of the first batch
              assert not W.hoist_encoder, "learner.actor.input_ema: not with learner.window.hoist_encoder"
              h0, g0 = jax.jit(lambda s, k, t: batched(env, t)["policy_obs"](s, jax.random.split(k, n)))(
-@@ -346,7 +364,6 @@
+@@ -346,7 +371,6 @@
              collect = collector.make_collect(env, K, W.max_episode_steps, act_apply, sample_resets, skip, wmodel,
                                               ex_cols if use_exams else None)
  
@@ -250,17 +257,16 @@
              def init_collector(k, probs, tables):
                  kc1, kc2 = jax.random.split(k)
                  cs = sample_resets(kc1, probs, tables, nc)
-@@ -354,23 +371,31 @@
+@@ -354,23 +378,31 @@
                  cs = env.with_age(cs, ages) if hasattr(env, "with_age") else cs._replace(ep=ages.astype(cs.ep.dtype))
                  return (cs, *collector.init_replay(env, cs, K.replay_steps))
  
 -            cstate, pool, ptr = init_collector(jax.random.fold_in(kr, 3), probs0, tables)
--            gib = sum(x.nbytes for x in jax.tree_util.tree_leaves(pool)) / 2 ** 30
--            log(f"replay: {K.replay_steps * nc} states ({gib:.1f} GiB), collector {nc} envs, {1 / K.utd:.2f} "
--                f"steps/update, noise {K.noise}")
 +            cstate, pool, ptr = (jax.pmap(init_collector) if dp else jax.jit(init_collector))(
 +                dp_keys(jax.random.fold_in(kr, 3)), probs0, tables_dp)
-+            gib = sum(x.nbytes for x in jax.tree_util.tree_leaves(pool)) / 2 ** 30
+             gib = sum(x.nbytes for x in jax.tree_util.tree_leaves(pool)) / 2 ** 30
+-            log(f"replay: {K.replay_steps * nc} states ({gib:.1f} GiB), collector {nc} envs, {1 / K.utd:.2f} "
+-                f"steps/update, noise {K.noise}")
 +            log(f"replay: {K.replay_steps * nc_total} states ({gib:.1f} GiB), collector {nc_total} envs, "
 +                f"{1 / K.utd:.2f} steps/update, noise {K.noise}")
          else:
@@ -289,7 +295,7 @@
  
          def actor_step(actor, st_a, critic, cnorm, state, pool, ptr, probs, key, tables, buf, wp_=None, reg_steps=None):
              k1, k2 = jax.random.split(key)
-@@ -403,6 +428,8 @@
+@@ -403,6 +435,8 @@
                  actor, buf, gnorm, at_stats = tgt_update(actor, buf, gd, outs, jax.random.fold_in(key, 2), reg_steps)
                  clip_stats = jnp.concatenate([clip_stats, at_stats])
              else:
@@ -298,7 +304,7 @@
                  gnorm = optax.global_norm(g)
                  finite = jnp.isfinite(gnorm)
                  if OP.halt_grad_norm > 0:
-@@ -416,6 +443,8 @@
+@@ -416,6 +450,8 @@
              if L.actor.input_ema > 0 and spec.family == "enc_dec":  # EMA of the input statistics at the current states
                  x, r_ = jnp.concatenate([hist, goal], -1), L.actor.input_ema
                  mean, sq = x.mean(0), (x ** 2).mean(0)
@@ -307,7 +313,7 @@
                  m0, v0 = actor["obs_norm"]
                  actor = {**actor, "obs_norm": ((1 - r_) * m0 + r_ * mean,
                                                 (1 - r_) * v0 + r_ * jnp.maximum(sq - mean ** 2, 1e-6))}
-@@ -429,9 +458,16 @@
+@@ -429,9 +465,16 @@
                  if opt_in is not None:
                      buf = {**buf, "opt": sel(buf["opt"], opt_in)}
                  stats["skip_actor"] = 1.0 - ok.astype(jnp.float32)
@@ -327,7 +333,7 @@
              if T.enabled and T.adapt:
                  stats["lr_mult"] = buf["lr_mult"]
                  buf = targets_mod.adapt_rate(T, buf, stats["dq_rms"], S.warmup_steps)
-@@ -467,19 +503,20 @@
+@@ -467,19 +510,20 @@
  
          def stats_step(cnorm, samp, outs, tgt):
              xs = outs["cobs_pre" if C.norm_source == "pre" else "cobs"]
@@ -353,7 +359,7 @@
          probs = j_probs(samp) if sampler is not None else probs0
          t0 = time.time()
          j_actor_exact = j_actor_early = None
-@@ -493,10 +530,12 @@
+@@ -493,10 +537,12 @@
                      actor, st_a, critic, cnorm, state, pool, ptr, probs, key, tables, buf, wp).compile()
              else:
                  if T.steps_early:  # phased regression: a second program with the early step count
@@ -370,7 +376,7 @@
          if use_collector:
              if wmodel is not None:
                  j_collect = jax.jit(collect, donate_argnums=(2, 3)).lower(actor, cstate, pool, ptr, probs, key, tables,
-@@ -506,8 +545,9 @@
+@@ -506,8 +552,9 @@
                  j_collect = jax.jit(collect, donate_argnums=(2, 3)).lower(actor, cstate, pool, ptr, probs, key,
                                                                           tables, None, None, None, ex).compile()
              else:
@@ -382,7 +388,7 @@
          log(f"compiled the update in {time.time() - t0:.0f} s")
          from .memlog import snapshot as _mem
  
-@@ -542,13 +582,13 @@
+@@ -542,13 +589,13 @@
  
          def run_eval(it, wall_s):
              t = time.time()
@@ -398,7 +404,7 @@
                             seconds=round(time.time() - t1, 1))
                  res_["results"][str(it)] = rec
                  f_.write_text(json.dumps(res_))
-@@ -573,7 +613,7 @@
+@@ -573,7 +620,7 @@
          def save_light(it, wall_s, env_steps):
              nonlocal spec_written
              which = "ema" if actor_ema is not None else "live"
@@ -407,7 +413,7 @@
              checkpoint.save(out / "ckpt" / f"actor_{it:06d}.npz", {"actor": a},
                              {"update": it, "wall_s": wall_s, "env_steps": env_steps, "actor": which})
              if not spec_written:
-@@ -581,12 +621,12 @@
+@@ -581,12 +628,12 @@
                  spec_written = True
  
          def save_full(it, wall_s, env_steps):
@@ -424,7 +430,7 @@
              if wmodel is not None:
                  trees.update(wm_net=wp["net"], wm_norm=wp["norm"], wm_opt=w_st)
              if aux_st:
-@@ -608,7 +648,8 @@
+@@ -608,7 +655,8 @@
                  w_ptr = (w_ptr + 1) % K.replay_steps
                  w_filled = min(w_filled + 1, K.replay_steps)
              else:
@@ -434,7 +440,7 @@
                  cstate, pool, ptr, ct = res[:4]
              if ex is not None:
                  ex = res[-1]
-@@ -629,7 +670,7 @@
+@@ -629,7 +677,7 @@
          budget_s = 3600 * cfg.run.hours if cfg.run.hours > 0 else None
          it = start_it
          live = {"fail": False, "crit_ep": C.epochs, "reg_late": False}  # switched options
@@ -443,7 +449,7 @@
          for it in range(start_it, cfg.run.updates + 1):
              out_of_time = budget_s is not None and time.time() - t_start >= budget_s
              last = it == cfg.run.updates or out_of_time
-@@ -706,9 +747,9 @@
+@@ -706,9 +754,9 @@
                  if j_actor_early is not None and not live["reg_late"]:
                      ja = j_actor_early
                  actor, st_a, state, outs, loss, gnorm, buf, stats = _stage("actor_step", ja, actor, st_a, critic, cnorm,
@@ -455,7 +461,7 @@
                  if not (np.isfinite(gn) and gn <= OP.halt_grad_norm):  # this update was not applied
                      log(f"actor gradient norm {gn} at update {it} above learner.optim.halt_grad_norm: stopping")
                      (out / "HALTED").write_text(json.dumps({"update": it, "grad_norm": gn, "env_steps": env_steps}))
-@@ -720,17 +761,22 @@
+@@ -720,17 +768,22 @@
              for i, nm in enumerate(aux_st):  # the auxiliary models' updates on this update's window records
                  aux_st[nm] = j_aux[nm](aux_st[nm], outs, jax.random.fold_in(k2, 41 + i))
                  tables = {**tables, f"aux/{nm}": aux_st[nm]}
@@ -484,7 +490,7 @@
              if "obs_norm" in actor and spec.family in ("mlp", "lstm"):  # the mlp actor reads the critic normaliser's statistics
                  actor = {**actor, "obs_norm": (cnorm[0], cnorm[1])}
                  if actor_ema is not None:
-@@ -754,17 +800,17 @@
+@@ -754,17 +807,17 @@
              if _nvtx is not None and it == _PROF[0] + _PROF[1] - 1:
                  _nvtx.pop_range()
              _STAGE_ACC["_n"] = _STAGE_ACC.get("_n", 0) + 1
@@ -506,7 +512,7 @@
                       "rew_mean": float(o["r"].mean() / mr), "term_rate": float(o["term"].mean()),
                       **{f"rew/{k}": float(v.mean() / mr) for k, v in o.get("terms", {}).items()}}
                  if "lr_mult" in h[-1]:
-@@ -784,7 +830,7 @@
+@@ -784,7 +837,7 @@
                  if stream is not None and stream.on:
                      r["stream"] = stream.take_counts()
                  if OP.skip_grad_norm > 0 or C.skip_loss > 0:
@@ -515,7 +521,7 @@
                  if task_log:
                      r["task"] = task_log
                      task_log = {}
-@@ -795,8 +841,8 @@
+@@ -795,8 +848,8 @@
                      r["exams"] = hist_exam
                      hist_exam = []
                  if use_collector:

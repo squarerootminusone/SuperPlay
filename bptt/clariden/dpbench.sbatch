@@ -33,6 +33,7 @@ srun --overlap --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "
   run_arm() {
     local nm=\$1 devs=\$2 n=\$3 nc=\$4 tb=\$5 mins=\$6
     local out=$O/s1/\$nm t0=\$SECONDS
+    if [ -e \$out/DONE ]; then echo "=== arm \$nm SKIP (DONE) ==="; return 0; fi
     rm -rf \$out && mkdir -p \$out
     echo \"=== arm \$nm devs=\$devs worlds=\$n col=\$nc tbatch=\$tb min=\$mins start=\$(date +%T) ===\"
     CUDA_VISIBLE_DEVICES=\$devs timeout --kill-after=30 480 \
