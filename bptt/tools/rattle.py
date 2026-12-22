@@ -10,11 +10,12 @@ Per run of the policy (Play2Perfect's end rules: the tool leaves the workspace, 
   flip      frame-to-frame flipping of that force and of the tool's angular velocity (from its orientation one step apart),
             over three touching steps in a row: -sum(d_t . d_t-1) / sum(|d_t|^2) with d the step's change; 0.5 flips
             every step, about 0 a random walk, below 0 smooth
-  jump      |change of the force| per step while touching: p50 p95
+  jump      |change of the force| per control step while touching: p50 p95
   carry     while the tool is carried (lifted, hysteresis 3 / 1 cm) and touched, per tool type and per mass bin: the force
             (p5 p50 p95) and the grip safety factor r = force / (m |a - g| / mu), mu = 1 (the fingertips'), a the tool's
             acceleration from its positions over three control steps: how many times the squeeze that keeps the tool
-            from sliding at that moment, so that 20 N on 500 g and 10 N on 250 g score the same
+            from sliding at that moment, so that 20 N on 500 g and 10 N on 250 g score the same; and the jump p50 p95
+            between two touching steps
 Writes OUT/rattle_NAME.json and prints a RATTLE line.
 """
 import argparse
@@ -98,7 +99,8 @@ def main(a):
                   sf=jnp.zeros(2), sw=jnp.zeros(2),
                   hist=jnp.zeros(len(EDGES) + 1, jnp.float32), hjump=jnp.zeros(len(EDGES) + 1, jnp.float32),
                   p1=p0, p2=p0, kf=jnp.zeros((K, len(EDGES) + 1)), kr=jnp.zeros((K, len(REDGES) + 1)),
-                  mf=jnp.zeros((MB, len(EDGES) + 1)), mr=jnp.zeros((MB, len(REDGES) + 1)))
+                  mf=jnp.zeros((MB, len(EDGES) + 1)), mr=jnp.zeros((MB, len(REDGES) + 1)),
+                  kj=jnp.zeros((K, len(EDGES) + 1)), mj=jnp.zeros((MB, len(EDGES) + 1)))
 
         def body(carry, t):
             s, c = carry
@@ -135,14 +137,16 @@ def main(a):
             fi, ri, mb = jnp.searchsorted(edges, fn), jnp.searchsorted(redges, r), jnp.searchsorted(medges, mass)
             kf, kr = c["kf"].at[kind, fi].add(carried), c["kr"].at[kind, ri].add(carried)
             mf, mr = c["mf"].at[mb, fi].add(carried), c["mr"].at[mb, ri].add(carried)
+            ji, cj = jnp.searchsorted(edges, jnp.abs(df)), carried * c["on1"]
+            kj, mj = c["kj"].at[kind, ji].add(cj), c["mj"].at[mb, ji].add(cj)
             c = dict(drops=c["drops"] + drop, up=up & alive, ended=c["ended"] | end | tout, tout=c["tout"] | tout,
                      last=last, goals=g2, gend=jnp.where(alive, g2, c["gend"]), touch=c["touch"] + on,
                      spikes=c["spikes"] + (on & (fn > 60.0)), f1=fn, f2=c["f1"], on1=on, on2=c["on1"], df1=df, w1=w,
-                     dw1=dw, q=q, sf=sf, sw=sw, hist=hist, hjump=hjump, p1=p, p2=c["p1"], kf=kf, kr=kr, mf=mf, mr=mr)
+                     dw1=dw, q=q, sf=sf, sw=sw, hist=hist, hjump=hjump, p1=p, p2=c["p1"], kf=kf, kr=kr, mf=mf, mr=mr, kj=kj, mj=mj)
             return (s2, c), None
         (s, c), _ = jax.lax.scan(body, (s, c0), jnp.arange(T, dtype=jnp.float32))
         return {k: c[k] for k in ("drops", "gend", "touch", "spikes", "sf", "sw", "hist", "hjump", "tout", "ended",
-                                  "kf", "kr", "mf", "mr")}
+                                  "kf", "kr", "mf", "mr", "kj", "mj")}
 
     def pct(hh, qq, E=EDGES):
         cs = np.cumsum(hh)
@@ -171,16 +175,17 @@ def main(a):
                flip_force=float(-r["sf"][0] / max(r["sf"][1], 1e-12)), flip_spin=float(-r["sw"][0] / max(r["sw"][1], 1e-12)),
                jump50=pct(r["hjump"], .5), jump95=pct(r["hjump"], .95))
 
-    def carry(hf, hr, extra):
+    def carry(hf, hr, hj, extra):
         return dict(carry_s=round(float(hf.sum()) * dt, 1), **extra,
-                    **{f"f{q}": pct(hf, q / 100) for q in (5, 50, 95)}, **{f"r{q}": pct(hr, q / 100, REDGES) for q in (5, 50, 95)})
+                    **{f"f{q}": pct(hf, q / 100) for q in (5, 50, 95)}, **{f"r{q}": pct(hr, q / 100, REDGES) for q in (5, 50, 95)},
+                    **{f"jump{q}": pct(hj, q / 100) for q in (50, 95)})
     ty, ms = np.asarray(P["type"]), np.asarray(P["mass"], float)
-    row["carry_kind"] = {TYPES[k]: carry(r["kf"][k], r["kr"][k], dict(mass_med_g=round(float(np.median(ms[ty == k])) * 1e3, 1)))
+    row["carry_kind"] = {TYPES[k]: carry(r["kf"][k], r["kr"][k], r["kj"][k], dict(mass_med_g=round(float(np.median(ms[ty == k])) * 1e3, 1)))
                          for k in range(len(TYPES)) if (ty == k).any()}
     mbin = np.searchsorted(MASS_EDGES, ms)
-    row["carry_mass"] = {MASS_BINS[b]: carry(r["mf"][b], r["mr"][b], dict(tools=int((mbin == b).sum())))
+    row["carry_mass"] = {MASS_BINS[b]: carry(r["mf"][b], r["mr"][b], r["mj"][b], dict(tools=int((mbin == b).sum())))
                          for b in range(len(MASS_BINS))}
-    row["carry_all"] = carry(r["kf"].sum(0), r["kr"].sum(0), {})
+    row["carry_all"] = carry(r["kf"].sum(0), r["kr"].sum(0), r["kj"].sum(0), {})
     print("RATTLE", json.dumps({k: (round(v, 3) if isinstance(v, float) else v) for k, v in row.items()}), flush=True)
     (out / f"rattle_{a.name}.json").write_text(json.dumps(row, indent=1))
 
