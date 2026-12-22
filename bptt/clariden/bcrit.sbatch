@@ -8,8 +8,8 @@
 # RUNS: space-separated run paths under R2/runs (up to 4 in parallel, one per GPU).
 # Optional: UPDATES="-1", CHUNK=1024, CHUNKS=4, BURN=100, CLIPS="3 6 12 0", ANTITHETIC="2 4".
 set -uo pipefail
-R2=/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214; C=$R2/${CODE:?}; O=$R2/runs/bcrit; mkdir -p $O
-UE="uenv --repo /iopsstor/scratch/cscs/wkim/.uenv-images run pytorch/v2.9.1:v2 --view=default --"
+R2=${ROOT:-/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214}; C=$R2/${CODE:?}; O=$R2/runs/bcrit; mkdir -p $O
+UE="uenv --repo ${UENV_REPO:-/iopsstor/scratch/cscs/wkim/.uenv-images} run pytorch/v2.9.1:v2 --view=default --"
 srun --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "source $C/bptt/clariden/${ENVSH:-env-m26.sh} && export DK_FP64=0 XLA_PYTHON_CLIENT_PREALLOCATE=false && cd \$HP_CODE
   g=0
   for r in ${RUNS:?}; do

@@ -5,10 +5,11 @@
 # Usage:
 #   cbatch --export=ALL,CODE=code-wscale,AGP_ENGINE=ne-adjpool bptt/clariden/agpcheck.sbatch
 set -uo pipefail
-R2=/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214; C=$R2/${CODE:?}; ENVF=$C/bptt/clariden/env-agp.sh
+export ROOT=${ROOT:-/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214}
+R2=$ROOT; C=$R2/${CODE:?}; ENVF=$C/bptt/clariden/${ENVSH:-env-agp.sh}
 O=$R2/runs/${RUNDIR:-agpcheck}; mkdir -p $O/bit $O/speed
-UE="uenv --repo /iopsstor/scratch/cscs/wkim/.uenv-images run pytorch/v2.9.1:v2 --view=default --"
-echo "job $SLURM_JOB_ID $(hostname) $(date +%T) code=$(cat $C/COMMIT 2>/dev/null) engine=${AGP_ENGINE:-ne-adjpool}"
+UE="uenv --repo ${UENV_REPO:-/iopsstor/scratch/cscs/wkim/.uenv-images} run pytorch/v2.9.1:v2 --view=default --"
+echo "job $SLURM_JOB_ID $(hostname) $(date +%T) code=$(cat $C/COMMIT 2>/dev/null) engine=${AGP_ENGINE:-ne-adjpool} root=$R2"
 
 # Phase 1: bitcheck (1,024 worlds, deterministic XLA) + cuobjdump resource/SASS audit on GPUs 0-3
 srun --overlap --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "
