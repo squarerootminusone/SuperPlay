@@ -2,13 +2,16 @@
 #SBATCH --account=ab037 --partition=preemptable --nodes=1 --ntasks-per-node=1 --cpus-per-task=288 --time=01:30:00
 #SBATCH --output=/capstor/scratch/cscs/paulmist/p2p-wscale/logs/%x-%j.out
 # 1 h wall-clock training comparison on merged NablaEngine m30 (DK_ADJ_GEOM_POOL=1) + curriculum-synced NablaPO-dp:
-#   ARM=1k : 1 GPU,  1,024 worlds (collector 4,096,  targets.batch 16,384)
-#   ARM=4k : 4 GPUs, 4,096 worlds (collector 16,384, targets.batch 65,536)
+#   ARM=1k   : 1 GPU,  1,024 worlds (collector 4,096,  targets.batch 16,384)
+#   ARM=2k   : 1 GPU,  2,048 worlds (collector 4,096,  targets.batch 16,384)
+#   ARM=4k1g : 1 GPU,  4,096 worlds (collector 4,096,  targets.batch 16,384)
+#   ARM=4k   : 4 GPUs, 4,096 worlds (collector 16,384, targets.batch 65,536)
+#   ARM=8k   : 4 GPUs, 8,192 worlds (collector 16,384, targets.batch 65,536)
 # Followed by tools/rattle.py (3.33 ms play step, goals / drops / grip) on the final checkpoint.
 set -uo pipefail
 export ROOT=${ROOT:-/capstor/scratch/cscs/paulmist/p2p-wscale}
 R2=$ROOT; C=$R2/${CODE:-code-wscale}; ENVF=$C/bptt/clariden/${ENVSH:-env-agp-cap.sh}
-ARM=${ARM:?set ARM=1k or ARM=4k}
+ARM=${ARM:?set ARM=1k|2k|4k1g|4k|8k}
 SEED=${SEED:-0}
 HOURS=${HOURS:-1.0}
 O=$R2/runs/${RUNDIR:-dp1h}/s${SEED}/${ARM}; mkdir -p "$O"
@@ -17,8 +20,14 @@ echo "job $SLURM_JOB_ID $(hostname) $(date +%T) arm=$ARM seed=$SEED hours=$HOURS
 
 if [ "$ARM" = "1k" ]; then
   DEVS="0"; N=1024; NC=4096; TB=16384
+elif [ "$ARM" = "2k" ]; then
+  DEVS="0"; N=2048; NC=4096; TB=16384
+elif [ "$ARM" = "4k1g" ]; then
+  DEVS="0"; N=4096; NC=4096; TB=16384
 elif [ "$ARM" = "4k" ]; then
   DEVS="0,1,2,3"; N=4096; NC=16384; TB=65536
+elif [ "$ARM" = "8k" ]; then
+  DEVS="0,1,2,3"; N=8192; NC=16384; TB=65536
 else
   echo "Unknown ARM=$ARM"; exit 2
 fi
