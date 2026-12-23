@@ -15,8 +15,9 @@ Per run of the policy (Play2Perfect's end rules: the tool leaves the workspace, 
             (p5 p50 p95) and the grip safety factor r = force / (m |a - g| / mu), mu = 1 (the fingertips'), a the tool's
             acceleration from its positions over three control steps: how many times the squeeze that keeps the tool
             from sliding at that moment, so that 20 N on 500 g and 10 N on 250 g score the same; and the jump p50 p95
-            between two touching steps
-Writes OUT/rattle_NAME.json and prints a RATTLE line.
+            between two touching steps; per mass bin also the goals and the drops per carried minute
+Writes OUT/rattle_NAME.json, per episode (same starts for the same SEED and REPEAT) tool, goals, drops, carried seconds and
+mean carried force in OUT/rattle_NAME.npz, and prints a RATTLE line.
 """
 import argparse
 import json
@@ -100,7 +101,7 @@ def main(a):
                   hist=jnp.zeros(len(EDGES) + 1, jnp.float32), hjump=jnp.zeros(len(EDGES) + 1, jnp.float32),
                   p1=p0, p2=p0, kf=jnp.zeros((K, len(EDGES) + 1)), kr=jnp.zeros((K, len(REDGES) + 1)),
                   mf=jnp.zeros((MB, len(EDGES) + 1)), mr=jnp.zeros((MB, len(REDGES) + 1)),
-                  kj=jnp.zeros((K, len(EDGES) + 1)), mj=jnp.zeros((MB, len(EDGES) + 1)))
+                  kj=jnp.zeros((K, len(EDGES) + 1)), mj=jnp.zeros((MB, len(EDGES) + 1)), carry=z0, fsum=z0)
 
         def body(carry, t):
             s, c = carry
@@ -142,10 +143,12 @@ def main(a):
             c = dict(drops=c["drops"] + drop, up=up & alive, ended=c["ended"] | end | tout, tout=c["tout"] | tout,
                      last=last, goals=g2, gend=jnp.where(alive, g2, c["gend"]), touch=c["touch"] + on,
                      spikes=c["spikes"] + (on & (fn > 60.0)), f1=fn, f2=c["f1"], on1=on, on2=c["on1"], df1=df, w1=w,
-                     dw1=dw, q=q, sf=sf, sw=sw, hist=hist, hjump=hjump, p1=p, p2=c["p1"], kf=kf, kr=kr, mf=mf, mr=mr, kj=kj, mj=mj)
+                     dw1=dw, q=q, sf=sf, sw=sw, hist=hist, hjump=hjump, p1=p, p2=c["p1"], kf=kf, kr=kr, mf=mf, mr=mr, kj=kj, mj=mj,
+                     carry=c["carry"] + carried, fsum=c["fsum"] + carried * fn)
             return (s2, c), None
+        oid0 = s.ts.aux["oid"]
         (s, c), _ = jax.lax.scan(body, (s, c0), jnp.arange(T, dtype=jnp.float32))
-        return {k: c[k] for k in ("drops", "gend", "touch", "spikes", "sf", "sw", "hist", "hjump", "tout", "ended",
+        return {"oid": oid0} | {k: c[k] for k in ("carry", "fsum", "drops", "gend", "touch", "spikes", "sf", "sw", "hist", "hjump", "tout", "ended",
                                   "kf", "kr", "mf", "mr", "kj", "mj")}
 
     def pct(hh, qq, E=EDGES):
@@ -183,11 +186,18 @@ def main(a):
     row["carry_kind"] = {TYPES[k]: carry(r["kf"][k], r["kr"][k], r["kj"][k], dict(mass_med_g=round(float(np.median(ms[ty == k])) * 1e3, 1)))
                          for k in range(len(TYPES)) if (ty == k).any()}
     mbin = np.searchsorted(MASS_EDGES, ms)
-    row["carry_mass"] = {MASS_BINS[b]: carry(r["mf"][b], r["mr"][b], r["mj"][b], dict(tools=int((mbin == b).sum())))
+    eb = mbin[r["oid"].astype(int)]                     # each episode's mass bin
+
+    def play(b):
+        e = eb == b
+        return dict(goals=float(r["gend"][e].mean()), drops_per_min=float(r["drops"][e].sum() / max(r["carry"][e].sum() * dt / 60, 1e-9)))
+    row["carry_mass"] = {MASS_BINS[b]: carry(r["mf"][b], r["mr"][b], r["mj"][b], dict(tools=int((mbin == b).sum()), **play(b)))
                          for b in range(len(MASS_BINS))}
     row["carry_all"] = carry(r["kf"].sum(0), r["kr"].sum(0), r["kj"].sum(0), {})
     print("RATTLE", json.dumps({k: (round(v, 3) if isinstance(v, float) else v) for k, v in row.items()}), flush=True)
     (out / f"rattle_{a.name}.json").write_text(json.dumps(row, indent=1))
+    np.savez_compressed(out / f"rattle_{a.name}.npz", oid=r["oid"], mass=ms[r["oid"].astype(int)], goals=r["gend"], drops=r["drops"],
+                        carry_s=r["carry"] * dt, force=r["fsum"] / np.maximum(r["carry"], 1))
 
 
 if __name__ == "__main__":
