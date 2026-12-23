@@ -99,7 +99,7 @@ arm_damping_joints = 4
 arm_torque = "real"
 w_vel_arm = 0.03
 w_vel_hand = 0.003
-w_grip = 4.0  # since 19 Dec: finger effort cost (mean of (kp x target error / force limit)^2 over the finger servos); before 0
+w_grip = 16.0  # finger effort cost (mean of (kp x target error / force limit)^2 over the finger servos); 4 from 19 to 23 Dec, before 0
 grip_ramp = "3,12"  # since 19 Dec: w_grip brought in as the goals per finished episode rise from 3 to 12; before from the start
 quat_sign = "continuous"
 value_grad = 0.2
@@ -131,6 +131,11 @@ push_decay = 0.99
 push_p_lo = 0.00025
 push_p_hi = 0.025
 act_hist = 4
+# Since 24 Dec the policy and the critic are told the tool's mass. By itself this adds a little performance; we use it in the
+# hope of optimizing a network that knows the weight and later does its own identification of it (estimates the weight from
+# what it feels, instead of being given it). With w_grip = 16 tools under 50 g are held with about 10 N instead of 16 N,
+# at the same goals (2 h on Clariden, runs lp_mass_w16_s0 / s1 against lp_base_s0, clariden/lastpush_nm.txt).
+obs_mass = true
 
 [learner]
 num_envs = 1024
