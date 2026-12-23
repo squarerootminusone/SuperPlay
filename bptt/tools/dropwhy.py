@@ -314,6 +314,7 @@ if __name__ == "__main__":
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--cap-deg", type=float, default=0.0)
     p.add_argument("--relax", type=float, default=1.0, help="< 1: a touching finger's servo targets moved to angle + "
-                   "relax x (target - angle): its push scaled by relax, free motion unchanged")
+                   "relax x (target - angle), free motion unchanged. With finger_ema this compounds every control step "
+                   "(0.75 leaves about a quarter of the push): tools/gripneed.py scales the push itself")
     p.add_argument("--set", nargs="*", default=[])
     main(p.parse_args())

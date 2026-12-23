@@ -1,3 +1,4 @@
+# Since 23 Dec the pushes come from p2p_tools.toml too (OpenAI's lasting ones); those below were Play2Perfect's.
 # Since 19 Dec 2026 the same as p2p_tools.toml, whose default now has these realism settings (kept so older run scripts
 # resolve; p2p_tools_clean.toml is the old clean default). Its notes from 17-18 Dec:
 # The P2P default (p2p_tools.toml) with Play2Perfect's realism settings for the policy (17-18 Dec):
@@ -21,6 +22,4 @@ delay_obs = 2
 delay_obj = 9
 noise_obj_pos = 0.01
 noise_obj_rot = 5.0
-push_force = 16.7
-push_torque = 1.67
 act_hist = 4

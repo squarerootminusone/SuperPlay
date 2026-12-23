@@ -99,7 +99,7 @@ arm_damping_joints = 4
 arm_torque = "real"
 w_vel_arm = 0.03
 w_vel_hand = 0.003
-w_grip = 4.0  # since 19 Dec: finger effort cost (mean of (kp x target error / force limit)^2 over the finger servos); before 0
+w_grip = 16.0  # finger effort cost (mean of (kp x target error / force limit)^2 over the finger servos); 4 from 19 to 23 Dec, before 0
 grip_ramp = "3,12"  # since 19 Dec: w_grip brought in as the goals per finished episode rise from 3 to 12; before from the start
 quat_sign = "continuous"
 value_grad = 0.2
@@ -116,16 +116,26 @@ w_bonus = 0.0  # since 19 Dec; before 1.5 (within about 2 cm)
 w_near = 30.0
 # Play2Perfect's realism for the policy, the default since 19 Dec (before: p2p_tools_noisy.toml; the old clean default is
 # p2p_tools_clean.toml): delays of 0-2 control steps on the action and on the observation, the object pose up to 9 steps
-# stale with 1 cm and 5 deg noise, pushes on a lifted tool (16.7 N/kg and 1.67 N m/kg, Play2Perfect's 20 N/kg and 2 N m/kg
-# for 1/60 s with the same impulse), and the actor's last 4 actions as input. The critic and the reward see the true state.
+# stale with 1 cm and 5 deg noise, pushes on a lifted tool, and the actor's last 4 actions as input. The critic and the reward
+# see the true state. Since 23 Dec the pushes are OpenAI's cube's (arXiv 1808.00177, C.2): a force of 1 N/kg per axis that
+# fades by 1% every 80 ms until the next one, which comes with a chance of 0.1-10% per 80 ms, no torque; before
+# Play2Perfect's: push_force 16.7, push_torque 1.67, push_decay 0, push_p_lo 0.0012, push_p_hi 0.12 (one step each).
 delay_act = 2
 delay_obs = 2
 delay_obj = 9
 noise_obj_pos = 0.01
 noise_obj_rot = 5.0
-push_force = 16.7
-push_torque = 1.67
+push_force = 1.0
+push_torque = 0.0
+push_decay = 0.99
+push_p_lo = 0.00025
+push_p_hi = 0.025
 act_hist = 4
+# Since 24 Dec the policy and the critic are told the tool's mass. By itself this adds a little performance; we use it in the
+# hope of optimizing a network that knows the weight and later does its own identification of it (estimates the weight from
+# what it feels, instead of being given it). With w_grip = 16 tools under 50 g are held with about 10 N instead of 16 N,
+# at the same goals (2 h on Clariden, runs lp_mass_w16_s0 / s1 against lp_base_s0, clariden/lastpush_nm.txt).
+obs_mass = true
 
 [learner]
 num_envs = 1024

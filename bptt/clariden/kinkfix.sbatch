@@ -20,14 +20,18 @@ if [ -n "$ARMS" ]; then
     "source $ENVF && export DK_FP64=0 && cd \$HP_CODE && CONFIG=${CFG:-configs/p2p_tools.toml} ARMS='$ARMS' TASK_OVERRIDE=' ' PREBUILD_SCENES=none RUN=$RUN bash $SNAP/nabla_runs.sh" < /dev/null 2>&1 | grep -v skybox
 fi
 echo "TRAIN_DONE $(date +%T)"
+# RATTLE_ALSO=NAME:task.a=1+task.b=2 scores each arm once more with those settings (rattle_NAME.json)
+ALSO=${RATTLE_ALSO:-}; ALSO_NAME=${ALSO%%:*}; ALSO_SET=""; [ -n "$ALSO" ] && ALSO_SET="--set $(sed 's/+/ --set /g' <<< "${ALSO#*:}")"
 srun --overlap --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "source $ENVF && export DK_FP64=0 XLA_PYTHON_CLIENT_PREALLOCATE=false && cd \$HP_CODE
   for line in \$(grep -v '^#' $CODE/bptt/$ARMS_FILE | awk '{print \$1 \":\" \$2}'); do g=\${line%%:*}; n=\${line##*:}
     (CUDA_VISIBLE_DEVICES=\$g python tools/rattle.py $RUN/\$n $RUN/\$n final --repeat ${RATTLE_REPEAT:-1} > $RUN/\$n/rattle.log 2>&1
-     [ -n \"${RATTLE_TRAINSTEP:-}\" ] && CUDA_VISIBLE_DEVICES=\$g python tools/rattle.py $RUN/\$n $RUN/\$n final_train_step --repeat ${RATTLE_REPEAT:-1} --set task.play_timestep=0 > $RUN/\$n/rattle_ts.log 2>&1) &
+     [ -n \"${RATTLE_TRAINSTEP:-}\" ] && CUDA_VISIBLE_DEVICES=\$g python tools/rattle.py $RUN/\$n $RUN/\$n final_train_step --repeat ${RATTLE_REPEAT:-1} --set task.play_timestep=0 > $RUN/\$n/rattle_ts.log 2>&1
+     [ -n \"$ALSO\" ] && CUDA_VISIBLE_DEVICES=\$g python tools/rattle.py $RUN/\$n $RUN/\$n $ALSO_NAME --repeat ${RATTLE_REPEAT:-1} $ALSO_SET > $RUN/\$n/rattle_also.log 2>&1) &
   done; wait" < /dev/null 2>&1 | grep -v skybox
 for n in $(grep -v '^#' $CODE/bptt/$ARMS_FILE | awk '{print $2}'); do
   echo "== $n $(grep -c '' $RUN/$n/log.jsonl 2>/dev/null) log lines"; grep -a RATTLE $RUN/$n/rattle.log | cut -c1-700 || tail -8 $RUN/$n/rattle.log
   [ -f $RUN/$n/rattle_ts.log ] && grep -a RATTLE $RUN/$n/rattle_ts.log | cut -c1-700
+  [ -n "$ALSO" ] && { grep -a RATTLE $RUN/$n/rattle_also.log | cut -c1-700 || tail -8 $RUN/$n/rattle_also.log; }
 done
 if [ -n "${RECORD:-}" ]; then
   srun --overlap --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "source $ENVF && export DK_FP64=0 XLA_PYTHON_CLIENT_PREALLOCATE=false && cd \$HP_CODE

@@ -1,0 +1,6 @@
+# 2 min check of task.obs_mass (22 Dec): the default (against onset1/o1_base_s0's first updates), the tool's mass as an input,
+# that with four times the grip cost, and the cost alone
+0 sm_base_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=0 bench 2
+1 sm_mass_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=0|task.obs_mass=true bench 2
+2 sm_mass_w16_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=0|task.obs_mass=true|task.w_grip=16 bench 2
+3 sm_w16_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=0|task.w_grip=16 bench 2
