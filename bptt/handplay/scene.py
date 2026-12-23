@@ -159,6 +159,27 @@ def add_socket(xml, lp, clear, depth, wall, at, mu, arm_table=False):
     return ET.tostring(root, encoding="unicode")
 
 
+def lively_solref(e, tc=0.012):
+    """MuJoCo direct solref string (-stiffness, -damping) for restitution e and contact duration tc (s)."""
+    z = -np.log(e) / np.hypot(np.pi, np.log(e))
+    w = np.pi / tc / np.sqrt(1.0 - z * z)
+    return f"{-w * w:.6g} {-2.0 * z * w:.6g}"
+
+
+def add_wall(xml, wall_x, e=0.75, tc=0.012, mu=0.6, arm_table=False):
+    """Add a vertical rebound wall whose front face lies at x = wall_x (priority 2 so wall-ball uses lively bounce
+    while hand-ball keeps the object's soft-onset contact)."""
+    root = ET.fromstring(xml)
+    wb = root.find("worldbody")
+    i = list(wb).index(next(g for g in wb.iter("geom") if g.get("name") == "table"))
+    sr = lively_solref(e, tc)
+    wb.insert(i + 1, ET.fromstring(
+        f'<geom name="wall" type="box" size="0.05 0.6 0.6" pos="{wall_x + 0.05:.6g} 0 0.6" '
+        f'friction="{mu} 0.005 0.0001" contype="0" conaffinity="{7 if arm_table else 3}" '
+        f'priority="2" solimp="0 0.99 0.003 0.5 2" solref="{sr}" rgba="0.35 0.45 0.6 0.6"/>'))
+    return ET.tostring(root, encoding="unicode")
+
+
 def obj_contact(spec):
     """The object geoms' contact attributes from "SOLIMP[;SOLREF[;SOLMIX]]" (HandplayConfig.obj_solimp, obj_solref and
     obj_solmix, joined by env.py): priority 1, so that every contact of the object takes them, the hand's and the
@@ -897,3 +918,80 @@ def palm_down():
     import mujoco
     m = mujoco.MjModel.from_xml_string(compose())
     return rest(m, layout(m))[1]
+
+
+def palm_up():
+    """Orientation of the palm site turned face up (rotated 180 deg about the fingers' x-axis)."""
+    return np.diag([1.0, -1.0, -1.0]) @ palm_down()
+
+
+def cup_fingers(m, L, cmd):
+    """Servo targets of the Sharpa hand for (finger MCP, finger PIP/DIP, thumb CMC, thumb MCP/IP), rad."""
+    u = np.zeros(m.nu, np.float64)
+    for i, n in enumerate(L["names"]):
+        if "thumb" in n:
+            u[i] = cmd[2] if n.endswith("CMC_FE") else cmd[3] if n.endswith(("MCP_FE", "IP")) else 0.0
+        elif n.endswith("MCP_FE"):
+            u[i] = cmd[0]
+        elif n.endswith(("PIP", "DIP")):
+            u[i] = cmd[1] * (1.0 if n.endswith("PIP") else 0.7)
+    return np.clip(u, m.actuator_ctrlrange[:, 0], m.actuator_ctrlrange[:, 1])
+
+
+def settle_cup(m, L, x=-0.05, z=0.30, half=0.0335):
+    """Find an open palm-up cup pose that stably holds a ball of radius `half` in MuJoCo C, plus a slightly more
+    open receiving pose for catching."""
+    import mujoco
+    q_up = pose0(m, L).astype(np.float64)
+    mat_up = palm_up()
+    a, ep, er = arm_home(m, L, q_up, np.array([x, 0.0, z]), mat_up)
+    assert ep < 2e-3 and er < 2e-2, f"no palm-up arm pose reaches ({x}, 0, {z}): {ep:.4f} m, {er:.4f} rad"
+    q_up[L["base_q"]] = a
+    base_set = set(L["base_act"].tolist())
+    # Ordered from most open to snuggest so we pick the cleanest open cup on the first hit
+    cands = [(0.3, 0.4, 0.7, 0.2), (0.4, 0.5, 0.8, 0.3), (0.4, 0.6, 0.9, 0.4),
+             (0.5, 0.6, 1.0, 0.4), (0.6, 0.7, 1.1, 0.4), (0.6, 0.8, 1.2, 0.4),
+             (0.8, 0.8, 1.3, 0.4)]
+    d = mujoco.MjData(m)
+    n_step = max(int(round(0.8 / m.opt.timestep)), 100)
+    chosen = None
+    for cmd in cands:
+        mujoco.mj_resetData(m, d)
+        d.qpos[:] = q_up
+        u = cup_fingers(m, L, cmd)
+        for i, n in enumerate(L["names"]):
+            j = int(m.actuator_trnid[i, 0])
+            if i not in base_set and not n.startswith("pad"):
+                d.qpos[m.jnt_qposadr[j]] = u[i]
+        u[L["base_act"]] = (L["read"] @ d.qpos)[L["base_act"]]
+        d.ctrl[:] = u
+        mujoco.mj_kinematics(m, d)
+        ps = d.site_xpos[L["palm_site"]].copy()
+        d.qpos[L["obj_q"]:L["obj_q"] + 7] = [ps[0], ps[1], ps[2] + half + 0.025, 1.0, 0.0, 0.0, 0.0]
+        mujoco.mj_step(m, d, n_step)
+        op = d.qpos[L["obj_q"]:L["obj_q"] + 3].copy()
+        pp = d.site_xpos[L["palm_site"]].copy()
+        pR = d.site_xmat[L["palm_site"]].reshape(3, 3).copy()
+        dist = float(np.linalg.norm(op - pp))
+        vel = float(np.linalg.norm(d.qvel[L["obj_v"]:L["obj_v"] + 3]))
+        if dist < 0.09 and vel < 0.03 and op[2] > half + 0.05:
+            chosen = dict(
+                q_cup=d.qpos.astype(np.float32), u_cup=u.astype(np.float32),
+                palm_p=pp.astype(np.float32), palm_R=pR.astype(np.float32),
+                ball_local=(pR.T @ (op - pp)).astype(np.float32),
+                palm_up_local=(pR.T @ np.array([0.0, 0.0, 1.0])).astype(np.float32),
+                cmd=list(cmd), dist=dist, home=dict(q=a.tolist(), pos_err=ep, rot_err=er),
+            )
+            break
+    assert chosen is not None, "settle_cup: no candidate finger cup held the ball stably"
+    # Slightly more open receiving cup for incoming catch starts
+    q_open = q_up.copy()
+    u_open = cup_fingers(m, L, (0.2, 0.25, 0.55, 0.1))
+    for i, n in enumerate(L["names"]):
+        j = int(m.actuator_trnid[i, 0])
+        if i not in base_set and not n.startswith("pad"):
+            q_open[m.jnt_qposadr[j]] = u_open[i]
+    u_open[L["base_act"]] = (L["read"] @ q_open)[L["base_act"]]
+    chosen["q_open"] = q_open.astype(np.float32)
+    chosen["u_open"] = u_open.astype(np.float32)
+    return chosen

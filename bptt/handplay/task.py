@@ -71,6 +71,10 @@ class HandplayConfig(BenchConfig):
                         bitwise=True)
     arm: str = opt("", "arm under the hand in place of the six-joint servo base", choices=("", "iiwa14"),
                    bitwise=True)
+    robot: str = opt("", "two-hand robot scene (g1: Unitree G1 upper body + dual Sharpa hands; '': single-arm/hand)",
+                     choices=("", "g1"), bitwise=True)
+    g1_mount_roll: float = opt(0.0, "robot=g1: hand roll about forearm at wrist mount, rad", bitwise=True)
+    g1_torso_col: bool = opt(False, "robot=g1: collide arms/hands against torso/pelvis", bitwise=True)
     hand: str = opt("shadow", "the hand: Menagerie's right Shadow hand, or Play2Perfect's left Sharpa hand",
                     choices=("shadow", "sharpa"), bitwise=True)
     arm_table: bool = opt(False, "the arm's links 3-7 touch the table (their collision spheres against the table "
@@ -233,8 +237,31 @@ class HandplayConfig(BenchConfig):
                      "once per p2p_cur_s of simulated time), shared by the batch. socket (needs shape=lpeg): insert the "
                      "L-peg into a socket of boxes on the table (scene.socket_boxes), in two stages: first the peg "
                      "socket_pre above its inserted pose, then, once every keypoint is within socket_pre_tol of that, "
-                     "the inserted pose itself; success as with no goals (tol, hold_steps) in the second stage",
-                     choices=("", "p2p", "socket"), bitwise=True)
+                     "the inserted pose itself; success as with no goals (tol, hold_steps) in the second stage. "
+                     "catch: catch an incoming ball in the upturned hand without touching the table. "
+                     "toss: toss a ball vertically from the upturned hand to target apex height and catch it back (chained). "
+                     "wall: throw a ball forward against a vertical rebound wall and catch the rebound (chained). "
+                     "juggle: (robot=g1) throw a ball from one hand to the other through the air and catch (chained)",
+                     choices=("", "p2p", "socket", "catch", "toss", "wall", "juggle"), bitwise=True)
+    cup_x: float = opt(-0.05, "goals in catch/toss/wall: palm-up home x position, m", bitwise=True)
+    cup_z: float = opt(0.30, "goals in catch/toss/wall: palm-up home z height above table, m", bitwise=True)
+    catch_xy: float = opt(0.09, "goals=catch: ball spawn horizontal offset range around palm, m", min=0.0, bitwise=True)
+    catch_z_lo: float = opt(0.25, "goals=catch: lowest ball spawn height above palm, m", min=0.05, bitwise=True)
+    catch_z_hi: float = opt(0.55, "goals=catch: highest ball spawn height above palm, m", min=0.05, bitwise=True)
+    catch_vz_lo: float = opt(-2.2, "goals=catch: fastest initial downward ball velocity, m/s", bitwise=True)
+    catch_vz_hi: float = opt(-0.4, "goals=catch: slowest initial downward ball velocity, m/s", bitwise=True)
+    catch_vxy: float = opt(0.25, "goals=catch: max horizontal initial ball velocity, m/s", min=0.0, bitwise=True)
+    toss_h_lo: float = opt(0.18, "goals=toss: minimum target apex height above release, m", min=0.05, bitwise=True)
+    toss_h_hi: float = opt(0.35, "goals=toss: maximum target apex height above release, m", min=0.05, bitwise=True)
+    wall_x: float = opt(0.30, "goals=wall: x coordinate of the vertical rebound wall front face, m", bitwise=True)
+    wall_e: float = opt(0.75, "goals=wall: restitution of ball-wall bounce", min=0.1, max=0.98, bitwise=True)
+    wall_tc: float = opt(0.012, "goals=wall: contact time constant of ball-wall bounce, s", min=0.004, bitwise=True)
+    wall_reach_max: float = opt(0.12, "goals=wall: max forward palm travel during throw (anti-carry), m", min=0.02, bitwise=True)
+    w_launch: float = opt(2.0, "goals in toss/wall: launch & flight shaping weight", min=0.0, bitwise=True)
+    w_catch: float = opt(15.0, "goals in catch/toss/wall: one-time catch/cycle completion bonus", min=0.0, bitwise=True)
+    w_calm: float = opt(2.0, "goals in catch/toss/wall: low-speed cushioning reward inside cup", min=0.0, bitwise=True)
+    w_up: float = opt(0.5, "goals in catch/toss/wall: palm-up orientation alignment weight", min=0.0, bitwise=True)
+    w_wrap: float = opt(1.0, "goals in catch/toss/wall: fingertip wrap reward when ball enters cup", min=0.0, bitwise=True)
     socket_clear: float = opt(0.005, "goals=socket: the hole's clearance on every side of the peg, m", min=0.0, bitwise=True)
     socket_depth: float = opt(0.025, "goals=socket: the socket's height on the table (the insertion depth), m", min=1e-3,
                               bitwise=True)
@@ -816,11 +843,18 @@ class HandplayTask(BenchTask):
     dr_terms = ()
     _task = None
 
+    def _make_spec(self, c):
+        if c.robot == "g1":
+            from .g1throw import G1Throw
+            return G1Throw(c)
+        from .env import HandPlay
+        return HandPlay(c)
+
     def make_task(self):
         if self._task is None:
-            from .env import HandPlay, HandTask
+            from .env import HandTask
             c = self.cfg
-            self._task = HandTask(HandPlay(c), integrator=c.integrator or None, refine=c.refine or None,
+            self._task = HandTask(self._make_spec(c), integrator=c.integrator or None, refine=c.refine or None,
                                   iterations=c.iterations or None)
         return self._task
 
@@ -846,9 +880,9 @@ class HandplayTask(BenchTask):
 
     def make_env(self, lib=None, eval_mode=False):
         if eval_mode and self.cfg.play_timestep > 0:      # task.play_timestep: the playing environment's own step
-            from .env import HandPlay, HandTask
+            from .env import HandTask
             c = dataclasses.replace(self.cfg, timestep=self.cfg.play_timestep)
-            return HandEnv(HandTask(HandPlay(c), integrator=c.integrator or None, refine=c.refine or None,
+            return HandEnv(HandTask(self._make_spec(c), integrator=c.integrator or None, refine=c.refine or None,
                                     iterations=c.iterations or None), c)
         return HandEnv(self.make_task(), self.cfg)
 
@@ -904,7 +938,10 @@ def summary(m, pool=None):
                if "oid" in m and pool is None else {}),
             **(_pool_rows(m, pool) if pool is not None else {}),
             "kp_err_cm_median": 100 * float(np.median(m["kp_end"])),
-            **(_socket_rows(m) if "stage" in m else {})}
+            **(_socket_rows(m) if "stage" in m else {}),
+            **({"catches": f(m["ball_goals"]), "table_drop": f(m["dropped_table"]),
+                "max_apex_cm": 100.0 * f(m["best_apex"]), "wall_hits": f(m["wall_hits"])}
+               if "ball_goals" in m else {})}
 
 
 def _socket_rows(m):
@@ -939,14 +976,14 @@ FORCE_BIN, FORCE_NBIN = 0.25, 1200                 # the evaluators' contact-for
 
 
 def _hand_tool_pairs(tk):
-    """(npair + 1,) 1 for the contact pairs between the object and the hand (the palm body and every body below it),
-    0 for the rest and the empty slot; None when the model has no left_hand_C_MC body (no force statistics)."""
+    """(npair + 1,) 1 for the contact pairs between the object and the hand(s) (each palm body and every body below it),
+    0 for the rest and the empty slot; None when the model has no matching hand root body (no force statistics)."""
     from nablaengine.envs.dmc import _pair_bodies
     m = tk.original
     names = [m.body(i).name for i in range(m.nbody)]
-    if "left_hand_C_MC" not in names:
+    hand = {names.index(r) for r in tk.spec.hand_roots() if r in names}
+    if not hand:
         return None
-    hand = {names.index("left_hand_C_MC")}
     for b in range(m.nbody):                           # bodies come after their parents
         if int(m.body_parentid[b]) in hand:
             hand.add(b)
@@ -1044,7 +1081,10 @@ class EngineEvaluator:
             return dict(succ=a["succ"], lifted=a["lifted"], regrasp=a["regrasp"], kp_end=kp, pos_end=pos, rot_end=rot,
                         z_end=sp.obj_pose(tk, F)[0][:, 2], z_lift=a["rest_z"] + 0.03, ret=ret,
                         alive=alive.astype(jnp.float32), tips_mean=tips / env.time_limit, force_hist=hist,
-                        **({"oid": a["oid"]} if "oid" in a else {}), **({"stage": a["stage"]} if "stage" in a else {}))
+                        **({"oid": a["oid"]} if "oid" in a else {}), **({"stage": a["stage"]} if "stage" in a else {}),
+                        **({"ball_goals": a["goals"], "dropped_table": a["dropped_table"],
+                            "best_apex": a["best_apex"], "wall_hits": a["wall_hits"]}
+                           if "dropped_table" in a else {}))
         self.fn = run
 
     def evaluate(self, actor):

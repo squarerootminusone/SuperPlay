@@ -2,3 +2,5 @@ results/
 *.pth
 .DS_Store
 __pycache__/
+
+videos/
