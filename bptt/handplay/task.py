@@ -483,6 +483,10 @@ class HandplayConfig(BenchConfig):
                                    "and push_p_hi, drawn at reset; force and torque fire independently (Play2Perfect: "
                                    "0.001 to 0.1 per 1/60 s step, i.e. 0.0012 to 0.12 per 20 ms)", min=1e-6, bitwise=True)
     push_p_hi: float = opt(0.12, "pushes: see push_p_lo", min=1e-6, bitwise=True)
+    push_decay: float = opt(0.0, "> 0: a push lasts, fading to this share every 80 ms, until the next one replaces it (OpenAI's "
+                                 "cube, arXiv 1808.00177: 0.99, with push_force 1, no torque and a chance of 0.001 to 0.1 per "
+                                 "80 ms, i.e. 0.00025 to 0.025 per 20 ms); 0: a push lasts one control step (Play2Perfect)",
+                            min=0.0, max=1.0, bitwise=True)
     noise_obj_rot: float = opt(0.0, "the object rotation in the policy's observation: turned about a random axis by an angle "
                                     "uniform within +- this, degrees, new at every step (Play2Perfect: 5)", min=0.0, bitwise=True)
     act_hist: int = opt(0, "> 0: the actor's input also holds its last this many actions as sent, newest first, before "

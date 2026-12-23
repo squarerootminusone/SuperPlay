@@ -4,7 +4,10 @@ from hand and table, at rest; one control step later its velocity change must be
 the body's), the pushes must fire with the
 worlds' chances, none may fire with the tool at rest on the table, and an action gradient through a pushed step must be
 finite.
-  python tools/pushcheck.py configs/p2p_tools.toml --set task.push_force=16.7 task.push_torque=1.67"""
+With task.push_decay also: over 100 environment steps the stored push must equal the same recursion in numpy (a new draw
+where one fires, else the last one faded), at the config's own chances, and push() must apply it times the mass.
+  python tools/pushcheck.py configs/p2p_tools.toml
+  python tools/pushcheck.py configs/p2p_tools.toml --set task.push_force=16.7 task.push_torque=1.67 task.push_decay=0"""
 import argparse
 import dataclasses
 import json
@@ -26,6 +29,7 @@ def main():
     from nablapo.tasks import registry
     jax_setup()
     cfg = resolve(a.config, ["task.push_p_lo=0.2", "task.push_p_hi=0.8", *a.set]).config.task
+    own = resolve(a.config, a.set).config.task                                                 # the config's own chances
     env = registry.get(cfg.family)(cfg).build({"batch_sizes": (N,)}).env
     tk = env.task
     L = tk.spec.consts(tk)["L"]
@@ -103,6 +107,23 @@ def main():
     out["lin_rel_err_median_torque"] = round(float(np.median(err_v[ft])), 4) if ft.any() else None
     ok = (abs(out["fired_force"] - p.mean()) < 0.1 and out["lin_rel_err_max_no_torque"] < 0.02 and out["at_rest_pushes"] == 0
           and out["grad_finite"] and abs(out["force_per_kg_std"] / cfg.push_force - 1) < 0.1)
+    if cfg.push_decay > 0:
+        lo, hi = np.log(own.push_p_lo), np.log(own.push_p_hi)
+        chance = jnp.exp(jnp.asarray(np.random.default_rng(0).uniform(lo, hi, N), jnp.float32))
+        s = up._replace(ts=up.ts._replace(aux={**up.ts.aux, "push_p": chance}))
+        step, w, err, fired, d = jax.jit(env.batch_step), np.zeros((N, 6)), 0.0, 0, cfg.push_decay ** (cfg.control_dt / 0.08)
+        for _ in range(100):
+            ff, ft, nf, nt = (np.asarray(x, np.float64) for x in tk.push_draws(s.ts.aux, s.ts.t))
+            w = np.concatenate([np.where(ff[:, None] > 0, cfg.push_force * nf, w[:, :3] * d),
+                                np.where(ft[:, None] > 0, cfg.push_torque * nt, w[:, 3:] * d)], -1)
+            held = s.ts._replace(aux={**s.ts.aux, "plift": jnp.ones(N), "tipc": jnp.ones((N, 5))})
+            got = np.concatenate([np.asarray(x) for x in tk.push(held, jnp.asarray(inert[:, 0]))], -1) / m
+            s = step(s, u)
+            err = max(err, float(np.abs(got - w).max()), float(np.abs(np.asarray(s.ts.aux["push_w"]) - w).max()))
+            fired += int(ff.sum())
+        want = float(np.asarray(chance).sum() * 100)
+        out.update(last_err=err, last_fired=fired, last_expected=round(want, 1), last_mean_norm=round(float(np.linalg.norm(w[:, :3], axis=-1).mean()), 3))
+        ok = ok and err < 1e-3 and abs(fired - want) < 4 * want ** 0.5
     print(json.dumps({"check": "push", "pass": bool(ok), **out}))
 
 

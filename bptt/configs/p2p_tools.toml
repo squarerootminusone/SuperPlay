@@ -116,15 +116,20 @@ w_bonus = 0.0  # since 19 Dec; before 1.5 (within about 2 cm)
 w_near = 30.0
 # Play2Perfect's realism for the policy, the default since 19 Dec (before: p2p_tools_noisy.toml; the old clean default is
 # p2p_tools_clean.toml): delays of 0-2 control steps on the action and on the observation, the object pose up to 9 steps
-# stale with 1 cm and 5 deg noise, pushes on a lifted tool (16.7 N/kg and 1.67 N m/kg, Play2Perfect's 20 N/kg and 2 N m/kg
-# for 1/60 s with the same impulse), and the actor's last 4 actions as input. The critic and the reward see the true state.
+# stale with 1 cm and 5 deg noise, pushes on a lifted tool, and the actor's last 4 actions as input. The critic and the reward
+# see the true state. Since 23 Dec the pushes are OpenAI's cube's (arXiv 1808.00177, C.2): a force of 1 N/kg per axis that
+# fades by 1% every 80 ms until the next one, which comes with a chance of 0.1-10% per 80 ms, no torque; before
+# Play2Perfect's: push_force 16.7, push_torque 1.67, push_decay 0, push_p_lo 0.0012, push_p_hi 0.12 (one step each).
 delay_act = 2
 delay_obs = 2
 delay_obj = 9
 noise_obj_pos = 0.01
 noise_obj_rot = 5.0
-push_force = 16.7
-push_torque = 1.67
+push_force = 1.0
+push_torque = 0.0
+push_decay = 0.99
+push_p_lo = 0.00025
+push_p_hi = 0.025
 act_hist = 4
 
 [learner]

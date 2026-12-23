@@ -181,6 +181,8 @@ class HandPlay(Spec):
             mx = {"obj_handle": b["box"], "obj_hcyl": (b["cyl"] or (0, 0)) + (0.0,), "obj_head": b["head"]}
             pm = {"obj_handle": 0.0, "obj_hcyl": 0.0, "obj_head": b["head_x"]}
             push = self.cfg.push_force > 0 or self.cfg.push_torque > 0
+            assert not (self.cfg.push_decay > 0 and (self.cfg.push_force > 5 or self.cfg.push_torque > 0.5)), \
+                "task.push_decay > 0 with a one-step push's size (Play2Perfect's 16.7 N/kg, 1.67 N m/kg): set task.push_decay=0"
             return PhysicsParams(("object_size", "body_inertial") + (("xfrc",) if push else ()), size_geom=self.p2p_g,
                                  object_size_max=tuple(tuple(mx[g][:3]) for g in self.p2p_g),
                                  object_pos_max=tuple(pm[g] for g in self.p2p_g), inertial_bodies=("obj",),
@@ -560,6 +562,8 @@ class HandPlay(Spec):
             if cfg.push_force > 0 or cfg.push_torque > 0:   # each world's chance of a push per step (task.push_p_*)
                 lo, hi = math.log(cfg.push_p_lo), math.log(cfg.push_p_hi)
                 extra = {**extra, "push_p": jnp.exp(rnd.uniform((B,), lo, hi)), "plift": zero}
+                if cfg.push_decay > 0:                 # the lasting push of the last step, force and torque per kg
+                    extra = {**extra, "push_w": jnp.zeros((B, 6), F32)}
             if cfg.reward == "p2p":                    # the records of _p2p_records; -1: the next step's own distances
                 extra = {**extra, "rec_lift": zero, "rec_kp": zero - 1.0, "rec_tip": jnp.full((B, 5), -1.0, F32)}
         if cfg.goals == "socket":                      # first stage: the peg upright socket_pre above the socket
@@ -903,6 +907,7 @@ class HandPlay(Spec):
                 "succ": jnp.maximum(a["succ"], hit.astype(F32)),
                 "lifted": jnp.maximum(a["lifted"], (z > a["rest_z"] + 0.03).astype(F32)),
                 **({"plift": jnp.maximum(a["plift"], (z > a["rest_z"] + 0.15).astype(F32))} if "plift" in a else {}),
+                **({"push_w": env.lasting_push(a, s2.t - 1)} if "push_w" in a else {}),   # what the step to s2 used
                 "regrasp": a["regrasp"] + up * jnp.sum(jnp.maximum(tipc - a["tipc"], 0.0), -1)}
 
     def _palm_quat(self, c, R):
@@ -1406,23 +1411,41 @@ class HandTask(EngineTask):
         aux["push_p"], drawn from the world's seed and the step, so a stored state always gets the same; only once the
         tool has been lifted: a latch, set once its centre is 15 cm above its rest height, until the episode ends
         (Play2Perfect's lift latch at 15 cm, from the previous step), and only while a fingertip touches the tool (its
-        contact in the previous step's last substep; Play2Perfect also pushes a dropped tool lying on the table)."""
+        contact in the previous step's last substep; Play2Perfect also pushes a dropped tool lying on the table).
+        With task.push_decay the push lasts: lasting_push, under the same two conditions."""
         cfg = self.spec.cfg
         a = state.aux
+        on = jax.lax.stop_gradient(a["plift"]) > 0.5
+        on = on & (jax.lax.stop_gradient(a["tipc"]).sum(-1) > 0)   # and a fingertip touches it: no pushes on a dropped tool
+        m = jax.lax.stop_gradient(mass)[:, None]
+        if cfg.push_decay > 0:
+            w = jnp.where(on[:, None], m * self.lasting_push(a, state.t), 0.0)
+            return w[:, :3], w[:, 3:]
+        ff, ft, nf, nt = self.push_draws(a, state.t)
+        f = jnp.where((on & ff)[:, None], cfg.push_force * m * nf, 0.0)
+        t = jnp.where((on & ft)[:, None], cfg.push_torque * m * nt, 0.0)
+        return f, t
 
+    def push_draws(self, a, t):
+        """Whether a force and a torque fire at step t in each world, and their normal draws (B, 3) each."""
         def draw(seed, t):
             k = jax.random.split(jax.random.fold_in(jax.random.fold_in(jax.random.PRNGKey(31), seed.astype(jnp.int32).astype(jnp.uint32)),
                                                     t.astype(jnp.uint32)), 4)
             return (jax.random.uniform(k[0], ()), jax.random.uniform(k[1], ()),
                     jax.random.normal(k[2], (3,), F32), jax.random.normal(k[3], (3,), F32))
-        uf, ut, nf, nt = jax.vmap(draw)(jax.lax.stop_gradient(a["gseed"]), state.t)
-        on = jax.lax.stop_gradient(a["plift"]) > 0.5
-        on = on & (jax.lax.stop_gradient(a["tipc"]).sum(-1) > 0)   # and a fingertip touches it: no pushes on a dropped tool
-        m = jax.lax.stop_gradient(mass)[:, None]
+        uf, ut, nf, nt = jax.vmap(draw)(jax.lax.stop_gradient(a["gseed"]), t)
         p = jax.lax.stop_gradient(a["push_p"])
-        f = jnp.where((on & (uf < p))[:, None], cfg.push_force * m * nf, 0.0)
-        t = jnp.where((on & (ut < p))[:, None], cfg.push_torque * m * nt, 0.0)
-        return f, t
+        return uf < p, ut < p, nf, nt
+
+    def lasting_push(self, a, t):
+        """(B, 6) force and torque per kg in step t (task.push_decay, OpenAI's cube, arXiv 1808.00177 C.2): a new draw where
+        one fires, else that of the step before (aux["push_w"]) faded by push_decay per 80 ms. It runs from the episode's
+        start, also while push() applies nothing."""
+        cfg = self.spec.cfg
+        ff, ft, nf, nt = self.push_draws(a, t)
+        old = jax.lax.stop_gradient(a["push_w"]) * cfg.push_decay ** (cfg.control_dt / 0.08)
+        return jnp.concatenate([jnp.where(ff[:, None], cfg.push_force * nf, old[:, :3]),
+                                jnp.where(ft[:, None], cfg.push_torque * nt, old[:, 3:])], -1)
 
     def physics(self, qpos, qvel, warm, ctrl, substeps, contacts=False, com=None):
         """As the engine Task's, with the per-world input row com (None: the Task's own, zeros)."""
