@@ -25,7 +25,10 @@
 # Since the night of 17 Dec: the goal, bonus and far terms measure the tool on 12 keypoints on two spheres around it (radius
 # half the handle's length, and half that; reward_kp = "sphere12"); the goal test, near payment and observations keep
 # Play2Perfect's keypoint box. 1 h on Clariden, 2 seeds: 20.8 and 21.9 goals per episode against 17.7 and 17.0 with the box.
-# Engine since 20 Dec (Paul): bptt/clariden/env-m18d.sh = env-m18.sh (m18 bbb7741, the 18 Dec engine) + DK_DEFER_BOX=1,
+# Engine since 21 Dec (Paul): bptt/clariden/env-m26.sh, NablaEngine m26 (15a5ef7) with env-m25d.sh's switches plus the
+# smaller forward contact code (DK_CONTACT_ROLL=3, DK_RF_DIV_OOL=1): bitwise equal to env-m18d.sh on this config (hand_pad
+# 0.002), ~2% faster per update. task.cone=elliptic needs m28 (env-m28d.sh: the fix with DK_CY_POOL=1). Before: env-m25d.sh (21 Dec), NablaEngine m25 (e0de80a) with env-m18d.sh's switches; m20
+# allows task.cone=elliptic with the per-world tools. Since 20 Dec: env-m18d.sh = env-m18.sh (m18 bbb7741) + DK_DEFER_BOX=1,
 # contacts in a fixed order and the hand's box pairs in the batched collision kernel: 12% faster per update, not bitwise
 # equal to env-m18.sh (row order). Reference runs: 1 h, seeds 0 and 1, this config and p2p_tools_clean.toml's settings.
 # Since 18 Dec (Paul): arm targets move at up to 0.5 rad/s on every joint (d_arm 0.01; before the fitted arm_d above).
@@ -42,8 +45,9 @@ techniques = []
 # Since 18 Dec the hand does not pass through itself: 93 frictionless hand-hand pairs (task.self_pairs=env: shapes that
 # enclose each link's visible mesh for the thumb and palm, slab boxes for side-by-side fingers, trimmed shapes for the
 # links that sit within 1-2 mm in the open hand; all in sharpa_left_hand.xml). The hand touches the object and the table
-# by those enclosing shapes padded 2 mm (task.hand_shapes=enclose, task.hand_pad), so a soft contact's give under load
-# stays outside the visible mesh, and never starts inside the object (task.reset_clear). 1 h validation (Clariden, 60 min
+# by those enclosing shapes (task.hand_shapes=enclose) and never starts inside the object (task.reset_clear). Until 20 Dec
+# they were padded 2 mm (task.hand_pad=0.002) to keep a soft contact's give under load outside the visible mesh; removed
+# (Paul, 20 Dec): held tools sank only ~1 mm into the pad, so they showed resting on a shell ~1 mm outside the fingers. 1 h validation (Clariden, 60 min
 # of training, 20 recorded episodes, 3 seeds): frames with self-overlap above 0.5 mm 50% -> 0.0% (deepest 1.1-1.9 mm),
 # the hand's mesh more than 0.5 mm into the object or table 49% -> 0.16-0.17% (mean 0.0025 mm), goals 17.5-21.6,
 # updates 0.163 -> 0.19 s; the engine matches MuJoCo C in float64 (one step, p99 7e-15 m).
@@ -52,7 +56,6 @@ family = "handplay"
 self_pairs = "env"
 hand_shapes = "enclose"
 reset_clear = 0.002
-hand_pad = 0.002
 env = "cube"
 squash = "clip"
 clamp_grad = "ste"
@@ -76,6 +79,12 @@ timestep = 0.006666666666666667
 # 1.7x per update and gave 8-16% fewer goals at 60 min (2 seeds), so training keeps 6.67 ms.
 play_timestep = 0.0033333333333333335
 cone = "pyramidal"
+# Since 21 Dec (Paul): impratio 3 (before: the hand MJCF's 10, which MuJoCo advises against with pyramidal cones). Round 6
+# (Clariden, noisy, seed 0, 2 h, 1,024 worlds): in-training eval (at the 6.67 ms training step) 23.1 goals (share 0.90)
+# against 18.7 / 20.5 (0.86 / 0.89) at impratio 10; at test time (the 3.33 ms play step, tools/rattle.py) 13.6 against
+# 12.0 / 12.7 goals, grip median 19.7 N, force jump p95 9.9 N against 14 N (18.6 against 28.6 N at 6.67 ms)
+# (kinkfix6/kf7_pyr_i3_s0 against kf6_base_noisy_s0/s1); impratio 5 and elliptic 3 / 5 similar goals.
+impratio = 3.0
 goal_angle_min = 0
 goal_angle_max = 180
 objects = "p2p"
@@ -90,7 +99,7 @@ arm_damping_joints = 4
 arm_torque = "real"
 w_vel_arm = 0.03
 w_vel_hand = 0.003
-w_grip = 4.0  # since 19 Dec: finger effort cost (mean of (kp x target error / force limit)^2 over the finger servos); before 0
+w_grip = 16.0  # finger effort cost (mean of (kp x target error / force limit)^2 over the finger servos); 4 from 19 to 23 Dec, before 0
 grip_ramp = "3,12"  # since 19 Dec: w_grip brought in as the goals per finished episode rise from 3 to 12; before from the start
 quat_sign = "continuous"
 value_grad = 0.2
@@ -107,16 +116,26 @@ w_bonus = 0.0  # since 19 Dec; before 1.5 (within about 2 cm)
 w_near = 30.0
 # Play2Perfect's realism for the policy, the default since 19 Dec (before: p2p_tools_noisy.toml; the old clean default is
 # p2p_tools_clean.toml): delays of 0-2 control steps on the action and on the observation, the object pose up to 9 steps
-# stale with 1 cm and 5 deg noise, pushes on a lifted tool (16.7 N/kg and 1.67 N m/kg, Play2Perfect's 20 N/kg and 2 N m/kg
-# for 1/60 s with the same impulse), and the actor's last 4 actions as input. The critic and the reward see the true state.
+# stale with 1 cm and 5 deg noise, pushes on a lifted tool, and the actor's last 4 actions as input. The critic and the reward
+# see the true state. Since 23 Dec the pushes are OpenAI's cube's (arXiv 1808.00177, C.2): a force of 1 N/kg per axis that
+# fades by 1% every 80 ms until the next one, which comes with a chance of 0.1-10% per 80 ms, no torque; before
+# Play2Perfect's: push_force 16.7, push_torque 1.67, push_decay 0, push_p_lo 0.0012, push_p_hi 0.12 (one step each).
 delay_act = 2
 delay_obs = 2
 delay_obj = 9
 noise_obj_pos = 0.01
 noise_obj_rot = 5.0
-push_force = 16.7
-push_torque = 1.67
+push_force = 1.0
+push_torque = 0.0
+push_decay = 0.99
+push_p_lo = 0.00025
+push_p_hi = 0.025
 act_hist = 4
+# Since 24 Dec the policy and the critic are told the tool's mass. By itself this adds a little performance; we use it in the
+# hope of optimizing a network that knows the weight and later does its own identification of it (estimates the weight from
+# what it feels, instead of being given it). With w_grip = 16 tools under 50 g are held with about 10 N instead of 16 N,
+# at the same goals (2 h on Clariden, runs lp_mass_w16_s0 / s1 against lp_base_s0, clariden/lastpush_nm.txt).
+obs_mass = true
 
 [learner]
 num_envs = 1024

@@ -123,7 +123,7 @@ class HandPlay(Spec):
         if cfg.objects == "p2p":
             from handplay import p2p_objects
             assert not cfg.sizes and not cfg.obj_first, "task.objects: not with task.sizes or obj_first"
-            assert cfg.cone == "pyramidal", "task.objects: the engine's per-world parameters need task.cone=pyramidal"
+            # task.cone=elliptic: per-world parameters with the elliptic cone need NablaEngine m20 or later (older builds refuse)
             assert cfg.inertia == "body", "task.objects: each world's inertia through body_inertial (task.inertia=body)"
             assert cfg.invweight in ("per_world", "per_world_mass"), (
                 "task.objects=p2p: task.invweight=per_world (or per_world_mass); with 'model' every world's contact "
@@ -140,7 +140,6 @@ class HandPlay(Spec):
             box = dict(half=cfg.half, shape="p2p", p2p=self.p2p_b)
         if self.sizes is not None:
             assert cfg.shape == "box" and not cfg.obj_first, "task.sizes: boxes only, not with the world model"
-            assert cfg.cone == "pyramidal", "task.sizes: the engine's per-world parameters need task.cone=pyramidal"
             # the scene's box: a cube (its inertial frame is then the body frame) of the largest half extent, or
             # with inertia=fixed of half cfg.half, whose inertia every world then has
             box = dict(half=float(cfg.half if cfg.inertia == "fixed" else self.sizes.max()), shape="box")
@@ -182,6 +181,8 @@ class HandPlay(Spec):
             mx = {"obj_handle": b["box"], "obj_hcyl": (b["cyl"] or (0, 0)) + (0.0,), "obj_head": b["head"]}
             pm = {"obj_handle": 0.0, "obj_hcyl": 0.0, "obj_head": b["head_x"]}
             push = self.cfg.push_force > 0 or self.cfg.push_torque > 0
+            assert not (self.cfg.push_decay > 0 and (self.cfg.push_force > 5 or self.cfg.push_torque > 0.5)), \
+                "task.push_decay > 0 with a one-step push's size (Play2Perfect's 16.7 N/kg, 1.67 N m/kg): set task.push_decay=0"
             return PhysicsParams(("object_size", "body_inertial") + (("xfrc",) if push else ()), size_geom=self.p2p_g,
                                  object_size_max=tuple(tuple(mx[g][:3]) for g in self.p2p_g),
                                  object_pos_max=tuple(pm[g] for g in self.p2p_g), inertial_bodies=("obj",),
@@ -569,6 +570,8 @@ class HandPlay(Spec):
             if cfg.push_force > 0 or cfg.push_torque > 0:   # each world's chance of a push per step (task.push_p_*)
                 lo, hi = math.log(cfg.push_p_lo), math.log(cfg.push_p_hi)
                 extra = {**extra, "push_p": jnp.exp(rnd.uniform((B,), lo, hi)), "plift": zero}
+                if cfg.push_decay > 0:                 # the lasting push of the last step, force and torque per kg
+                    extra = {**extra, "push_w": jnp.zeros((B, 6), F32)}
             if cfg.reward == "p2p":                    # the records of _p2p_records; -1: the next step's own distances
                 extra = {**extra, "rec_lift": zero, "rec_kp": zero - 1.0, "rec_tip": jnp.full((B, 5), -1.0, F32)}
         if cfg.goals == "socket":                      # first stage: the peg upright socket_pre above the socket
@@ -576,7 +579,7 @@ class HandPlay(Spec):
             Rg = jnp.broadcast_to(jnp.eye(3, dtype=F32), (B, 3, 3))
             ang = zero
             extra = {**extra, "stage": zero}
-        if cfg.w_band > 0:                             # the hand-tool normal force of the last step, N (w_band)
+        if cfg.w_band > 0 or cfg.grip_r0 > 0:          # the hand-tool normal force of the last step, N (w_band, grip_r0)
             extra = {**extra, "hforce": zero}
         if cfg.w_slip > 0 or cfg.grip_ctrl > 0:        # the tool's keypoints in the palm's frame, last step (w_slip)
             extra = {**extra, "slip_rel": jnp.zeros((B, 12), F32), "slip_ok": zero}
@@ -608,6 +611,20 @@ class HandPlay(Spec):
         if not c["fabs"].any():
             return jnp.mean(action ** 2, -1)
         return jnp.sum(jnp.where(jnp.asarray(c["fabs"]), 0.0, action ** 2), -1) / action.shape[-1]
+
+    def _grip_gate(self, c, s, s2, op, rest):
+        """(B,) task.grip_r0's weight on the effort cost, no gradient: clip(ln(F / (grip_r0 x need)), 0, 3) times a gate
+        rising from 1.5 to 2.5 cm of lift; F the hand-tool normal force at the step's last substep, need = tool mass x
+        |tool acceleration over the step + gravity| / grip_mu."""
+        cfg, sg = self.cfg, jax.lax.stop_gradient
+        assert c["pool"] is not None, "task.grip_r0: needs the object pool (per-world masses)"
+        m_obj = jnp.asarray(c["pool"]["inert"])[sg(s2.aux["oid"]).astype(jnp.int32), 0]
+        ov = c["L"]["obj_v"]
+        acc = (s2.qvel[:, ov:ov + 3] - s.qvel[:, ov:ov + 3]) / cfg.control_dt
+        need = m_obj * jnp.linalg.norm(acc + jnp.asarray([0.0, 0.0, 9.81], jnp.float32), axis=-1) / cfg.grip_mu
+        ratio = s2.aux["hforce"] / jnp.maximum(cfg.grip_r0 * need, 1e-3)
+        up = jnp.clip((op[:, 2] - rest - 0.015) / 0.01, 0.0, 1.0)
+        return sg(up * jnp.clip(jnp.log(jnp.maximum(ratio, 1e-6)), 0.0, 3.0))
 
     def _grip_effort(self, env, c, s2):
         """Mean over the finger actuators of (kp (target - angle) / force limit)^2: how hard the finger servos push."""
@@ -921,6 +938,7 @@ class HandPlay(Spec):
                 "succ": jnp.maximum(a["succ"], hit.astype(F32)),
                 "lifted": jnp.maximum(a["lifted"], (z > a["rest_z"] + 0.03).astype(F32)),
                 **({"plift": jnp.maximum(a["plift"], (z > a["rest_z"] + 0.15).astype(F32))} if "plift" in a else {}),
+                **({"push_w": env.lasting_push(a, s2.t - 1)} if "push_w" in a else {}),   # what the step to s2 used
                 "regrasp": a["regrasp"] + up * jnp.sum(jnp.maximum(tipc - a["tipc"], 0.0), -1)}
 
     def _palm_quat(self, c, R):
@@ -985,6 +1003,8 @@ class HandPlay(Spec):
                  "object_scales": size["obj_scale"], **vel}
             if self.cfg.obs_effort:                    # each finger servo's push over its limit
                 d = {**d, "servo_effort": self._finger_load(env, c, s)}
+            if self.cfg.obs_mass:                      # the tool's mass, as log(m / 100 g)
+                d = {**d, "object_mass": jnp.log(jnp.asarray(c["pool"]["inert"])[oid, :1] / 0.1)}
             if self.cfg.obs_barrier:  # each piece once, then a plain join
                 d = dict(zip(d, jax.lax.optimization_barrier(tuple(d.values()))))
             return d
@@ -1122,7 +1142,10 @@ class HandPlay(Spec):
                 assert cfg.goals == "p2p", "task.grip_ramp: needs goals=p2p (its goals-per-episode mean)"
                 g0, g1 = (float(x) for x in cfg.grip_ramp.split(","))
                 wg = wg * jnp.clip((jax.lax.stop_gradient(s2.aux["gema"]) - g0) / (g1 - g0), 0.0, 1.0)
-            terms["grip"] = -wg * self._grip_effort(env, c, s2)
+            eff = self._grip_effort(env, c, s2)
+            if cfg.grip_r0 > 0:                        # only the grip beyond grip_r0 x what the carry needs, while up
+                eff = eff * self._grip_gate(c, s, s2, op, rest)
+            terms["grip"] = -wg * eff
         if cfg.w_band > 0:                            # the hand-tool force against the band around what the carry needs
             pool = c["pool"]
             assert pool is not None, "task.w_band: needs the object pool (per-world masses)"
@@ -1428,23 +1451,41 @@ class HandTask(EngineTask):
         aux["push_p"], drawn from the world's seed and the step, so a stored state always gets the same; only once the
         tool has been lifted: a latch, set once its centre is 15 cm above its rest height, until the episode ends
         (Play2Perfect's lift latch at 15 cm, from the previous step), and only while a fingertip touches the tool (its
-        contact in the previous step's last substep; Play2Perfect also pushes a dropped tool lying on the table)."""
+        contact in the previous step's last substep; Play2Perfect also pushes a dropped tool lying on the table).
+        With task.push_decay the push lasts: lasting_push, under the same two conditions."""
         cfg = self.spec.cfg
         a = state.aux
+        on = jax.lax.stop_gradient(a["plift"]) > 0.5
+        on = on & (jax.lax.stop_gradient(a["tipc"]).sum(-1) > 0)   # and a fingertip touches it: no pushes on a dropped tool
+        m = jax.lax.stop_gradient(mass)[:, None]
+        if cfg.push_decay > 0:
+            w = jnp.where(on[:, None], m * self.lasting_push(a, state.t), 0.0)
+            return w[:, :3], w[:, 3:]
+        ff, ft, nf, nt = self.push_draws(a, state.t)
+        f = jnp.where((on & ff)[:, None], cfg.push_force * m * nf, 0.0)
+        t = jnp.where((on & ft)[:, None], cfg.push_torque * m * nt, 0.0)
+        return f, t
 
+    def push_draws(self, a, t):
+        """Whether a force and a torque fire at step t in each world, and their normal draws (B, 3) each."""
         def draw(seed, t):
             k = jax.random.split(jax.random.fold_in(jax.random.fold_in(jax.random.PRNGKey(31), seed.astype(jnp.int32).astype(jnp.uint32)),
                                                     t.astype(jnp.uint32)), 4)
             return (jax.random.uniform(k[0], ()), jax.random.uniform(k[1], ()),
                     jax.random.normal(k[2], (3,), F32), jax.random.normal(k[3], (3,), F32))
-        uf, ut, nf, nt = jax.vmap(draw)(jax.lax.stop_gradient(a["gseed"]), state.t)
-        on = jax.lax.stop_gradient(a["plift"]) > 0.5
-        on = on & (jax.lax.stop_gradient(a["tipc"]).sum(-1) > 0)   # and a fingertip touches it: no pushes on a dropped tool
-        m = jax.lax.stop_gradient(mass)[:, None]
+        uf, ut, nf, nt = jax.vmap(draw)(jax.lax.stop_gradient(a["gseed"]), t)
         p = jax.lax.stop_gradient(a["push_p"])
-        f = jnp.where((on & (uf < p))[:, None], cfg.push_force * m * nf, 0.0)
-        t = jnp.where((on & (ut < p))[:, None], cfg.push_torque * m * nt, 0.0)
-        return f, t
+        return uf < p, ut < p, nf, nt
+
+    def lasting_push(self, a, t):
+        """(B, 6) force and torque per kg in step t (task.push_decay, OpenAI's cube, arXiv 1808.00177 C.2): a new draw where
+        one fires, else that of the step before (aux["push_w"]) faded by push_decay per 80 ms. It runs from the episode's
+        start, also while push() applies nothing."""
+        cfg = self.spec.cfg
+        ff, ft, nf, nt = self.push_draws(a, t)
+        old = jax.lax.stop_gradient(a["push_w"]) * cfg.push_decay ** (cfg.control_dt / 0.08)
+        return jnp.concatenate([jnp.where(ff[:, None], cfg.push_force * nf, old[:, :3]),
+                                jnp.where(ft[:, None], cfg.push_torque * nt, old[:, 3:])], -1)
 
     def physics(self, qpos, qvel, warm, ctrl, substeps, contacts=False, com=None):
         """As the engine Task's, with the per-world input row com (None: the Task's own, zeros)."""
@@ -1486,7 +1527,7 @@ class HandTask(EngineTask):
             aux = state.aux
         s2 = self._attach(TaskState(q, v, w, state.t + 1, aux))
         a2 = self.spec.after(self, s2, tgt, self.tip_contacts(con))
-        if cfg.w_band > 0:                             # the hand-tool normal force at the step's last substep (w_band)
+        if cfg.w_band > 0 or cfg.grip_r0 > 0:          # the hand-tool normal force at the step's last substep
             a2 = {**a2, "hforce": self.hand_force(con)}
         return self._attach(s2._replace(aux=a2), s2)
 

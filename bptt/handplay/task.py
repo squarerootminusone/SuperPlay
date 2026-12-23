@@ -34,8 +34,8 @@ class HandplayConfig(BenchConfig):
     inertia: str = opt("body", "with sizes: each world's box inertia through the engine's body_inertial field "
                        "(body), its torso_inertia field (torso), or not at all (fixed: every box has the inertia of "
                        "a cube of half extent `half`)", choices=("body", "torso", "fixed"), bitwise=True)
-    cone: str = opt("elliptic", "friction cone of every contact (the published hand: elliptic; the engine's "
-                    "per-world parameters, so task.sizes, need pyramidal)", choices=("elliptic", "pyramidal"),
+    cone: str = opt("elliptic", "friction cone of every contact (the published hand: elliptic; with the engine's "
+                    "per-world parameters, so task.sizes and task.objects, NablaEngine m20 or later)", choices=("elliptic", "pyramidal"),
                     bitwise=True)
     size_obs: bool = opt(True, "with sizes: the policy and the critic see the box's half extents", bitwise=True)
     robot: str = opt("", "g1: the Unitree G1's upper body with a Sharpa hand on each wrist (pelvis fixed, waist locked) at "
@@ -387,8 +387,16 @@ class HandplayConfig(BenchConfig):
     vib_ramp: str = opt("", "w_vib brought in late, 'G0,G1', as grip_ramp", bitwise=True)
     grip_ramp: str = opt("", "w_grip brought in late, 'G0,G1': w_grip times clip((gema - G0) / (G1 - G0), 0, 1), gema the "
                          "batch's goals per finished episode (goals=p2p); empty: w_grip from the start", bitwise=True)
+    grip_r0: float = opt(0.0, "> 0: the w_grip effort cost only for grip beyond grip_r0 times what the carry needs, and "
+                         "only while the tool is up: its weight times clip(ln(F / (grip_r0 x need)), 0, 3) x a gate rising "
+                         "from 1.5 to 2.5 cm of lift, without gradient (the gradient stays on the smooth effort); F the "
+                         "hand-tool normal force, need = tool mass x |tool acceleration + gravity| / grip_mu, so 20 N on "
+                         "500 g and 10 N on 250 g cost the same; 0: the flat effort cost", min=0.0, bitwise=True)
+    grip_mu: float = opt(1.0, "grip_r0: the friction coefficient in the needed force (the fingertips' 1.0)", min=0.01,
+                         bitwise=True)
     obs_effort: bool = opt(False, "obs_set=p2p: the policy also sees each finger servo's effort, kp (target - angle) / force "
                            "limit (the real hand can estimate it from motor current)", bitwise=True)
+    obs_mass: bool = opt(False, "obs_set=p2p: the policy and the critic also see the tool's mass, as log(m / 100 g)", bitwise=True)
     w_band: float = opt(0.0, "reward=levels: a two-sided band on the hand-tool normal force while the tool is lifted: above "
                         "the band the mean effort of the touching fingers' servos is charged, below it paid, each scaled by "
                         "how far outside; the band is band_lo to band_hi times the force the carry needs, tool mass x "
@@ -488,6 +496,10 @@ class HandplayConfig(BenchConfig):
                                    "and push_p_hi, drawn at reset; force and torque fire independently (Play2Perfect: "
                                    "0.001 to 0.1 per 1/60 s step, i.e. 0.0012 to 0.12 per 20 ms)", min=1e-6, bitwise=True)
     push_p_hi: float = opt(0.12, "pushes: see push_p_lo", min=1e-6, bitwise=True)
+    push_decay: float = opt(0.0, "> 0: a push lasts, fading to this share every 80 ms, until the next one replaces it (OpenAI's "
+                                 "cube, arXiv 1808.00177: 0.99, with push_force 1, no torque and a chance of 0.001 to 0.1 per "
+                                 "80 ms, i.e. 0.00025 to 0.025 per 20 ms); 0: a push lasts one control step (Play2Perfect)",
+                            min=0.0, max=1.0, bitwise=True)
     noise_obj_rot: float = opt(0.0, "the object rotation in the policy's observation: turned about a random axis by an angle "
                                     "uniform within +- this, degrees, new at every step (Play2Perfect: 5)", min=0.0, bitwise=True)
     act_hist: int = opt(0, "> 0: the actor's input also holds its last this many actions as sent, newest first, before "
