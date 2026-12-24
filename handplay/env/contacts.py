@@ -1,0 +1,153 @@
+"""Fingertip, keypoint, contact-gap, and object surface geometry helpers for HandPlay."""
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+from .. import geom
+from ..so3 import F32, mv, norm
+
+
+class ContactsMixin:
+    def pair_tip(self, env):
+        """(npair + 1, K): 1 where the pair joins fingertip k and the object (the last row is the empty slot)."""
+        c = self.consts(env)
+        if c["pair_tip"] is None:
+            from nablaengine.envs.dmc import _pair_bodies
+            b1, b2 = _pair_bodies(env)
+            ob, tb = c["L"]["obj_body"], c["L"]["tip_bodies"]
+            T = np.zeros((len(b1), len(tb)), np.float32)
+            for k, t in enumerate(tb):
+                T[:, k] = ((b1 == t) & (b2 == ob)) | ((b2 == t) & (b1 == ob))
+            T[-1] = 0
+            c["pair_tip"] = T
+        return c["pair_tip"]
+
+    def obj_pose(self, env, F):
+        b = self.consts(env)["L"]["obj_body"]
+        return F.xpos[:, b], F.xmat[:, b]
+
+    def kp_world(self, env, oid):
+        """(B, 4, 3) reward keypoint offsets per world (task.obj_kp_reward=scaled: the object's), or None: c["kp"]."""
+        pool = self.consts(env)["pool"]
+        if pool is None or not pool["kp_scaled"]:
+            return None
+        return jnp.asarray(pool["kp_obs"])[jax.lax.stop_gradient(oid).astype(jnp.int32)]
+
+    def obj_kp(self, env, F, s=None):
+        p, R = self.obj_pose(env, F)
+        ko = self.kp_world(env, s.aux["oid"]) if s is not None and "oid" in s.aux else None
+        if ko is not None:
+            return p[:, None, :] + mv(R[:, None], ko)
+        assert self.consts(env)["pool"] is None or not self.consts(env)["pool"]["kp_scaled"], "obj_kp: the state's oid"
+        return p[:, None, :] + mv(R[:, None], jnp.asarray(self.consts(env)["kp"])[None])
+
+    def tips(self, env, F):
+        L = self.consts(env)["L"]
+        offs = L.get("tip_offsets")
+        if offs is not None:
+            return jnp.stack([F.xpos[:, b] + mv(F.xmat[:, b], jnp.asarray(offs[k]))
+                              for k, b in enumerate(L["tip_bodies"])], 1)
+        off = jnp.asarray(L["tip_offset"])
+        return jnp.stack([F.xpos[:, b] + mv(F.xmat[:, b], off) for b in L["tip_bodies"]], 1)
+
+    def errors(self, env, s, F):
+        """Per world: mean and max keypoint distance to the goal, position error (m), rotation error (rad)."""
+        kp = self.obj_kp(env, F, s)
+        d = norm(kp - s.aux["goal_kp"].reshape(-1, 4, 3))
+        p, R = self.obj_pose(env, F)
+        Rg = s.aux["goal_R"].reshape(-1, 3, 3)
+        tr = jnp.sum(R * Rg, (1, 2))
+        ang = jnp.arccos(jnp.clip((tr - 1.0) * 0.5, -1.0 + 1e-6, 1.0 - 1e-6))
+        return d.mean(-1), d.max(-1), norm(p - s.aux["goal_pos"]), ang
+
+    def tool_in_palm(self, env, F, s):
+        """(B, 12) the tool's four keypoints in the palm body's frame."""
+        m = env.original
+        pb = [m.body(i).name for i in range(m.nbody)].index(self.hand_roots()[0])
+        pp, R = F.xpos[:, pb], F.xmat[:, pb]
+        kp = self.obj_kp(env, F, s)
+        return jnp.einsum("bji,bkj->bki", R, kp - pp[:, None, :]).reshape(kp.shape[0], 12)
+
+    def tip_caps(self, env):
+        """Per fingertip body (L["tip_bodies"] order): (3, 3) points along its collision capsule's axis (both ends of the
+        segment and its middle) in the body's frame, and the capsule's radius (5,)."""
+        c = self.consts(env)
+        if c.get("_tipcap") is None:
+            import mujoco
+            m = env.original
+            offs, rads = [], []
+            for tb in c["L"]["tip_bodies"]:
+                gs = [g for g in range(m.ngeom) if m.geom_bodyid[g] == tb and m.geom_contype[g] + m.geom_conaffinity[g] > 0]
+                assert len(gs) == 1 and m.geom_type[gs[0]] == mujoco.mjtGeom.mjGEOM_CAPSULE, ("tip_caps", tb, gs)
+                g = gs[0]
+                Rg = np.zeros(9); mujoco.mju_quat2Mat(Rg, m.geom_quat[g])
+                ax = Rg.reshape(3, 3)[:, 2] * m.geom_size[g, 1]
+                offs.append(np.stack([m.geom_pos[g] - ax, m.geom_pos[g], m.geom_pos[g] + ax]))
+                rads.append(m.geom_size[g, 0])
+            c["_tipcap"] = (np.asarray(offs, np.float32), np.asarray(rads, np.float32))
+        return c["_tipcap"]
+
+    def tip_gaps(self, env, s, F, inset=0.0):
+        """(B, K) gap (m) between each fingertip's collision capsule and the tool's surface (0 touching or inside),
+        from three points on the capsule's axis (the nearest of them, less its radius)."""
+        c = self.consts(env)
+        off, rad = self.tip_caps(env)
+        b = np.asarray(c["L"]["tip_bodies"])
+        n = len(b)
+        pts = F.xpos[:, b][:, :, None, :] + jnp.einsum("bkij,kpj->bkpi", F.xmat[:, b], jnp.asarray(off))
+        d = self.surface_dist(env, s, F, pts.reshape(pts.shape[0], 3 * n, 3), jnp.repeat(jnp.asarray(rad), 3), inset=inset)
+        return jnp.min(d.reshape(-1, n, 3), -1)
+
+    def surface_dist(self, env, s, F, pts, rad=0.0, inset=0.0):
+        """(B, P) distance (m) of world points pts (B, P, 3) to the tool's surface: its handle (cuboid, or cylinder along
+        x) and head (cuboid centred head_x along x), less rad (P,) (a sphere's radius around each point), 0 on or
+        inside; smoothed at 0 (sqrt(d^2 + 1e-8) - 1e-4). inset > 0 shrinks object half-extents/radius inward (clamped at 0)."""
+        pool = self.consts(env)["pool"]
+        assert pool is not None, "task.reach_to=surface/inset: needs the object pool (shapes)"
+        P = pool["P"]
+        oid = jax.lax.stop_gradient(s.aux["oid"]).astype(jnp.int32)
+        g = lambda k: jnp.asarray(np.asarray(P[k], np.float32))[oid]
+        op, R = self.obj_pose(env, F)
+        p = jnp.einsum("bji,bkj->bki", R, pts - op[:, None, :])                     # body frame
+        sq = lambda q: jnp.sum(jnp.maximum(q, 0.0) ** 2, -1)
+        box_h = jnp.maximum(g("box") - inset, 0.0) if inset > 0 else g("box")
+        box = sq(jnp.abs(p) - box_h[:, None, :])
+        cs = g("cyl_size")                                                            # radius, half length
+        r_c = jnp.maximum(cs[:, None, 0] - inset, 0.0) if inset > 0 else cs[:, None, 0]
+        hl_c = jnp.maximum(cs[:, None, 1] - inset, 0.0) if inset > 0 else cs[:, None, 1]
+        rr = jnp.sqrt(p[..., 1] ** 2 + p[..., 2] ** 2 + 1e-12)                       # radial, from the x axis
+        if self.cfg.obj_capsule:                       # round handles collide as capsules: round ends past the half length
+            ax = jnp.maximum(jnp.abs(p[..., 0]) - hl_c, 0.0)
+            cyl = jnp.maximum(jnp.sqrt(ax * ax + rr * rr) - r_c, 0.0) ** 2
+        else:
+            cyl = sq(jnp.stack([jnp.abs(p[..., 0]) - hl_c, rr - r_c], -1))
+        hand2 = jnp.where(g("cyl")[:, None] > 0.5, cyl, box)
+        ph = p - jnp.stack([g("head_x"), jnp.zeros_like(oid, F32), jnp.zeros_like(oid, F32)], -1)[:, None, :]
+        head_h = jnp.maximum(g("head") - inset, 0.0) if inset > 0 else g("head")
+        head2 = jnp.where(g("head_on")[:, None] > 0.5, sq(jnp.abs(ph) - head_h[:, None, :]), 1e6)
+        d = jnp.maximum(jnp.sqrt(jnp.minimum(hand2, head2) + 1e-12) - rad, 0.0)
+        return jnp.sqrt(d * d + 1e-8) - 1e-4
+
+    def low_point(self, env, s, F):
+        """(B,) height (m) of the object's lowest point: the support of its contact shapes (handle box, or round handle
+        along x as a capsule with obj_capsule, and head box at head_x) under its pose."""
+        pool = self.consts(env)["pool"]
+        assert pool is not None, "task.lift_low: needs the object pool (shapes)"
+        op, R = self.obj_pose(env, F)
+        oid = jax.lax.stop_gradient(s.aux["oid"])
+        return op[:, 2] - geom.obj_drop(pool["P"], oid, R[:, 2, :], self.cfg.obj_capsule, xp=jnp)
+
+    def point_vel(self, env, s, F=None):
+        """(B, 12, 3) world velocities of 12 points on the tool: +-r and +-r/2 on its body axes (r half the handle's
+        length, as the sphere12 keypoints), from the free joint's linear (world) and angular (body) velocity."""
+        F = env.frames(s) if F is None else F
+        _, R = self.obj_pose(env, F)
+        ov, pool = self.consts(env)["L"]["obj_v"], self.consts(env)["pool"]
+        if pool is not None:
+            r = 0.5 * 0.04 * jnp.asarray(pool["scale"])[jax.lax.stop_gradient(s.aux["oid"]).astype(jnp.int32), 0]
+        else:
+            r = jnp.full(R.shape[:1], self.cfg.half, F32)
+        K = np.concatenate([np.eye(3), -np.eye(3)]).astype(np.float32)
+        k = r[:, None, None] * jnp.asarray(np.concatenate([K, 0.5 * K]))[None]          # (B, 12, 3) body frame
+        v, w = s.qvel[:, ov:ov + 3], s.qvel[:, ov + 3:ov + 6]
+        return v[:, None, :] + mv(R[:, None], jnp.cross(jnp.broadcast_to(w[:, None, :], k.shape), k))
