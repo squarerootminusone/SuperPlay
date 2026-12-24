@@ -1,3 +1,0 @@
-# One training on the node at a time, 5 min each: plain, then host one update ahead.
-0 base nm run.seed=0|eval.every=1000000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 5
-0 ahead nm run.seed=0|eval.every=1000000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%NABLAPO_HOST_AHEAD=1 bench 5

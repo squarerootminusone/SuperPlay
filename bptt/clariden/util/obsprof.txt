@@ -1,3 +1,0 @@
-# Kernel times with and without task.obs_barrier at 1,024 worlds (nsys without stage timers, updates 30-33).
-0 p_base nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%PROFX=nsys|%NSYSX=--trace=cuda,nvtx+--sample=none+--cpuctxsw=none+--cuda-graph-trace=node nsysq 10
-1 p_bar nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.obs_barrier=true|%PROFX=nsys|%NSYSX=--trace=cuda,nvtx+--sample=none+--cpuctxsw=none+--cuda-graph-trace=node nsysq 10

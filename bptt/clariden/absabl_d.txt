@@ -1,9 +1,0 @@
-# 2 h on the 1,200 tools with Play2Perfect's chained goals, the learner's own differences (15 Dec), on the default
-# configs/p2p_tools.toml; needs the learner copy with nablapo_patches/memory.patch (clariden/env-mem.sh).
-# adapt: the regression's rate follows the measured policy change (RMS change of the action per update held in
-# 0.008-0.016, where the schedule starts; Play2Perfect's factor-1.5 rule and factor-2 band) and no decay; lstm: LSTM 1024 in
-# front of the actor's MLP, object velocity observed; crit2: a critic of twice the widths.
-0 adapt_s0 nm eval.every=100|run.seed=0|learner.num_envs=1024|learner.targets.adapt=[0.008,0.016]|learner.targets.step_floor=1.0 bench 120
-1 lstm_s0 nm eval.every=100|run.seed=0|learner.num_envs=1024|task.memory=1024|task.obs_objvel=true bench 120
-2 lstm_crit2_s0 nm eval.every=100|run.seed=0|learner.num_envs=1024|task.memory=1024|task.obs_objvel=true|learner.critic.hidden=[2048,2048,1024,1024] bench 120
-3 lstm_adapt_s0 nm eval.every=100|run.seed=0|learner.num_envs=1024|task.memory=1024|task.obs_objvel=true|learner.targets.adapt=[0.008,0.016]|learner.targets.step_floor=1.0 bench 120

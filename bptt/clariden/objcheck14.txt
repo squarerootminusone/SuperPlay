@@ -1,9 +1,0 @@
-# GPU NAME DK_FP64 command: after 0107 (plane-box bottom four). Contacts per pair at the start state of a 6.67 ms step
-# (one substep per step), then the verdict runs again (3 x 6.67 ms, MuJoCo floor)
-0 c14_size3 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/c14_size3.json --sizes 30x30x30+40x30x15+25x25x25 --per 4 --steps 120 --grad 0 --timestep 0.006666666666666667 --control_dt 0.006666666666666667 --cdump 30
-1 c14_box 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/c14_box.json --cyl 0 --per 4 --steps 120 --invweight per_world --grad 0 --timestep 0.006666666666666667 --control_dt 0.006666666666666667 --cdump 30
-2 c14_all 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/c14_all.json --cyl 1 --per 4 --steps 120 --invweight per_world --grad 0 --timestep 0.006666666666666667 --control_dt 0.006666666666666667 --cdump 30
-3 v2_size3 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/v2_size3.json --sizes 30x30x30+40x30x15+25x25x25 --per 2 --steps 45 --grad 0 --invweight per_world
-0 v2_float_box 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/v2_float_box.json --cyl 0 --per 8 --steps 45 --invweight per_world --grad 8
-1 v2_float_all 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/v2_float_all.json --cyl 1 --per 6 --steps 45 --invweight per_world --grad 12
-2 v2_arm_all 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/v2_arm_all.json --cyl 1 --per 3 --steps 45 --arm --invweight per_world_mass --grad 8

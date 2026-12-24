@@ -1,5 +1,0 @@
-# node D: stronger finger effort costs (5 and 20), an 8 degree compliance cap, fingertip friction 1.5 on seed 1
-0 w_grip5_s0 nm run.seed=0|task.w_grip=5|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
-1 w_grip20_s0 nm run.seed=0|task.w_grip=20|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
-2 w_cap8_s0 nm run.seed=0|task.finger_cap_deg=8|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
-3 w_tipmu_s1 nm run.seed=1|task.mu_rest=1|task.mu_tip=1.5|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60

@@ -1,5 +1,0 @@
-# Speed of DK_CONTACT_ROLL=1 (the adjoint's D1 copies only) at 1,024 worlds, 5 min each, two of each.
-0 s_base nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 5
-1 s_d1 nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%DK_CONTACT_ROLL=1 bench 5
-2 s_base2 nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 5
-3 s_d1_2 nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%DK_CONTACT_ROLL=1 bench 5

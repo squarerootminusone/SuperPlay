@@ -1,5 +1,0 @@
-# The authors' released play policy (7 days, upstream pretrained_policy/model.pth) on the 1,200 tools, to read its goals
-# per episode and lifted share in the same tensorboard metrics as our runs. It keeps training (lr 1e-4) for the few
-# hundred epochs the job allows. resume also restores the optimizer, epoch and env state; weights only the networks.
-0 p2pref_resume play - 0 --checkpoint|/iopsstor/scratch/cscs/paulmist/p2p-20261209/upstream/pretrained_policy/model.pth|--checkpoint_load_mode|resume|agent.params.config.max_epochs=100000000|agent.params.config.save_frequency=100000000
-1 p2pref_weights play - 0 --checkpoint|/iopsstor/scratch/cscs/paulmist/p2p-20261209/upstream/pretrained_policy/model.pth|--checkpoint_load_mode|weights|agent.params.config.max_epochs=100000000|agent.params.config.save_frequency=100000000

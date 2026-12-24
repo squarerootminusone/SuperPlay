@@ -1,5 +1,0 @@
-# phase 1: NablaMimic's recipe and the reference learner, with nsys (stage timers, report over updates 60-63) and plain
-0 nm_nsys nm - nsys 3
-1 nm_plain nm - plain 4
-2 ref_nsys ref - nsys 3
-3 ref_plain ref - plain 4

@@ -1,4 +1,0 @@
-# 10 h on the noisy config of 18 Dec (configs/p2p_tools_noisy.toml: the default plus delays 0-40 ms, stale noisy pose, pushes,
-# last 4 actions in the observation), m17
-2 h10_noisy_s0 nm run.seed=0|run.updates=1000000|eval.every=500|run.ckpt_every=10000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 600
-3 h10_noisy_s1 nm run.seed=1|run.updates=1000000|eval.every=500|run.ckpt_every=10000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 600

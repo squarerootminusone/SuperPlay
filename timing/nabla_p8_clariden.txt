@@ -1,4 +1,0 @@
-# phase 8 on Clariden (Shadow cube): NablaMimic as configured (2,048 envs, [512,256,128] nets) at 4 x 5 ms and at
-# Isaac's 2 x 8.33 ms (60 Hz control); nsys over updates 12-14
-0 shnm_cfg_dt5 shnm run.log_every=2|task.timestep=0.005 nsys 10
-1 shnm_cfg_isaacdt shnm run.log_every=2|task.control_dt=0.016666666666666666|task.timestep=0.008333333333333333 nsys 10

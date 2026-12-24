@@ -1,3 +1,0 @@
-# GPU NAME DK_FP64 command: render.py and smoke.py with Play2Perfect's objects
-0 t_render 0 python tools/render.py rollout /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/runs/train4/p2p_all_big /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/render4 --episodes 3 && MUJOCO_GL=egl python tools/render.py render /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/render4 && ls /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/render4
-1 t_smoke 0 python tools/smoke.py configs/bptt.toml --out /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/smoke_p2p --checks mujoco --envs 1024 --set task.hand=shadow task.arm_x=-1.1 task.objects=p2p task.invweight=per_world task.cone=pyramidal task.goal_angle_min=0 task.goal_angle_max=180

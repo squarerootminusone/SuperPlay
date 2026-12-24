@@ -1,5 +1,0 @@
-# GPU NAME DK_FP64 command: per-pair contacts at the last substep (3 x 6.67 ms), object-pair details
-0 c9_size1 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/c9_size1.json --sizes 30x30x30 --per 2 --steps 45 --grad 0 --cdump 20
-1 c9_size3 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/c9_size3.json --sizes 30x30x30+40x30x15+25x25x25 --per 2 --steps 45 --grad 0 --cdump 20
-2 c9_eraser 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/c9_eraser.json --dists 7 --per 24 --steps 45 --invweight per_world --grad 0 --cdump 20
-3 c9_box 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/c9_box.json --cyl 0 --per 4 --steps 45 --invweight per_world --grad 0 --cdump 20

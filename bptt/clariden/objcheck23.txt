@@ -1,4 +1,0 @@
-# GPU NAME DK_FP64 command: the dumps of objcheck22 again, now also against MuJoCo C with its native CCD
-0 w2_roll 1 /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/mjw/bin/python tools/mjwcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/dump_roll /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/w2_roll.json
-1 w2_all 1 /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/mjw/bin/python tools/mjwcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/dump_all /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/w2_all.json
-2 w2_stand 1 /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/mjw/bin/python tools/mjwcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/dump_stand /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/w2_stand.json

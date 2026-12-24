@@ -1,4 +1,0 @@
-# env-m18.sh against env-m17.sh, bitwise: the m17 engine (the job's), then the m18 engine with DK_CONTACT_ROLL=1 (its own
-# kernel cache), deterministic XLA ops, 1,024 worlds, configs/p2p_tools.toml.
-0 m17 XLA_FLAGS=--xla_gpu_deterministic_ops=true
-1 m18roll XLA_FLAGS=--xla_gpu_deterministic_ops=true PYTHONPATH=/iopsstor/scratch/cscs/paulmist/p2p-util-20261218/NablaPO-util/src:/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/engines/ne-bbb7741/src:. DK_CACHE_DIR=/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/cache/dk-bbb7741 DK_CONTACT_ROLL=1

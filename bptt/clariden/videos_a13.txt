@@ -1,4 +1,0 @@
-# 13 Dec: 180-degree policies after 5 min, 3 successes and 3 failures each from 256 episodes, twice slowed; successes end
-# 1.5 s after the first success. Plain training (a12 seed 15) and soft onset 2 mm (a9 seed 3) judged in the default physics.
-0 a12/a180_b16_s15 video_a13/plain --size 480 640 --view 120 -20 0.45 --slow 2 --after 1.5 :: --episodes 3 --fail 3 --envs 256
-1 a9/a180_soft16_w2_s3 video_a13/soft_default --size 480 640 --view 120 -20 0.45 --slow 2 --after 1.5 :: --episodes 3 --fail 3 --envs 256 --set task.obj_solimp=

@@ -1,7 +1,0 @@
-# G1 two-hand play, round 1 (20 Dec, approved): 2 h, 1,024 worlds, configs/g1_play.toml (p2p_tools_clean.toml + the G1
-# keys), env-m18d.sh. GPUs 0-1 the two-hand pool (balls, big boxes, tools), seeds 0 and 1; GPU 2 the same with the right
-# hand parked (whether the tasks need two hands); GPU 3 tools only (half their goals in the other hand's zone).
-0 g1_s0 nm learner.num_envs=1024|eval.every=500|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0 bench 120
-1 g1_s1 nm learner.num_envs=1024|eval.every=500|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=1 bench 120
-2 g1_left_s0 nm learner.num_envs=1024|eval.every=500|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.g1_hands=left|run.seed=0 bench 120
-3 g1_tools_s0 nm learner.num_envs=1024|eval.every=500|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.g1_kinds=tool|run.seed=0 bench 120

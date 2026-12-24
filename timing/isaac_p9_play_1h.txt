@@ -1,2 +1,0 @@
-# phase 9 on Clariden: Isaac play from scratch for about 1 hour (1,810 epochs at ~1.99 s), authors setup, one process, no nsys
-0 play_1h play - 0

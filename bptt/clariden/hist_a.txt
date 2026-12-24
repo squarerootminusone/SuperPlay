@@ -1,7 +1,0 @@
-# What helps with the delay (18 Dec): on configs/p2p_tools_noisy.toml (delays 0-40 ms, stale noisy pose, pushes, two
-# spheres), 1 h, seed 0. Actor and critic share one input layout, so whatever the actor gets the critic gets too
-# (the critic then knows the actions in flight once it has the history and the delays).
-0 h1_noisy_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0 bench 60
-1 h1_hist_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.act_hist=4 bench 60
-2 h1_histage_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.act_hist=4|task.obs_lag=all bench 60
-3 h1_histpose_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.act_hist=4|task.obs_lag=pose bench 60

@@ -1,6 +1,6 @@
-# Rebuild docs/codebase_timeline.html on every push to main and serve it on GitHub Pages
-# (https://paulm.ist/SuperPlay/codebase_timeline.html). Preserves any existing gh-pages
-# files as a single orphan commit with --force-with-lease.
+# Rebuild codebase_timeline.html on every push to main and serve it on GitHub Pages
+# (https://paulm.ist/SuperPlay/codebase_timeline.html). Uses the shared builder from
+# squarerootminusone.github.io and preserves any existing gh-pages files as a single orphan commit.
 name: Codebase timeline
 
 on:
@@ -11,8 +11,7 @@ on:
       - "bptt/tools/**"
       - "bptt/configs/**"
       - "tools/**"
-      - "damping/**"
-      - "timing/**"
+      - "docs/timeline.json"
       - ".github/workflows/codebase-timeline.yml"
   workflow_dispatch:
 
@@ -36,7 +35,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: Build codebase timeline
-        run: python tools/build_codebase_timeline.py --out /tmp/codebase_timeline.html
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/squarerootminusone/squarerootminusone.github.io/main/tools/build_codebase_timeline.py -o /tmp/build_codebase_timeline.py
+          python /tmp/build_codebase_timeline.py --repo . --config docs/timeline.json --out /tmp/codebase_timeline.html
       - name: Publish to gh-pages
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -1,2 +1,0 @@
-# phase 8 on Clariden: Isaac play at 3 x 6.67 ms physics, 50 Hz control (NablaEngine default match), 10 s episodes
-0 play_tf32oh_dt667 play tf32+onehot 0 env.decimation=3|env.sim.dt=0.006666666666666667|env.termination.episode_length=500

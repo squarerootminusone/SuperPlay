@@ -1,5 +1,0 @@
-# GPU NAME DK_FP64 command: distributions 4 and 6 (above the floor in objcheck25): more worlds, contacts per pair, armature
-0 d46 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/d46.json --dists 4,6 --per 24 --steps 45 --grad 8 --grad_free --mjnative
-1 d46_c 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/d46_c.json --dists 4,6 --per 24 --steps 120 --grad 0 --timestep 0.006666666666666667 --control_dt 0.006666666666666667 --cdump 30 --mjnative
-2 d46_arm 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/d46_arm.json --dists 4,6 --per 12 --steps 45 --arm --invweight per_world_mass --grad 8 --grad_free --mjnative
-3 d46_pw_arm 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/d46_pw_arm.json --dists 4,6 --per 12 --steps 45 --arm --invweight per_world --grad 0 --mjnative

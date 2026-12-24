@@ -1,5 +1,0 @@
-# phase 11 on Clariden (Shadow cube), 3 x 6.67 ms substeps: 20-min training runs of the four configurations, evals every 50 updates
-0 shnm_base shnm task.timestep=0.006666666666666667 plain 20
-1 shnm_e1024 shnm learner.num_envs=1024|task.timestep=0.006666666666666667 plain 20
-2 shnm_big shnm learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.timestep=0.006666666666666667 plain 20
-3 shnm_e1024big shnm learner.num_envs=1024|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.timestep=0.006666666666666667 plain 20

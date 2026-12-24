@@ -1,5 +1,0 @@
-# Hand contact margin (18 Dec, 30 min): the default config with the hand's contacts with the object and the table
-# starting 1 mm (two seeds) or 2 mm before touch; GPU 3 runs the float64 check with the 1 mm margin.
-0 m1_s0 nm run.seed=0|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.hand_margin=0.001 bench 20
-1 m1_s1 nm run.seed=1|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.hand_margin=0.001 bench 20
-2 m2_s0 nm run.seed=0|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.hand_margin=0.002 bench 20

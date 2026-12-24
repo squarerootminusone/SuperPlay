@@ -1,7 +1,0 @@
-# Round 6, node 1 (21 Dec): friction cone x impratio 3 and 5, 2 h, noisy (configs/p2p_tools.toml), seed 0, 1,024 worlds,
-# no hand pad, NablaEngine m28 (env-m28d.sh: the elliptic fix, P2P's default switches, pyramidal bitwise = m25); trained at 6.67 ms,
-# scored at 3.33 and 6.67 ms. Baselines (pyramidal, impratio 10): kinkfix6_base_nm.txt on m25.
-0 kf7_ell_i3_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=0|task.cone=elliptic|task.impratio=3 bench 120
-1 kf7_ell_i5_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=0|task.cone=elliptic|task.impratio=5 bench 120
-2 kf7_pyr_i3_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=0|task.cone=pyramidal|task.impratio=3 bench 120
-3 kf7_pyr_i5_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=0|task.cone=pyramidal|task.impratio=5 bench 120

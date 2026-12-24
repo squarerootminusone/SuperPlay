@@ -1,6 +1,0 @@
-# 10 h without the lift term (w_lift=0) on the 19 Dec default (configs/p2p_tools.toml: noisy; the tolerance curriculum
-# 2 -> 1 cm as Play2Perfect's, effort cost ramped 3-12), 1,024 worlds; GPUs 2-3 clean (p2p_tools_clean.toml's settings).
-0 nl10_noisy_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=10000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.w_lift=0|run.seed=0 bench 600
-1 nl10_noisy_s1 nm run.updates=1000000|eval.every=500|run.ckpt_every=10000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.w_lift=0|run.seed=1 bench 600
-2 nl10_clean_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=10000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.w_lift=0|task.delay_act=0|task.delay_obs=0|task.delay_obj=0|task.noise_obj_pos=0.0|task.noise_obj_rot=0.0|task.push_force=0.0|task.push_torque=0.0|task.act_hist=0|run.seed=0 bench 600
-3 nl10_clean_s1 nm run.updates=1000000|eval.every=500|run.ckpt_every=10000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.w_lift=0|task.delay_act=0|task.delay_obs=0|task.delay_obj=0|task.noise_obj_pos=0.0|task.noise_obj_rot=0.0|task.push_force=0.0|task.push_torque=0.0|task.act_hist=0|run.seed=1 bench 600

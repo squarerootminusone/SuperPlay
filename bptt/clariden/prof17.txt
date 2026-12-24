@@ -1,3 +1,0 @@
-# Nsight Systems of the P2P default (p2p_tools.toml: 1,200 tools, capsule handles, chained goals) on NablaEngine m17
-# (env-m17.sh, speed switches), updates 60-63, for the bench page's "Where the time goes"
-0 default_m17 nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw nsys 15

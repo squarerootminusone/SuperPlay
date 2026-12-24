@@ -1,5 +1,0 @@
-# node B: the reach fade and effort cost together, a 4 degree finger compliance cap, a softer tool contact, the default seed 1
-0 w_both_s0 nm run.seed=0|task.reach_hold=0|task.w_grip=1|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
-1 w_cap4_s0 nm run.seed=0|task.finger_cap_deg=4|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
-2 w_soft_s0 nm run.seed=0|task.obj_solref=0.04,1|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
-3 w_base_s1 nm run.seed=1|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60

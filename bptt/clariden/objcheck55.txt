@@ -1,5 +1,0 @@
-# GPU NAME DK_FP64 command: the --grad_ref_tight cases of objcheck45/46 again with the tight build in its own process (the engine holds one model per process), and the Sharpa scene with its tendon fix
-0 t_arm_ref 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/t_arm_ref.json --cyl 1 --per 4 --steps 45 --arm --invweight per_world_mass --grad 32 --grad_free --grad_ref_tight --mjnative --tolfloor
-1 t_arm2 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/t_arm2.json --cyl 1 --per 10 --steps 60 --arm --invweight per_world_mass --grad 40 --grad_free --grad_ref_tight --mjnative --tolfloor
-2 t_float2 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/t_float2.json --cyl 1 --per 8 --steps 45 --grad 32 --grad_free --grad_ref_tight --seed 3 --mjnative --tolfloor
-3 sharpa_smoke 0 python tools/smoke.py configs/bptt.toml --out /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/sharpa_smoke --checks geom,mujoco --set task.arm=iiwa14 task.hand=sharpa task.arm_x=-0.9 task.arm_table=true

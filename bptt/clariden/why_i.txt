@@ -1,5 +1,0 @@
-# node I: finger effort cost 4 on two seeds, effort cost 5 on a second seed, and the default on a third seed
-0 w_grip4_s0 nm run.seed=0|task.w_grip=4|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
-1 w_grip4_s1 nm run.seed=1|task.w_grip=4|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
-2 w_grip5_s1 nm run.seed=1|task.w_grip=5|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
-3 w_base_s2 nm run.seed=2|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60

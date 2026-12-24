@@ -1,5 +1,0 @@
-# Thicker world padding (18 Dec, 20 min each): the default (1 mm, seed 0), 1.5 mm (seed 0) and 2 mm (seeds 0, 1).
-0 q1 nm run.seed=0|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 20
-1 q15 nm run.seed=0|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.hand_pad=0.0015 bench 20
-2 q2_s0 nm run.seed=0|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.hand_pad=0.002 bench 20
-3 q2_s1 nm run.seed=1|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.hand_pad=0.002 bench 20

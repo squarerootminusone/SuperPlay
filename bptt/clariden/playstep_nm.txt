@@ -1,7 +1,0 @@
-# task.play_timestep check (20 Dec): 12 min on the default (plays at 3.33 ms, trains at 6.67 ms) against play at the
-# training step, seeds 0 and 1: the in-training play eval on its own environment, update speed, then rattle.py and a
-# 16-episode recording of each final policy at its play step.
-0 ps_play3_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0 bench 12
-1 ps_play0_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.play_timestep=0|run.seed=0 bench 12
-2 ps_play3_s1 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=1 bench 12
-3 ps_play0_s1 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.play_timestep=0|run.seed=1 bench 12

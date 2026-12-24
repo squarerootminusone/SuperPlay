@@ -1,5 +1,0 @@
-# k_post's register cap on GH200 (DK_FOREST_POST_CAP=1: 168 -> 128 registers, 12 -> 16 worlds per SM, so 2,048 worlds fit
-# one wave). Off by default on sm_90 for a ptxas miscompile (NablaEngine cuda.forest_post_cap): speed here, correctness
-# checked separately before any use. Two GPUs, 5 min each, same seed.
-0 caps_base nm run.seed=0|eval.every=1000000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 5
-1 caps_post128 nm run.seed=0|eval.every=1000000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%DK_FOREST_POST_CAP=1 bench 5

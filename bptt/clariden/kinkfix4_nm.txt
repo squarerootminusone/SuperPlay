@@ -1,7 +1,0 @@
-# Grasp rattle fix, round 4 (20 Dec): 2 h, seeds 0 and 1, the default against soft tool contact onset (solimp d0 = 0
-# over 2 mm) with the longer tool spring (solref 0.02), set by solmix so the fingertips keep friction 1.0. Round 3
-# (60 min, 1 seed) gave it the smoothest grip but a lower share of episodes with a goal (0.77 vs 0.85).
-0 kf4_base_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0 bench 120
-1 kf4_base_s1 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=1 bench 120
-2 kf4_on2tc_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.obj_solimp=0,0.97,0.002,0.5,2|task.obj_solref=0.02,1|task.obj_solmix=10000 bench 120
-3 kf4_on2tc_s1 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=1|task.obj_solimp=0,0.97,0.002,0.5,2|task.obj_solref=0.02,1|task.obj_solmix=10000 bench 120

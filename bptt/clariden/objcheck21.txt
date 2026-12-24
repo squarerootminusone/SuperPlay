@@ -1,3 +1,0 @@
-# GPU NAME DK_FP64 command: step 5's risk case, a cylinder standing on its end (compiled into the build), vs MuJoCo C
-0 r_stand 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/r_stand.json --cube --shape cylinder --boxdims 0.02,0,0.05 --per 2 --steps 45 --grad 4
-1 r_stand_c 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/r_stand_c.json --cube --shape cylinder --boxdims 0.02,0,0.05 --per 4 --steps 120 --grad 0 --timestep 0.006666666666666667 --control_dt 0.006666666666666667 --cdump 20

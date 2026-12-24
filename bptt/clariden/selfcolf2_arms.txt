@@ -1,6 +1,0 @@
-# Self-contact validation 2 (18 Dec, 1 h): fully enclosing shapes (q102, exact end caps), 42 min each so that the
-# recordings fit in the hour: no pairs; env pairs + enclose, two seeds; the same with stiffer hand and self contact.
-0 g_off nm run.seed=0|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 42
-1 g_enc nm run.seed=0|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.self_pairs=env|task.hand_shapes=enclose bench 42
-2 g_enc_s1 nm run.seed=1|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.self_pairs=env|task.hand_shapes=enclose bench 42
-3 g_stiff nm run.seed=0|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.self_pairs=env|task.hand_shapes=enclose|task.hand_solimp=0.95,0.999,0.001|task.self_solimp=0.95,0.999,0.0001 bench 42

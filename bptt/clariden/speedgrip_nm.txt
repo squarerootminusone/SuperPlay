@@ -1,6 +1,0 @@
-# Why task.grip_r0 trains 16% slower (4.8 vs 5.7 updates/s in grip3): the default against grip_r0=10, two seeds each,
-# 10 min, stage timers on, no evals or checkpoints (impratio 3 default, 1,024 worlds, env-m28d.sh).
-0 sg_base_s0 nm learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=0 timers 10
-1 sg_r10_s0 nm learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=0|task.grip_r0=10 timers 10
-2 sg_base_s1 nm learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=1 timers 10
-3 sg_r10_s1 nm learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=1|task.grip_r0=10 timers 10

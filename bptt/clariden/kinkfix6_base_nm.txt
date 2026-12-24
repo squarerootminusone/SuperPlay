@@ -1,6 +1,0 @@
-# Round 6 (21 Dec), node 2: the default (pyramidal, impratio 10), noisy and clean (p2p_tools_clean.toml's settings as
-# overrides), seeds 0 and 1, 2 h, 1,024 worlds, engine env-m25d.sh, no hand pad.
-0 kf6_base_noisy_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=0 bench 120
-1 kf6_base_noisy_s1 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=1 bench 120
-2 kf6_base_clean_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=0|task.delay_act=0|task.delay_obs=0|task.delay_obj=0|task.noise_obj_pos=0.0|task.noise_obj_rot=0.0|task.push_force=0.0|task.push_torque=0.0|task.act_hist=0 bench 120
-3 kf6_base_clean_s1 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=1|task.delay_act=0|task.delay_obs=0|task.delay_obj=0|task.noise_obj_pos=0.0|task.noise_obj_rot=0.0|task.push_force=0.0|task.push_torque=0.0|task.act_hist=0 bench 120

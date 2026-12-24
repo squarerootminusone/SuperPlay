@@ -1,6 +1,0 @@
-# P2P default (configs/p2p_tools.toml, h10_def's arm settings) on env-m18's engine (m18 + DK_CONTACT_ROLL=1, set by the
-# job's ENGINE/ENGCACHE), the adjoint's default surrogate (clamp_kv 0) against exact mode (task.adj_clamp_kv=1), 60 min.
-0 ck0_s0 nm run.seed=0|run.updates=1000000|eval.every=500|run.ckpt_every=10000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%DK_CONTACT_ROLL=1 bench 60
-1 ck0_s1 nm run.seed=1|run.updates=1000000|eval.every=500|run.ckpt_every=10000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%DK_CONTACT_ROLL=1 bench 60
-2 ck1_s0 nm run.seed=0|run.updates=1000000|eval.every=500|run.ckpt_every=10000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%DK_CONTACT_ROLL=1|task.adj_clamp_kv=1 bench 60
-3 ck1_s1 nm run.seed=1|run.updates=1000000|eval.every=500|run.ckpt_every=10000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%DK_CONTACT_ROLL=1|task.adj_clamp_kv=1 bench 60

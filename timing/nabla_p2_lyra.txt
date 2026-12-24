@@ -1,8 +1,0 @@
-# phase 2 on Lyra: the Shadow-hand scene for the cross-cluster comparison, and speed-ups on the Sharpa scene
-# (learner.actor.precision already sets both networks' matmuls; NablaMimic's recipe has bf16x)
-0 shnm_plain shnm - plain 4
-0 nm_opt_plain nm run.log_every=50|%XLA=opt plain 4
-0 nm_opt_nsys nm run.log_every=50|%XLA=opt nsys 3
-1 shref_plain shref - plain 4
-1 nm_nocb nm %XLA=nocb plain 3
-1 nm_tf32 nm learner.actor.precision=tf32 plain 3

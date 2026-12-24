@@ -1,6 +1,0 @@
-# Nsight Systems profiles of the setups the 10 h runs use (both10h, mix10h, chain10h), updates 60-63 of a fresh run;
-# GPU 3: the tools setup without timers or profiler for the plain update time (no evaluations)
-0 prof_tools nm learner.num_envs=1024|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.cone=pyramidal|task.goal_angle_min=0|task.goal_angle_max=180|task.objects=p2p|task.invweight=per_world|run.seed=0 nsys 15
-1 prof_mix nm learner.num_envs=1024|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.cone=pyramidal|task.goal_angle_min=0|task.goal_angle_max=180|task.objects=p2p|task.invweight=per_world|run.seed=0|task.obj_per_type=25|task.obj_cuboids=true nsys 15
-2 prof_chain nm learner.num_envs=1024|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.cone=pyramidal|task.goal_angle_min=0|task.goal_angle_max=180|task.objects=p2p|task.invweight=per_world|run.seed=0|task.goals=p2p|task.obj_kp_reward=fixed|task.episode_s=120|learner.window.max_episode_steps=6000 nsys 15
-3 plain_tools nm learner.num_envs=1024|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.cone=pyramidal|task.goal_angle_min=0|task.goal_angle_max=180|task.objects=p2p|task.invweight=per_world|run.seed=0|eval.every=1000000 bench 5

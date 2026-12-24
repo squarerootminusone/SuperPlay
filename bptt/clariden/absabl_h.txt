@@ -1,9 +1,0 @@
-# 2 h on the 1,200 tools, round 7 of the audit (16 Dec), CONFIG=configs/p2p_tools.toml with TASKO=' ', CODE=code-r7 and
-# ENVF=code-r7/bptt/clariden/env-m13.sh: Play2Perfect's delays and object noise, for the policy only. The action arrives 0-2
-# steps late, the observation is 0-2 steps old, its object pose up to 9 more, with 1 cm and 5 deg of noise; all redrawn at every
-# step. late: the default's one-frame MLP; late_lstm: an LSTM of 1,024 units in front of it. The evaluation has them too.
-# Compared with round 5's after_s0/s1 (the same default without delays and noise).
-0 late_s0 nm eval.every=100|run.seed=0|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.delay_act=2|task.delay_obs=2|task.delay_obj=9|task.noise_obj_pos=0.01|task.noise_obj_rot=5 bench 120
-1 late_s1 nm eval.every=100|run.seed=1|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.delay_act=2|task.delay_obs=2|task.delay_obj=9|task.noise_obj_pos=0.01|task.noise_obj_rot=5 bench 120
-2 late_lstm_s0 nm eval.every=100|run.seed=0|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.delay_act=2|task.delay_obs=2|task.delay_obj=9|task.noise_obj_pos=0.01|task.noise_obj_rot=5|task.memory=1024 bench 120
-3 late_lstm_s1 nm eval.every=100|run.seed=1|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.delay_act=2|task.delay_obs=2|task.delay_obj=9|task.noise_obj_pos=0.01|task.noise_obj_rot=5|task.memory=1024 bench 120

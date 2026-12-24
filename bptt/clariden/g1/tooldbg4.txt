@@ -1,8 +1,0 @@
-# tool debug 4 (21 Dec, debug partition, 22 min, no rim): the lift term from the object's lowest point (task.lift_low),
-# which levering a tool up with one end on the table does not raise (debug 1-2: the centre's lift with reach to the
-# surface traps tools, 0.00 goals per episode; without the lift term 2.04). Tools without handovers, 2 seeds; the
-# whole mix with bank v2, 2 seeds (compare round 3's controls at the same update and debug 3's no-lift arms)
-0 tL nm learner.num_envs=1024|eval.every=500|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.lift_low=true|task.g1_kinds=tool|task.g1_bank="g1_bank_v2nc.npz"|run.seed=0 bench 22
-1 tL_s1 nm learner.num_envs=1024|eval.every=500|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.lift_low=true|task.g1_kinds=tool|task.g1_bank="g1_bank_v2nc.npz"|run.seed=1 bench 22
-2 mL nm learner.num_envs=1024|eval.every=500|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.lift_low=true|run.seed=0 bench 22
-3 mL_s1 nm learner.num_envs=1024|eval.every=500|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.lift_low=true|run.seed=1 bench 22

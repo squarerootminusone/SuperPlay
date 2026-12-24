@@ -1,4 +1,0 @@
-0 nm_nsys nm - nsys 3
-0 nm_plain nm - plain 4
-1 ref_nsys ref - nsys 3
-1 ref_plain ref - plain 4

@@ -1,5 +1,0 @@
-# Side-slab pairs (18 Dec, 30 min): the default config (env pairs, enclosing shapes, side slabs),
-# two seeds, and with the clear start (task.reset_clear); GPU 3 runs the float64 check.
-0 s_s0 nm run.seed=0|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 20
-1 s_s1 nm run.seed=1|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 20
-2 s_clear nm run.seed=0|eval.every=100|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.reset_clear=0.002 bench 20

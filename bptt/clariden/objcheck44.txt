@@ -1,5 +1,0 @@
-# GPU NAME DK_FP64 command: step 5's verdict, all 12 distributions, floating hand and arm, training's GJK/EPA defaults and tight
-0 v_float 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/v_float.json --cyl 1 --per 8 --steps 45 --grad 32 --grad_free --mjnative --tolfloor
-1 v_arm 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/v_arm.json --cyl 1 --per 4 --steps 45 --arm --invweight per_world_mass --grad 32 --grad_free --mjnative --tolfloor
-2 v_float_tight 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/v_float_tight.json --cyl 1 --per 8 --steps 45 --grad 32 --grad_free --mjnative --tolfloor --ccd_tol 1e-12 --ccd_iters 200
-3 v_arm_tight 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/v_arm_tight.json --cyl 1 --per 4 --steps 45 --arm --invweight per_world_mass --grad 32 --grad_free --mjnative --tolfloor --ccd_tol 1e-12 --ccd_iters 200

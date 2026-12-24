@@ -1,7 +1,0 @@
-# Trained with the lasting pushes (the default since 23 Dec, OpenAI's cube), 23 Dec: 2 h, configs/p2p_tools.toml, 1,024 worlds,
-# env-cap28.sh: the default; told the tool's mass with four times the grip cost, 2 seeds; told the mass with eight times.
-# Against obsmass/om_* and onset1/o1_base_* (Play2Perfect's pushes) and obsmass_np/np_* (none)
-0 lp_base_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=0 bench 120
-1 lp_mass_w16_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=0|task.obs_mass=true|task.w_grip=16 bench 120
-2 lp_mass_w16_s1 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=1|task.obs_mass=true|task.w_grip=16 bench 120
-3 lp_mass_w32_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=0|task.obs_mass=true|task.w_grip=32 bench 120

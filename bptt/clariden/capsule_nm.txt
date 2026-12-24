@@ -1,6 +1,0 @@
-# Round handles as capsules (P2P's own collision shape) against cylinders, in the 10 h tools setup: Nsight of updates
-# 60-63 (cylinder, capsule, cuboid handles only) and the plain update time with capsules (no profiler, no evals)
-0 cap_cyl nm learner.num_envs=1024|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.goal_angle_min=0|task.goal_angle_max=180|task.invweight=per_world|task.cone=pyramidal|task.objects=p2p|run.seed=0 nsys 15
-1 cap_cap nm learner.num_envs=1024|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.goal_angle_min=0|task.goal_angle_max=180|task.invweight=per_world|task.cone=pyramidal|task.objects=p2p|run.seed=0|task.obj_capsule=true nsys 15
-2 cap_box nm learner.num_envs=1024|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.goal_angle_min=0|task.goal_angle_max=180|task.invweight=per_world|task.cone=pyramidal|task.objects=p2p|run.seed=0|task.obj_cyl=false nsys 15
-3 cap_cap_plain nm learner.num_envs=1024|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.goal_angle_min=0|task.goal_angle_max=180|task.invweight=per_world|task.cone=pyramidal|task.objects=p2p|run.seed=0|task.obj_capsule=true|eval.every=1000000 bench 6

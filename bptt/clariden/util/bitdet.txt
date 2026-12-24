@@ -1,8 +1,0 @@
-# Bitwise check of the register caps with XLA's deterministic ops (plain runs differ from each other otherwise: XLA's
-# reductions in the reward and the backward). base_again: is the gradient then reproducible.
-0 base XLA_FLAGS=--xla_gpu_deterministic_ops=true
-1 base_again XLA_FLAGS=--xla_gpu_deterministic_ops=true
-2 adj168 XLA_FLAGS=--xla_gpu_deterministic_ops=true DK_SM90_FOREST_ADJ_N=168
-3 adj128 XLA_FLAGS=--xla_gpu_deterministic_ops=true DK_SM90_FOREST_ADJ_N=128
-0 post128 XLA_FLAGS=--xla_gpu_deterministic_ops=true DK_FOREST_POST_CAP=1
-1 adjpost128 XLA_FLAGS=--xla_gpu_deterministic_ops=true DK_SM90_FOREST_ADJ_N=128 DK_FOREST_POST_CAP=1

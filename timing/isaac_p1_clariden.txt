@@ -1,5 +1,0 @@
-# phase 1: the authors' setup, and a first guess at speed-ups (TF32, fused Adam, torch.compile of both networks)
-0 play_base play - 1
-1 play_opt play tf32+fused+compile 1
-2 ft_base ft - 1
-3 ft_opt ft tf32+fused+compile 1

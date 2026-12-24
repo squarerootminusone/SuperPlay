@@ -1,8 +1,0 @@
-# Soft tool onset 1 mm + tool spring 0.02 s on the impratio 3 default (21 Dec): the hand-tool contact's stiffness ramps
-# from 0 over the first 1 mm (obj_solimp 0,0.97,0.001,0.5,2), tool time constant 0.02 s (obj_solref 0.02,1), the tool's
-# contact settings win with the fingertips' friction kept (obj_solmix 1e4); against the default, 2 seeds each. 2 h,
-# noisy (configs/p2p_tools.toml, impratio 3, pyramidal), 1,024 worlds, no hand pad, env-m28d.sh.
-0 o1_base_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=0 bench 120
-1 o1_base_s1 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=1 bench 120
-2 o1_on1tc_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=0|task.obj_solimp=0,0.97,0.001,0.5,2|task.obj_solref=0.02,1|task.obj_solmix=10000 bench 120
-3 o1_on1tc_s1 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=1|task.obj_solimp=0,0.97,0.001,0.5,2|task.obj_solref=0.02,1|task.obj_solmix=10000 bench 120

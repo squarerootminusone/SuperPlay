@@ -1,7 +1,0 @@
-# grip round B (19 Dec): why the current default reaches fewer goals in 1 h than the old one (10.2 against 14.8-16.3):
-# the current default at 2,048 worlds; effort cost 0 at 1,024; the old reward (far 2, bonus 1.5) at 1,024; and the
-# effort ramp on seed 1 at 1,024
-0 g_base2048_s0 nm run.seed=0|learner.num_envs=2048|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
-1 g_grip0_s0 nm run.seed=0|learner.num_envs=1024|task.w_grip=0|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
-2 g_oldrew_s0 nm run.seed=0|learner.num_envs=1024|task.w_far=2.0|task.w_bonus=1.5|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
-3 g_ramp_s1 nm run.seed=1|learner.num_envs=1024|task.grip_ramp=3,12|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60

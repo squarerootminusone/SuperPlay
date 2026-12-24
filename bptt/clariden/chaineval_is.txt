@@ -1,4 +1,0 @@
-# The authors' released play policy under P2P's own protocol with the success tolerance pinned (eval_success_tolerance)
-# at the curriculum's start (2 cm) and floor (1 cm); P2P_LOG_SHARES=1 also logs the share of episodes with 1 and 5 goals
-2 p2pref_2cm play - 0 --checkpoint|/iopsstor/scratch/cscs/paulmist/p2p-20261209/upstream/pretrained_policy/model.pth|--checkpoint_load_mode|weights|agent.params.config.max_epochs=100000000|agent.params.config.save_frequency=100000000|env.termination.success_tolerance=0.02|env.termination.target_success_tolerance=0.02
-3 p2pref_1cm play - 0 --checkpoint|/iopsstor/scratch/cscs/paulmist/p2p-20261209/upstream/pretrained_policy/model.pth|--checkpoint_load_mode|weights|agent.params.config.max_epochs=100000000|agent.params.config.save_frequency=100000000|env.termination.success_tolerance=0.01|env.termination.target_success_tolerance=0.01

@@ -1,2 +1,0 @@
-# GPU NAME DK_FP64 command: draw the 60-minute rollout of render60 (imageio from R2/pylib)
-0 render60b 0 PYTHONPATH=/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/pylib:$PYTHONPATH MUJOCO_GL=egl python tools/render.py render /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/render60 --slow 2 && ls /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/render60

@@ -1,6 +1,0 @@
-# node G: trained with stiff fingertip contacts (impedance 0.99-0.9999: about 3x less friction creep in a frozen grasp),
-# on two seeds, alone and with fingertip friction 1.5; fingertip friction 1.5 on a third seed
-0 w_stiff_s0 nm run.seed=0|task.tip_pad=0.0134,0.99,0.9999,0.0005,0.005|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
-1 w_stiff_s1 nm run.seed=1|task.tip_pad=0.0134,0.99,0.9999,0.0005,0.005|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
-2 w_stiffmu_s0 nm run.seed=0|task.tip_pad=0.0134,0.99,0.9999,0.0005,0.005|task.mu_rest=1|task.mu_tip=1.5|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
-3 w_tipmu_s2 nm run.seed=2|task.mu_rest=1|task.mu_tip=1.5|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60

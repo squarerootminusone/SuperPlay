@@ -1,5 +1,0 @@
-# Speed of the register caps at 2,048 worlds, 5 min each, four at once (as rounds run). Engine feat/sm90-forest-adj-cap.
-0 sp_base nm run.seed=0|eval.every=1000000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 5
-1 sp_adj168 nm run.seed=0|eval.every=1000000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%DK_SM90_FOREST_ADJ_N=168 bench 5
-2 sp_adj128 nm run.seed=0|eval.every=1000000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%DK_SM90_FOREST_ADJ_N=128 bench 5
-3 sp_adjpost128 nm run.seed=0|eval.every=1000000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%DK_SM90_FOREST_ADJ_N=128|%DK_FOREST_POST_CAP=1 bench 5

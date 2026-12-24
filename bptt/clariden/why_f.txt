@@ -1,6 +1,0 @@
-# node F: trained with soft fingertip pads (task.tip_pad: 3 and 5 mm deep at the usual grip, condim 4), alone and with
-# fingertip friction 1.5
-0 w_pad3_s0 nm run.seed=0|task.tip_pad=0.03,0.5,0.95,0.004,0.005|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
-1 w_pad5_s0 nm run.seed=0|task.tip_pad=0.05,0.3,0.95,0.006,0.005|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
-2 w_pad3mu_s0 nm run.seed=0|task.tip_pad=0.03,0.5,0.95,0.004,0.005|task.mu_rest=1|task.mu_tip=1.5|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
-3 w_pad5mu_s0 nm run.seed=0|task.tip_pad=0.05,0.3,0.95,0.006,0.005|task.mu_rest=1|task.mu_tip=1.5|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60

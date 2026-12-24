@@ -19,11 +19,10 @@ Dexterous tool play and assembly with a Sharpa hand on a KUKA arm, built on
 
 ## Layout
 
-- `bptt/`: the environment and tasks (`handplay/`), configs, learner patches and cluster scripts.
-- `timing/`: speed comparisons against Isaac Lab.
-- `clariden/`, `lyra/`: job scripts for the Play2Perfect reproduction in Isaac Lab.
-- `tools/`, `notes/`, `figures/`.
+- `bptt/`: the environment and tasks (`handplay/`), configs (`configs/`), reusable CLIs/checks (`tools/`), and active Clariden launcher templates (`clariden/`).
+- `timing/nabla_runs.sh`: shared multi-GPU arm runner sourced by Clariden sbatch templates.
+- `tools/`, `docs/timeline.json`, `notes/`, `figures/`.
 
 ## Contributing / Agent Hygiene
 
-See [AGENTS.md](AGENTS.md). In particular, **do not commit one-off diagnostic, probe, or throwaway `*check.py` scripts** into `bptt/tools/` or `tools/` — run them from `/tmp` or local scratch, and keep `bptt/tools/` restricted to reusable training/eval/render/bank/parity tools.
+See [AGENTS.md](AGENTS.md). Do **not** commit one-off diagnostic/probe scripts, per-experiment `.sbatch` / `arms_*.txt` sweep manifests, raw benchmark/eval outputs (`results/`, `*.out`, `*.jsonl`, unreferenced `.npz` dumps), generated `docs/codebase_timeline.html`, or duplicated `build_codebase_timeline.py` scripts.

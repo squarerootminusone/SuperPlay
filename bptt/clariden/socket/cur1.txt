@@ -1,7 +1,0 @@
-# Clearance curriculum against fixed clearances, 3 h each, 1,024 worlds (configs/p2p_lpeg.toml):
-# cur: 8 mm for 60 min, then 4, 2, 1, 0.5 mm for 30 min each (each phase resumes the last checkpoint); fix5: the loose
-# hole throughout; fix05: the tight hole from the start (no curriculum).
-0 cur_s0 8,4,2,1,0.5 60,30,30,30,30 run.seed=0
-1 cur_s1 8,4,2,1,0.5 60,30,30,30,30 run.seed=1
-2 fix5_s0 5 180 run.seed=0
-3 fix05_s0 0.5 180 run.seed=0

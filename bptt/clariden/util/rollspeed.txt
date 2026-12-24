@@ -1,5 +1,0 @@
-# Speed of DK_CONTACT_ROLL=1 at 1,024 worlds, 5 min each, four at once (two of each).
-0 r_base nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 5
-1 r_roll nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%DK_CONTACT_ROLL=1 bench 5
-2 r_base2 nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 5
-3 r_roll2 nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%DK_CONTACT_ROLL=1 bench 5

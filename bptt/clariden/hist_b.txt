@@ -1,7 +1,0 @@
-# Second seed of the delay-help round (hist_a.txt) and the action history on the clean default, 1 h. Run on code-r27,
-# the code of hist_a's seed 0 (before the latched push gate and the 0.5 rad/s arm default), with CONFIG=p2p_tools.toml;
-# the noisy arms spell p2p_tools_noisy.toml's settings out.
-0 h1_noisy_s1 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=1|task.delay_act=2|task.delay_obs=2|task.delay_obj=9|task.noise_obj_pos=0.01|task.noise_obj_rot=5|task.push_force=16.7|task.push_torque=1.67 bench 60
-1 h1_hist_s1 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=1|task.delay_act=2|task.delay_obs=2|task.delay_obj=9|task.noise_obj_pos=0.01|task.noise_obj_rot=5|task.push_force=16.7|task.push_torque=1.67|task.act_hist=4 bench 60
-2 c1_hist_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.act_hist=4 bench 60
-3 c1_hist_s1 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=1|task.act_hist=4 bench 60

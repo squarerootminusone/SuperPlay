@@ -1,6 +1,0 @@
-# phase 7 on Clariden (Shadow cube scene): does training still work with larger substeps? 1,024 envs and the
-# bigger networks (phase 5's best), 20 min each with evals every 50 updates; 2 ms = phase 5's e1024big again
-0 shnm_dt2 shnm learner.num_envs=1024|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512] plain 20
-1 shnm_dt4 shnm learner.num_envs=1024|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.timestep=0.004 plain 20
-2 shnm_dt5 shnm learner.num_envs=1024|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.timestep=0.005 plain 20
-3 shnm_dtisaac shnm learner.num_envs=1024|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.control_dt=0.016666666666666666|task.timestep=0.008333333333333333 plain 20

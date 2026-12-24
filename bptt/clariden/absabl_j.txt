@@ -1,7 +1,0 @@
-# 2 h on the P2P default (p2p_tools.toml at 01cde58: capsule handles, evaluation every 500), CODE=code-n2,
-# ENVF=code-n2/bptt/clariden/env-m17.sh (NablaEngine m17): 2,048 and 4,096 training worlds, 2 seeds each, against the
-# noise round's noise01 (1,024 worlds, seed 0) at equal wall time.
-0 e2048_s0 nm run.seed=0|learner.num_envs=2048|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 120
-1 e2048_s1 nm run.seed=1|learner.num_envs=2048|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 120
-2 e4096_s0 nm run.seed=0|learner.num_envs=4096|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 120
-3 e4096_s1 nm run.seed=1|learner.num_envs=4096|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 120

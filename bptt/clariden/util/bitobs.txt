@@ -1,4 +1,0 @@
-# Bitwise check of task.obs_barrier (observation pieces computed once before the join), deterministic XLA ops, 1,024 worlds.
-0 base XLA_FLAGS=--xla_gpu_deterministic_ops=true
-1 base_again XLA_FLAGS=--xla_gpu_deterministic_ops=true
-2 obsbar XLA_FLAGS=--xla_gpu_deterministic_ops=true -- task.obs_barrier=true

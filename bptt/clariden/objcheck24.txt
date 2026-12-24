@@ -1,8 +1,0 @@
-# GPU NAME DK_FP64 command: verdict with native CCD on in both simulators (task.nativeccd): engine vs MuJoCo C and C's floor
-0 n_cube 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/n_cube.json --cube --per 2 --steps 45 --grad 8 --nativeccd
-0 n_size3 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/n_size3.json --sizes 30x30x30+40x30x15+25x25x25 --per 2 --steps 45 --grad 0 --invweight per_world --nativeccd
-0 n_roll 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/n_roll.json --cube --shape roll --boxdims 0.012,0,0.06 --per 2 --steps 45 --grad 4 --nativeccd
-1 n_float_all 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/n_float_all.json --cyl 1 --per 6 --steps 45 --grad 12 --nativeccd
-2 n_float_box 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/n_float_box.json --cyl 0 --per 8 --steps 45 --grad 8 --nativeccd
-2 n_stand 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/n_stand.json --cube --shape cylinder --boxdims 0.02,0,0.05 --per 2 --steps 45 --grad 4 --nativeccd
-3 n_arm_all 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/n_arm_all.json --cyl 1 --per 3 --steps 45 --arm --invweight per_world_mass --grad 8 --nativeccd

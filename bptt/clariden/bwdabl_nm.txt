@@ -1,6 +1,0 @@
-# Why k_adjoint costs 9.6x the cube's per world in the 10 h tools setup: Nsight of updates 60-63 on the arm-and-table
-# scene with the friction cone and the object swapped (tools: P2P handle-and-head objects; cube: the default cube)
-0 bwd_pyr_tools nm learner.num_envs=1024|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.goal_angle_min=0|task.goal_angle_max=180|task.invweight=per_world|run.seed=0|task.cone=pyramidal|task.objects=p2p nsys 15
-1 bwd_ell_tools nm learner.num_envs=1024|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.goal_angle_min=0|task.goal_angle_max=180|task.invweight=per_world|run.seed=0|task.cone=elliptic|task.objects=p2p nsys 15
-2 bwd_pyr_cube nm learner.num_envs=1024|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.goal_angle_min=0|task.goal_angle_max=180|task.invweight=per_world|run.seed=0|task.cone=pyramidal nsys 15
-3 bwd_ell_cube nm learner.num_envs=1024|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.goal_angle_min=0|task.goal_angle_max=180|task.invweight=per_world|run.seed=0|task.cone=elliptic nsys 15

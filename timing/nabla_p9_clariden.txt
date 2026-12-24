@@ -1,5 +1,0 @@
-# phase 9 on Clariden (Shadow cube): 3 x 6.67 ms substeps at 50 Hz. GPU 0: 20-min training with 1,024 envs and the
-# bigger nets (as the other substep runs, phase 7); GPU 1: nsys over updates 12-14 of the same and of the recipe as configured
-0 shnm_dt667 shnm learner.num_envs=1024|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.timestep=0.006666666666666667 plain 20
-1 shnm_sub667 shnm learner.num_envs=1024|learner.targets.batch=16384|run.log_every=2|learner.actor.hidden=[1024,1024,512,512]|learner.critic.hidden=[1024,1024,512,512]|task.timestep=0.006666666666666667 nsys 10
-1 shnm_cfg_dt667 shnm run.log_every=2|task.timestep=0.006666666666666667 nsys 10

@@ -1,3 +1,0 @@
-# 10 h on the P2P default of 18 Dec (configs/p2p_tools.toml: 0.5 rad/s, capsules, two-sphere reward, no delays or noise), m17
-0 h10_def_s0 nm run.seed=0|run.updates=1000000|eval.every=500|run.ckpt_every=10000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 600
-1 h10_def_s1 nm run.seed=1|run.updates=1000000|eval.every=500|run.ckpt_every=10000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 600

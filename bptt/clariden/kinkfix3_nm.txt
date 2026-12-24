@@ -1,8 +1,0 @@
-# Grasp rattle fix, round 3 (20 Dec): 60 min on the default (trains at 6.67 ms, plays at 3.33 ms), seed 0, against
-# kinkfix/kf2_base_s0 and s1. Soft contact onset (tool solimp d0 = 0 over 1 or 2 mm) and a longer tool spring
-# (solref 0.02 instead of the pairs' mixed 0.0125, which sits on the 2-substep clamp), set by solmix so the fingertips
-# keep their friction 1.0 (task.obj_solmix; priority would hand them the tool's 0.5).
-0 kf3_on1 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.obj_solimp=0,0.97,0.001,0.5,2|task.obj_solref=0.0125,1|task.obj_solmix=10000 bench 60
-1 kf3_on2 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.obj_solimp=0,0.97,0.002,0.5,2|task.obj_solref=0.0125,1|task.obj_solmix=10000 bench 60
-2 kf3_on2_tc20 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.obj_solimp=0,0.97,0.002,0.5,2|task.obj_solref=0.02,1|task.obj_solmix=10000 bench 60
-3 kf3_tc20 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.obj_solimp=0.7,0.97,0.00055,0.5,2|task.obj_solref=0.02,1|task.obj_solmix=10000 bench 60

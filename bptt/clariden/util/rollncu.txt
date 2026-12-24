@@ -1,3 +1,0 @@
-# Nsight Compute of one k_adjoint launch at 1,024 worlds, with and without DK_CONTACT_ROLL=1 (instruction-fetch stalls).
-0 n_base nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw ncu_adj 10
-1 n_roll nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%DK_CONTACT_ROLL=1 ncu_adj 10

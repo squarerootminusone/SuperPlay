@@ -1,6 +1,0 @@
-# 1 h tests of why the hand squeezes and drops (P2P default, configs/p2p_tools.toml, m17), node A: the default, the reach
-# term faded once lifted, a finger effort cost, fingertip friction 1.5
-0 w_base_s0 nm run.seed=0|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
-1 w_reach0_s0 nm run.seed=0|task.reach_hold=0|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
-2 w_grip1_s0 nm run.seed=0|task.w_grip=1|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
-3 w_tipmu_s0 nm run.seed=0|task.mu_rest=1|task.mu_tip=1.5|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60

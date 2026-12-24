@@ -1,4 +1,0 @@
-# 8-minute speed arms for the elliptic check (DK_FOREST_CONTACT_COOP=0: the cooperative contact adjoint off, which
-# m25's elliptic text edit does not handle), noisy, seed 0.
-2 cc_pyr_i1_nocoop nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=0|task.impratio=1|%DK_FOREST_CONTACT_COOP=0 bench 8
-3 cc_ell_i1_nocoop nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=0|task.cone=elliptic|task.impratio=1|%DK_FOREST_CONTACT_COOP=0 bench 8

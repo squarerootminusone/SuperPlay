@@ -1,6 +1,0 @@
-# Round 6 (21 Dec), node 1: friction cone x impratio, 2 h, noisy (configs/p2p_tools.toml), seed 0, 1,024 worlds, engine
-# env-m25d.sh (NablaEngine m25), the default without the hand pad; trained at 6.67 ms, scored at 3.33 and 6.67 ms.
-0 kf6_ell_i1_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=0|task.cone=elliptic|task.impratio=1 bench 120
-1 kf6_ell_i3_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=0|task.cone=elliptic|task.impratio=3 bench 120
-2 kf6_pyr_i1_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=0|task.cone=pyramidal|task.impratio=1 bench 120
-3 kf6_pyr_i3_s0 nm run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw|learner.num_envs=1024|run.seed=0|task.cone=pyramidal|task.impratio=3 bench 120

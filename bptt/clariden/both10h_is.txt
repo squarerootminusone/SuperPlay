@@ -1,3 +1,0 @@
-# 10 h of Isaac Lab play from scratch (authors' setup, 24,576 envs, 6 SAPG blocks), seeds 42 and 43, PLAY_EPOCHS=16400 (about 2.2 s an epoch on its own GPU)
-2 play_10h_s42 play - 0 agent.params.config.save_frequency=1000
-3 play_10h_s43 play - 0 agent.params.config.save_frequency=1000|agent.params.seed=43

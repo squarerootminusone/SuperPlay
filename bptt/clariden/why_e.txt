@@ -1,6 +1,0 @@
-# node E: the user's ideas: touching fingers stopped at a share of their servo force limit (force_cap 0.2, 0.4; free
-# fingers keep their lead), and a penalty on touching fingers pushing beyond 20% of their limit (w_touch_force 2, 10)
-0 w_fcap02_s0 nm run.seed=0|task.force_cap=0.2|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
-1 w_fcap04_s0 nm run.seed=0|task.force_cap=0.4|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
-2 w_tforce2_s0 nm run.seed=0|task.w_touch_force=2|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
-3 w_tforce10_s0 nm run.seed=0|task.w_touch_force=10|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60

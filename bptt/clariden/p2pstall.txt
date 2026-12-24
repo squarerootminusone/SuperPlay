@@ -1,6 +1,0 @@
-# Play2Perfect's reward (task.reward=p2p, friction 1.0 everywhere as round 8's p2p arm) against the same reward paying each
-# step's change of distance instead of progress beyond the best so far (task.p2p_progress=step), two seeds each.
-0 d_p2p_s0 nm eval.every=500|run.seed=0|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.mu_rest=0|task.reward=p2p bench 68
-1 d_p2p_s1 nm eval.every=500|run.seed=1|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.mu_rest=0|task.reward=p2p bench 68
-2 d_step_s0 nm eval.every=500|run.seed=0|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.mu_rest=0|task.reward=p2p|task.p2p_progress=step bench 68
-3 d_step_s1 nm eval.every=500|run.seed=1|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.mu_rest=0|task.reward=p2p|task.p2p_progress=step bench 68

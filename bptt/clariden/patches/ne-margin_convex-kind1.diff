@@ -1,7 +1,0 @@
-188c188,191
-<     seg = _sub(seg, "is_discrete(g1.type, g2.type)", "cy_disc(g1, g2)", "is_discrete calls", 4)
----
->     # (4 calls; 5 where the source records kind 1 for the adjoint's replay: a pair with a margin takes the GJK path,
->     # so it records no kind 1 either)
->     n_disc = seg.count("is_discrete(g1.type, g2.type)")
->     seg = _sub(seg, "is_discrete(g1.type, g2.type)", "cy_disc(g1, g2)", "is_discrete calls", n_disc if n_disc in (4, 5) else 4)

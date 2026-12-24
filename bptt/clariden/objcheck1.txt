@@ -1,6 +1,0 @@
-# GPU NAME DK_FP64 command
-0 c1_pool 0 python -c "from handplay import p2p_objects as po, scene; import mujoco, json; P=po.pool(); print(json.dumps(po.describe(P))); b=scene.p2p_bounds(P); m=mujoco.MjModel.from_xml_string(scene.compose(shape='p2p', p2p=b, cone='pyramidal')); print('nbody', m.nbody, 'ngeom', m.ngeom); mk=scene.p2p_model(m,P,0); print('ok mass', mk.body_mass[mk.nbody-1])"
-0 c1_cube64 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/c1_cube64.json --cube --per 2 --steps 45
-1 c1_box64 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/c1_box64.json --cyl 0 --per 4 --steps 45
-2 c1_all64 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/c1_all64.json --cyl 1 --per 4 --steps 45
-3 c1_box32 0 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/c1_box32.json --cyl 0 --per 4 --steps 45 --grad 0

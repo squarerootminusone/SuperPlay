@@ -1,2 +1,0 @@
-# raw run logs (compile autotune output, tens of MB); summaries and jsonl stay tracked
-timing/results/**/*.log

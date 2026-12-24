@@ -1,5 +1,0 @@
-# Arm speed, the 0.5 rad/s default on the same code, and a second seed at 0.5, 0.3 and 0.15 rad/s (arm_a.txt).
-0 sp_050_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0 bench 60
-1 sp_050_s1 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=1 bench 60
-2 sp_030_s1 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=1|task.d_arm=0.006 bench 60
-3 sp_015_s1 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=1|task.d_arm=0.003 bench 60

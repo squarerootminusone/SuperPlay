@@ -1,4 +1,0 @@
-# GPU NAME DK_FP64 command: several box sizes, MuJoCo on exact compiles vs on sized_models copies
-0 c11_size3_exact 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/c11_size3_exact.json --sizes 30x30x30+40x30x15+25x25x25 --per 2 --steps 45 --grad 0 --invweight per_world --mjexact
-1 c11_size3_copy 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/c11_size3_copy.json --sizes 30x30x30+40x30x15+25x25x25 --per 2 --steps 45 --grad 0 --invweight per_world
-2 c11_size2_small 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/c11_size2_small.json --sizes 30x30x30+29x29x29 --per 2 --steps 45 --grad 0 --invweight per_world --mjexact

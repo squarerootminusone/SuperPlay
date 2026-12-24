@@ -1,5 +1,0 @@
-# GPU NAME DK_FP64 command: the jittery arm gradient worlds (11, 18 of d46_arm): solver iterations 50 / 200 / 1000
-0 d46_arm_i50 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/d46_arm_i50.json --dists 4,6 --per 12 --steps 45 --arm --invweight per_world_mass --grad 24 --grad_free --mjnative
-1 d46_arm_i200 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/d46_arm_i200.json --dists 4,6 --per 12 --steps 45 --arm --invweight per_world_mass --grad 24 --grad_free --iters 200 --mjnative
-2 d46_arm_i1000 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/d46_arm_i1000.json --dists 4,6 --per 12 --steps 45 --arm --invweight per_world_mass --grad 24 --grad_free --iters 1000 --mjnative
-3 d46_i200 1 python tools/p2pcheck.py /iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/out/d46_i200.json --dists 4,6 --per 24 --steps 45 --grad 0 --iters 200 --mjnative

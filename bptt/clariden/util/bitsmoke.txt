@@ -1,3 +1,0 @@
-# Smoke of the bitwise phase: plain build and the k_adjoint cap at 128 (engine feat/sm90-forest-adj-cap, ENGINE=...).
-0 base
-1 adj128 DK_SM90_FOREST_ADJ_N=128

@@ -1,6 +1,0 @@
-# node C: exploration noise 0.05 and 0.2 (collector and window; the default 0.1), finger servos at half stiffness, and
-# fingertip friction 1.5 with the reach fade and effort cost
-0 w_noise05_s0 nm run.seed=0|learner.collector.noise=0.05|learner.window.act_noise=0.05|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
-1 w_noise2_s0 nm run.seed=0|learner.collector.noise=0.2|learner.window.act_noise=0.2|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
-2 w_kp05_s0 nm run.seed=0|task.finger_kp_scale=0.5|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60
-3 w_tipall_s0 nm run.seed=0|task.mu_rest=1|task.mu_tip=1.5|task.reach_hold=0|task.w_grip=1|run.updates=1000000|eval.every=500|run.ckpt_every=2000|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 60

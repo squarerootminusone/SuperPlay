@@ -1,6 +1,0 @@
-# Reward formulation on the 19 Dec default, 1 h: fixed 2 cm tolerance (no curriculum), no lift, no reach, and the
-# default's seed 1.
-0 sp2_tol2_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.p2p_tol1=0.02 bench 60
-1 sp2_nolift_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.w_lift=0 bench 60
-2 sp2_noreach_s0 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=0|task.w_reach=0 bench 60
-3 sp2_def_s1 nm eval.every=500|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|run.seed=1 bench 60

@@ -1,6 +1,0 @@
-# phase 4 on Clariden: the NablaMimic speed-ups Lyra got (phase 2's bundle failed on a nonexistent critic.precision key),
-# one per GPU, with a baseline on the same node
-0 shnm_base shnm - plain 4
-1 shnm_nocb shnm %XLA=nocb plain 4
-2 shnm_tf32 shnm learner.actor.precision=tf32 plain 4
-3 shnm_opt shnm run.log_every=50|%XLA=opt plain 4

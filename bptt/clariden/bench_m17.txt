@@ -1,7 +1,0 @@
-# m17 bench (17 Dec): the P2P default (p2p_tools.toml: 1,200 tools, chained goals, capsule handles) on NablaEngine main
-# b964795 (m17) with its speed switches, CODE=code-n2, ENVF=code-n2/bptt/clariden/env-m17.sh; 8 min each, no evaluation,
-# speed = median update_s from update 30. GPU 1: 300 tools + 25 cuboids; GPU 2: cylinder handles; GPU 3: the default on m13.
-0 default_m17 nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw bench 8
-1 mix_m17 nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.obj_per_type=25|task.obj_cuboids=true bench 8
-2 cyl_m17 nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|task.obj_capsule=false bench 8
-3 default_m13 nm run.seed=0|eval.every=1000000|learner.num_envs=1024|learner.window.remat=true|task.remat_names=true|%XLA=cbw|%PYTHONPATH=/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/NablaPO-mem/src:/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/engines/ne-6111678cb946/src:/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/code-n2/bptt|%DK_CACHE_DIR=/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/cache/dk-6111678cb946 bench 8
