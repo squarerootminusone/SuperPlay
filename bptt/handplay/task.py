@@ -64,6 +64,9 @@ class HandplayConfig(BenchConfig):
                             "independent of reach_hold so the receiving hand is pulled directly onto the tool for handover",
                             min=0.0, bitwise=True)
     ho_reach_scale: float = opt(0.12, "w_ho_reach: length scale (m) of receiving-hand reach shaping", min=1e-3, bitwise=True)
+    g1_reach_far: float = opt(0.0, "robot=g1: weight on the farther hand in _reach_dist: (1 - w)*min(d_L,d_R) + w*max(d_L,d_R) "
+                              "(e.g. 0.3 prevents one hand from collecting 100% reach reward on balls/boxes while the second "
+                              "hand stays idle)", min=0.0, max=0.5, bitwise=True)
     g1_kp_r_min: float = opt(0.0, "robot=g1: > 0 floors the reward sphere12 keypoint radius r_reward (m, e.g. 0.06) "
                              "so short tools keep strong rotational reward slope; 0: object's own r_reward",
                              min=0.0, bitwise=True)

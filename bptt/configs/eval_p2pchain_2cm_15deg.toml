@@ -1,0 +1,7 @@
+name = "p2pchain_2cm_15deg"
+help = "Play2Perfect play protocol: chained goals, 10 s timer per goal, up to 50; tolerance pinned at 2 cm (dmax <= 3 cm) and 15 deg rotation"
+family = "handplay"
+physics = "engine"
+scenario = "p2p_chain:0.02"
+envs = 256
+seed = 1

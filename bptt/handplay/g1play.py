@@ -511,6 +511,9 @@ class G1Play(HandPlay):
         if self.cfg.g1_hands == "left":
             return d[:, 0]
         d_min = jnp.min(d, -1)
+        if self.cfg.g1_reach_far > 0:
+            w_far = self.cfg.g1_reach_far
+            d_min = (1.0 - w_far) * d_min + w_far * jnp.max(d, -1)
         hr = self.cfg.g1_handover_reach
         if hr and lift is not None and sg_aux is not None:
             if hr == "zone":
