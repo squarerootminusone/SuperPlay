@@ -5,6 +5,12 @@
 Dexterous tool play and assembly with a Sharpa hand on a KUKA arm, built on
 [Play2Perfect](https://arxiv.org/abs/2606.26428) ([code](https://github.com/kushal2000/play2perfect)).
 
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/play2perfect-dark.svg"><img src="docs/assets/readme/play2perfect-light.svg" alt="Goals reached per episode against training time on Play2Perfect's tool play. Our NablaEngine on 4 GH200s reaches 20.8 goals, the score of Play2Perfect's released policy after 7 days on one A6000 (about 4 days on a GH200), in 10 minutes and ends at 29.6 after 1.8 h; on 1 GH200 it reaches 20.8 in 55 minutes and ends at 21.7 after 1.4 h. Play2Perfect's own PPO from scratch stays at 0 for the same 2 h. Training throughput: 869k samples per second on 4 GPUs, 3.33 times the 261k on one" width="880"></picture></p>
+
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/speed-dark.svg"><img src="docs/assets/readme/speed-light.svg" alt="Physics steps per second with gradients on one GH200, at 1,024 and 4,096 worlds: our NablaEngine m30 1.70 M and 2.59 M; the original NablaEngine 1.0.5 0.99 M at 1,024; MuJoCo Warp with pull request 1535 342k and 753k; MuJoCo C with finite differences on 288 CPU cores 61k and 73k; Genesis 9k and 31k; MJX 14k and 18k; DiffMJX 8k, and over 7 minutes per call at 4,096" width="880"></picture></p>
+
+Benchmarked on [Play2Perfect](https://arxiv.org/abs/2606.26428) with a 6.67 ms physics step (float32 on GH200; MuJoCo C in float64 on 288 CPU cores). Charts from [NablaEngine](https://github.com/squarerootminusone/NablaEngine).
+
 ## Additions over Play2Perfect
 
 - **Differentiable engine & trainer:** policies learn through the simulator's gradients on
