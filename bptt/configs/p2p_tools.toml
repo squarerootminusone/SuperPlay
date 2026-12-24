@@ -41,7 +41,7 @@
 # by training time (21.4/21.0 against 21.7) and learns more per update (same score with 71% of the updates, fewer stalls),
 # 64 falls behind (19.7/18.0); worth a longer run, where 48's per-update gain may pay off.
 # bptt.toml plus bptt/clariden/run_arms.sh's settings. Before: delta, 0.02, menagerie, 0, 0, positive, 1.0.
-techniques = []
+base = "_learner_nm.toml"
 # Since 18 Dec the hand does not pass through itself: 93 frictionless hand-hand pairs (task.self_pairs=env: shapes that
 # enclose each link's visible mesh for the thumb and palm, slab boxes for side-by-side fingers, trimmed shapes for the
 # links that sit within 1-2 mm in the open hand; all in sharpa_left_hand.xml). The hand touches the object and the table
@@ -137,85 +137,8 @@ act_hist = 4
 # at the same goals (2 h on Clariden, runs lp_mass_w16_s0 / s1 against lp_base_s0, clariden/lastpush_nm.txt).
 obs_mass = true
 
-[learner]
-num_envs = 1024
-gamma = 0.99
-
 [learner.window]
-horizon = 32
-act_noise = 0.1
-cot_clip = 3.0
-restart_value = false
 max_episode_steps = 6000
-remat = false
-
-[learner.targets]
-enabled = true
-steps = 8
-windows = 1
-step_rms = 0.03
-step_floor = 0.3
-lr = 0.0006
-batch = 16384
-clip = 3.0
-action_bound = 1.0
-
-[learner.critic]
-hidden = [1024, 1024, 512, 512]
-lam = 0.95
-epochs = 5
-minibatches = 4
-state = "pre"
-init = "mup"
-activation = "silu"
-out_scale = 0.0
-norm_kind = "count"
-norm_eps = 1e-08
-norm_source = "pre"
-grad_clip = 1.0
-norm = "ln1p"
-
-[learner.optim]
-lr = 0.0002
-b1 = 0.9
-b2 = 0.95
-global_clip = 0.0
-elem_clip = 0.0
-muon_rms = 0.1
-mup_scale = true
-
-[learner.schedule]
-warmup_steps = 100
-decay_steps = 4000
-decay_to = 0.1
-
-[learner.ema]
-decay = 0.999
-warmup = true
-
-[learner.actor]
-hidden = [1024, 1024, 512, 512]
-activation = "silu"
-init = "mup"
-out_scale = 0.0
-input_norm = true
-precision = "bf16x"
-norm = "ln1p"
-
-[learner.collector]
-replay_steps = 1000
-envs = 4096
-noise = 0.1
-
-[sampler]
-start = "uniform"
-env_reset_every = 16
-
-[run]
-updates = 1000000
-ckpt_every = 1000000
-log_every = 10
 
 [eval]
 protocol = "configs/eval_p2pchain_2cm.toml"
-every = 500

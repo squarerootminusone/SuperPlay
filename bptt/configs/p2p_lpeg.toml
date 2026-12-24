@@ -6,7 +6,7 @@
 # inserted pose, then the inserted pose; the reward is the levels reward (reach, lift, the dense keypoint term w_goal,
 # its bonus and w_far) against the stage's goal, plus w_stage once above the socket. The loose hole (5 mm per side)
 # first; the clearance curriculum then tightens socket_clear down to 0.5 mm.
-techniques = []
+base = "_learner_nm.toml"
 
 [task]
 family = "handplay"
@@ -58,86 +58,3 @@ quat_sign = "continuous"
 value_grad = 0.2
 episode_s = 10.0
 w_far = 2.0
-
-[learner]
-num_envs = 1024
-gamma = 0.99
-
-[learner.window]
-horizon = 32
-act_noise = 0.1
-cot_clip = 3.0
-restart_value = false
-max_episode_steps = 500
-remat = false
-
-[learner.targets]
-enabled = true
-steps = 8
-windows = 1
-step_rms = 0.03
-step_floor = 0.3
-lr = 0.0006
-batch = 16384
-clip = 3.0
-action_bound = 1.0
-
-[learner.critic]
-hidden = [1024, 1024, 512, 512]
-lam = 0.95
-epochs = 5
-minibatches = 4
-state = "pre"
-init = "mup"
-activation = "silu"
-out_scale = 0.0
-norm_kind = "count"
-norm_eps = 1e-08
-norm_source = "pre"
-grad_clip = 1.0
-norm = "ln1p"
-
-[learner.optim]
-lr = 0.0002
-b1 = 0.9
-b2 = 0.95
-global_clip = 0.0
-elem_clip = 0.0
-muon_rms = 0.1
-mup_scale = true
-
-[learner.schedule]
-warmup_steps = 100
-decay_steps = 4000
-decay_to = 0.1
-
-[learner.ema]
-decay = 0.999
-warmup = true
-
-[learner.actor]
-hidden = [1024, 1024, 512, 512]
-activation = "silu"
-init = "mup"
-out_scale = 0.0
-input_norm = true
-precision = "bf16x"
-norm = "ln1p"
-
-[learner.collector]
-replay_steps = 1000
-envs = 4096
-noise = 0.1
-
-[sampler]
-start = "uniform"
-env_reset_every = 16
-
-[run]
-updates = 1000000
-ckpt_every = 1000000
-log_every = 10
-
-[eval]
-protocol = "configs/eval_engine.toml"
-every = 500

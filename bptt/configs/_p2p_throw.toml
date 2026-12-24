@@ -1,0 +1,18 @@
+# Shared robot setup for single-arm KUKA iiwa 14 + Sharpa ball tasks.
+base = "_throw_base.toml"
+
+[task]
+arm = "iiwa14"
+arm_x = -0.8
+arm_z = -0.53
+arm_pose = "p2p"
+arm_table = true
+table = "p2p"
+cup_x = -0.05
+cup_z = 0.30
+arm_d = "0.0297,0.0297,0.0349,0.0262,0.0454,0.0471,0.0471"
+arm_servo = "p2p"
+arm_damping_ratio = 0.8
+arm_damping_joints = 4
+arm_torque = "real"
+quat_sign = "continuous"

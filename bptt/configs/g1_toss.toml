@@ -1,138 +1,16 @@
 # Two-handed Unitree G1 + dual Sharpa vertical toss-and-catch (64 dofs, 60 fused bodies, chained tosses).
-techniques = []
+base = "_g1_throw.toml"
 
 [task]
-family = "handplay"
-env = "cube"
-squash = "clip"
-clamp_grad = "ste"
-iterations = 10
-robot = "g1"
-hand = "sharpa"
-g1_mount_roll = -1.5707963
 g1_torso_col = false
-self_pairs = "env"
-hand_shapes = "enclose"
-mu_tip = 1.0
-mu_rest = 0.5
-shape = "sphere"
-half = 0.0335
-mass = 0.058
-invweight = "model"
-cone = "elliptic"
-impratio = 5.0
-timestep = 0.0033333333333333335
-play_timestep = 0.0
-obj_solimp = "0,0.97,0.003,0.5,2"
-obj_solref = "0.02,1"
-obj_solmix = 10000.0
-adj_clamp_kv = 1
 goals = "toss"
 cup_x = 0.04
-cup_z = 0.24
 reset_arm_noise = 0.03
 reset_joint_noise = 0.04
 toss_h_lo = 0.18
 toss_h_hi = 0.35
 hold_steps = 6
-finger_action = "absolute"
-finger_ema = 0.35
-d_arm = 0.05
-arm_ff = 0.5
-w_reach = 2.0
 w_launch = 2.5
-w_calm = 2.0
-w_wrap = 1.0
-w_up = 0.5
 w_catch = 30.0
 w_grip = 0.18
-w_act = 0.02
-w_vel_arm = 0.005
-w_vel_hand = 0.002
-value_grad = 0.2
 episode_s = 8.0
-remat_names = true
-log_terms = true
-
-[learner]
-num_envs = 1024
-gamma = 0.99
-
-[learner.window]
-horizon = 32
-act_noise = 0.1
-cot_clip = 3.0
-restart_value = false
-max_episode_steps = 400
-remat = true
-
-[learner.targets]
-enabled = true
-steps = 8
-windows = 1
-step_rms = 0.03
-step_floor = 0.3
-lr = 0.0006
-batch = 16384
-clip = 3.0
-action_bound = 1.0
-
-[learner.critic]
-hidden = [1024, 1024, 512, 512]
-lam = 0.95
-epochs = 5
-minibatches = 4
-state = "pre"
-init = "mup"
-activation = "silu"
-out_scale = 0.0
-norm_kind = "count"
-norm_eps = 1e-08
-norm_source = "pre"
-grad_clip = 1.0
-norm = "ln1p"
-
-[learner.optim]
-lr = 0.0002
-b1 = 0.9
-b2 = 0.95
-global_clip = 0.0
-elem_clip = 0.0
-muon_rms = 0.1
-mup_scale = true
-
-[learner.schedule]
-warmup_steps = 100
-decay_steps = 4000
-decay_to = 0.1
-
-[learner.ema]
-decay = 0.999
-warmup = true
-
-[learner.actor]
-hidden = [1024, 1024, 512, 512]
-activation = "silu"
-init = "mup"
-out_scale = 0.0
-input_norm = true
-precision = "bf16x"
-norm = "ln1p"
-
-[learner.collector]
-replay_steps = 600
-envs = 4096
-noise = 0.1
-
-[sampler]
-start = "uniform"
-env_reset_every = 16
-
-[run]
-updates = 1000000
-ckpt_every = 2000
-log_every = 20
-
-[eval]
-protocol = "configs/eval_engine.toml"
-every = 500

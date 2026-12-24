@@ -1,0 +1,8 @@
+# Shared robot setup for Unitree G1 + dual Sharpa ball tasks (64 dofs, 60 fused bodies).
+base = "_throw_base.toml"
+
+[task]
+robot = "g1"
+g1_mount_roll = -1.5707963
+cup_z = 0.24
+d_arm = 0.05

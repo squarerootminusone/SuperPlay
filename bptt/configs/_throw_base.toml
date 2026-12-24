@@ -1,0 +1,51 @@
+# Shared ball physics, contact, reward, and learner overrides for throw/catch/juggle/wall tasks
+# (67 mm tennis ball, NablaEngine m28, DK_SPEC_PRED=0, NABLA_SETTINGS.md fast primitive impacts).
+base = "_learner_nm.toml"
+
+[task]
+family = "handplay"
+env = "cube"
+squash = "clip"
+clamp_grad = "ste"
+iterations = 10
+hand = "sharpa"
+self_pairs = "env"
+hand_shapes = "enclose"
+mu_tip = 1.0
+mu_rest = 0.5
+shape = "sphere"
+half = 0.0335
+mass = 0.058
+invweight = "model"
+cone = "elliptic"
+impratio = 5.0
+timestep = 0.0033333333333333335
+play_timestep = 0.0
+obj_solimp = "0,0.97,0.003,0.5,2"
+obj_solref = "0.02,1"
+obj_solmix = 10000.0
+adj_clamp_kv = 1
+finger_action = "absolute"
+finger_ema = 0.35
+arm_ff = 0.5
+w_reach = 2.0
+w_calm = 2.0
+w_wrap = 1.0
+w_up = 0.5
+w_act = 0.02
+w_vel_arm = 0.005
+w_vel_hand = 0.002
+value_grad = 0.2
+remat_names = true
+log_terms = true
+
+[learner.window]
+max_episode_steps = 400
+remat = true
+
+[learner.collector]
+replay_steps = 600
+
+[run]
+ckpt_every = 2000
+log_every = 20
