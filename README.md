@@ -23,3 +23,7 @@ Dexterous tool play and assembly with a Sharpa hand on a KUKA arm, built on
 - `timing/`: speed comparisons against Isaac Lab.
 - `clariden/`, `lyra/`: job scripts for the Play2Perfect reproduction in Isaac Lab.
 - `tools/`, `notes/`, `figures/`.
+
+## Contributing / Agent Hygiene
+
+See [AGENTS.md](AGENTS.md). In particular, **do not commit one-off diagnostic, probe, or throwaway `*check.py` scripts** into `bptt/tools/` or `tools/` — run them from `/tmp` or local scratch, and keep `bptt/tools/` restricted to reusable training/eval/render/bank/parity tools.
