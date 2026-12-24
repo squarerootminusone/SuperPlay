@@ -11,46 +11,28 @@ them with MuJoCo: the goal pose as a translucent cube (white, green once the suc
 keypoints as coloured balls on the cube and on the goal. One mp4 and one contact sheet per episode.
 """
 import argparse
-import dataclasses
 import json
 import sys
 from pathlib import Path
 
 import numpy as np
 
-COLORS = [(0.95, 0.2, 0.2), (0.95, 0.8, 0.1), (0.2, 0.8, 0.3), (0.8, 0.3, 0.9)]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import _common  # noqa: E402
+
+COLORS = _common.COLORS
+add_geom = _common.add_geom
 
 
 def rollout(a):
     import jax
     import jax.numpy as jnp
     import mujoco
-    from nablapo.config import resolve
-    from nablapo.core import checkpoint
-    from nablapo.core.trainer import actor_spec_for, jax_setup
-    from nablapo.eval.runner import light_checkpoints
-    from nablapo.nets import actor as actor_net
-    from nablapo.tasks import registry
-    from handplay.task import _actor
-    jax_setup()
     run, out = Path(a.run), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    cfg = resolve(run / "config.resolved.toml").config
-    tcfg = cfg.task
-    for kv in a.set:
-        k, v = kv.split("=", 1)
-        k = k[5:]
-        cur = getattr(tcfg, k)
-        tcfg = dataclasses.replace(tcfg, **{k: (v.lower() in ("1", "true")) if isinstance(cur, bool) else type(cur)(v)})
-    task = registry.get(tcfg.family)(tcfg)
-    env = task.make_env()
-    spec = actor_spec_for(env, cfg, task.actor_family)
-    act = _actor(spec, {})
-    cks = dict(light_checkpoints(run))
-    u = max(cks)
-    arrays, meta = checkpoint.read(cks[u])
-    # a light checkpoint's "actor" is the one the evals score (the Polyak average where the run keeps one)
-    actor = checkpoint.restore(arrays, "actor", actor_net.init(jax.random.PRNGKey(0), spec))
+    loaded = _common.load_run(run, eval_mode=False, sets=a.set)
+    env, act, actor, u, meta = loaded["env"], loaded["act"], loaded["actor"], loaded["update"], loaded["meta"]
     which = str(meta.get("actor", "live"))
     tk, sp, n = env.task, env.task.spec, a.envs
 
@@ -103,15 +85,6 @@ def rollout(a):
     print(json.dumps(rec), flush=True)
 
 
-def add_geom(scn, typ, size, pos, mat, rgba):
-    import mujoco
-    if scn.ngeom >= scn.maxgeom:
-        return
-    mujoco.mjv_initGeom(scn.geoms[scn.ngeom], typ, np.asarray(size, np.float64), np.asarray(pos, np.float64),
-                        np.asarray(mat, np.float64).reshape(9), np.asarray(rgba, np.float32))
-    scn.ngeom += 1
-
-
 def render(a):
     import imageio
     import mujoco
@@ -127,18 +100,7 @@ def render(a):
     r = mujoco.Renderer(m, H, W)
     data = mujoco.MjData(m)
     ob = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "obj")
-
-    def ghost(mm):
-        """The object's geoms that collide (the goal ghost): (type, size, pos in the body, rotation in the body)."""
-        out_ = []
-        for g in range(mm.ngeom):
-            if int(mm.geom_bodyid[g]) != ob or (mm.geom_contype[g] == 0 and mm.geom_conaffinity[g] == 0):
-                continue
-            gq = np.zeros(9)
-            mujoco.mju_quat2Mat(gq, mm.geom_quat[g])
-            out_.append((int(mm.geom_type[g]), np.array(mm.geom_size[g]), np.array(mm.geom_pos[g]), gq.reshape(3, 3),
-                         tuple(float(x) for x in mm.geom_rgba[g])))
-        return out_
+    ghost = lambda mm: _common.obj_geoms(mm, ob)
     cam = mujoco.MjvCamera()
     cam.type = mujoco.mjtCamera.mjCAMERA_FREE
     cam.azimuth, cam.elevation, cam.distance = a.view

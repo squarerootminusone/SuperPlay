@@ -1,14 +1,12 @@
-import sys,json,numpy as np,mujoco
+import sys,json,pathlib,numpy as np,mujoco
 from concurrent.futures import ProcessPoolExecutor
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
+from handplay import geom
 B=sys.argv[1]; names=sys.argv[2:]
-def R(q):
-    w,x,y,z=np.moveaxis(q/np.linalg.norm(q,axis=-1,keepdims=True),-1,0)
-    return np.stack([1-2*(y*y+z*z),2*(x*y-z*w),2*(x*z+y*w),2*(x*y+z*w),1-2*(x*x+z*z),2*(y*z-x*w),2*(x*z-y*w),2*(y*z+x*w),1-2*(x*x+y*y)],-1).reshape(q.shape[:-1]+(3,3))
-ang=lambda M: np.degrees(np.arccos(np.clip((np.trace(M,axis1=-2,axis2=-1)-1)/2,-1,1)))
-T=lambda M: np.swapaxes(M,-1,-2)
-def rv(M):
-    a=np.arccos(np.clip((np.trace(M,axis1=-2,axis2=-1)-1)/2,-1,1)); v=np.stack([M[...,2,1]-M[...,1,2],M[...,0,2]-M[...,2,0],M[...,1,0]-M[...,0,1]],-1)
-    return v*np.where(a<1e-6,.5,a/(2*np.sin(np.maximum(a,1e-6))))[...,None]
+R = geom.quat_to_mat
+ang = lambda M: np.degrees(geom.rot_angle(M))
+T = lambda M: np.swapaxes(M, -1, -2)
+rv = geom.rotvec
 def fk(x):
     p,Q,pa,ob=x; m=mujoco.MjModel.from_binary_path(p); d=mujoco.MjData(m); o=np.zeros((len(Q),2,7))
     for i,q in enumerate(Q):

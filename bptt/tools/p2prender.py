@@ -19,22 +19,12 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from handplay import geom  # noqa: E402
 COL = dict(object=(0.15, 0.4, 0.85, 1.0), goal=(0.95, 0.95, 0.95, 0.35), table=(0.55, 0.45, 0.35, 1.0))
 G_ROBOT, G_OBJ, G_TABLE = -1, -5, -6                     # contact "geoms" of PhysX contacts (scene.json obj_geoms = [G_OBJ])
 
-
-def qmat(q):
-    w, x, y, z = q
-    return np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
-                     [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
-                     [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]])
-
-
-def mquat(R):
-    import mujoco
-    q = np.zeros(4)
-    mujoco.mju_mat2Quat(q, R.reshape(-1))
-    return q
+qmat = geom.quat_to_mat
+mquat = geom.mat_to_quat
 
 
 def physx_contacts(rows, Rt, pt):
@@ -294,7 +284,7 @@ def main():
             imageio.mimwrite(out / f"p2p_{c}.mp4", frames, fps=cl["fps"], quality=8, macro_block_size=1)
             idx = np.linspace(0, len(frames) - 1, 6).astype(int)
             imageio.imwrite(out / f"p2p_sheet_{c}.png", np.concatenate([frames[i][::2, ::2] for i in idx], 1))
-        print(f"CLIP {c} {cl['kind']} env {cl['env']} {T_} frames, shapes {[(p_, at["type"]) for p_, at in parts]}", flush=True)
+        print(f"CLIP {c} {cl['kind']} env {cl['env']} {T_} frames, shapes {[(p_, at['type']) for p_, at in parts]}", flush=True)
     print("P2P_RENDER_OK", flush=True)
 
 

@@ -13,12 +13,16 @@ step and its terms over those worlds.
 """
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import mujoco
 import numpy as np
 
-from g1palm import TIGHT, body_class
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from _common import TIGHT  # noqa: E402
+from g1palm import body_class  # noqa: E402
 
 
 def corners(m, ob, q, oq):
@@ -85,6 +89,8 @@ def main():
                     tilt[st].append(np.degrees(np.arcsin(min(1.0, abs(R[2, 0])))))
                 d.qpos[:] = q
                 d.qvel[:] = z["qvel"][t, j]
+                if "ctrl" in z:
+                    d.ctrl[:] = z["ctrl"][t, j]
                 mujoco.mj_forward(mk, d)
                 f6 = np.zeros(6)
                 sides = set()
@@ -104,7 +110,10 @@ def main():
                         continue
                     if st == "levered":
                         F["hand_lev"] += fn
-                    sides.add("left" if "left" in nm else "right")
+                    if "left" in nm:
+                        sides.add("left")
+                    elif "right" in nm:
+                        sides.add("right")
                     F[body_class(nm)] += fn
                     if og == mujoco.mj_name2id(mk, mujoco.mjtObj.mjOBJ_GEOM, "obj_head"):
                         F["head"] += fn

@@ -21,11 +21,14 @@ import jax.numpy as jnp
 import mujoco
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import _common  # noqa: E402
+from handplay import g1, two_hand_objects as tho  # noqa: E402
 
 
 def pct(x, p):
-    return round(float(np.percentile(x, p)), 2) if len(x) else None
+    return _common.pct(x, p, ndigits=2)
 
 
 def main():
@@ -36,26 +39,13 @@ def main():
     ap.add_argument("--max-steps", type=int, default=2000, help="rollout steps for autopsy trace (2000 = 40 s)")
     a = ap.parse_args()
 
-    from nablapo.config import resolve
-    from nablapo.core import checkpoint
-    from nablapo.core.trainer import actor_spec_for, jax_setup
-    from nablapo.eval.runner import light_checkpoints, load_protocol
-    from nablapo.nets import actor as actor_net
     from nablapo.tasks import registry
 
-    jax_setup()
-    run = Path(a.run)
-    cfg = resolve(run / "config.resolved.toml").config
-    tcfg = cfg.task
-    task = registry.get(tcfg.family)(tcfg)
-    env = task.make_env(eval_mode=True)
-    spec = actor_spec_for(env, cfg, task.actor_family)
-    proto = load_protocol(a.protocol)
-
-    cks = dict(light_checkpoints(run))
-    u = max(cks)
-    arrs, meta = checkpoint.read(cks[u])
-    actor = checkpoint.restore(arrs, "actor", actor_net.init(jax.random.PRNGKey(0), spec))
+    loaded = _common.load_run(a.run, protocol=a.protocol, eval_mode=True)
+    run, tcfg, env, spec, proto, act_apply, actor = (
+        loaded["run"], loaded["tcfg"], loaded["env"], loaded["spec"], loaded["proto"], loaded["act"], loaded["actor"]
+    )
+    u, meta = loaded["update"], loaded["meta"]
     print(f"=== AUTOPSY: {run.name} u={u} (actor={meta.get('actor')}) ===", flush=True)
 
     # 1. Counterfactual evaluator sweeps (zero training!)
@@ -91,51 +81,26 @@ def main():
     B = a.envs
     m = env.task.original
     sp = env.task.spec
-    c = sp.consts(env.task)
-    L = c["L"]
-    act_apply, _, _ = actor_net.make(spec)
     tables = env.tables()
     e = env.bind(tables)
 
-    # Identify left & right arm joint indices (qpos, qvel, actuator, forcelim, kp, kv, qlo, qhi)
-    arm_names = ["shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow", "wrist_roll", "wrist_pitch", "wrist_yaw"]
-    arm_q, arm_v, arm_act, arm_kp, arm_kv, arm_flim, arm_qlo, arm_qhi = [], [], [], [], [], [], [], []
-    act_names = list(L["names"])
-    for side in ("left", "right"):
-        for jn in arm_names:
-            full_j = f"{side}_{jn}_joint"
-            jid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, full_j)
-            qa = int(m.jnt_qposadr[jid])
-            va = int(m.jnt_dofadr[jid])
-            # find actuator for this joint
-            ai = [i for i in range(m.nu) if int(m.actuator_trnid[i, 0]) == jid][0]
-            arm_q.append(qa)
-            arm_v.append(va)
-            arm_act.append(ai)
-            arm_kp.append(float(m.actuator_gainprm[ai, 0]))
-            arm_kv.append(float(-m.actuator_biasprm[ai, 2]))
-            fl = float(m.actuator_forcerange[ai, 1]) if m.actuator_forcelimited[ai] else 1e6
-            arm_flim.append(fl)
-            arm_qlo.append(float(m.jnt_range[jid, 0]))
-            arm_qhi.append(float(m.jnt_range[jid, 1]))
-    arm_q = np.array(arm_q, np.int32)
-    arm_v = np.array(arm_v, np.int32)
-    arm_act = np.array(arm_act, np.int32)
-    arm_kp = np.array(arm_kp, np.float32)
-    arm_kv = np.array(arm_kv, np.float32)
-    arm_flim = np.array(arm_flim, np.float32)
-    arm_qlo = np.array(arm_qlo, np.float32)
-    arm_qhi = np.array(arm_qhi, np.float32)
+    arm_names = list(g1.ARM)
+    aspec = _common.arm_joint_spec(m)
+    arm_q, arm_v, arm_act = aspec["q"], aspec["v"], aspec["act"]
+    arm_kp, arm_kv, arm_flim = aspec["kp"], aspec["kv"], aspec["flim"]
+    arm_qlo, arm_qhi = aspec["qlo"], aspec["qhi"]
     print("  Arm servo specs (left 7):", flush=True)
     for k, jn in enumerate(arm_names):
         print(f"    {jn:16s}: kp={arm_kp[k]:5.1f} kv={arm_kv[k]:4.1f} flim={arm_flim[k]:4.1f}Nm range=[{math.degrees(arm_qlo[k]):6.1f}, {math.degrees(arm_qhi[k]):6.1f}]deg")
 
     # Initialize eval worlds identically to ChainEvaluator
+    tol_m = float(proto["scenario"].split(":")[1])
+    rot_lim = tcfg.p2p_rot_tol if tcfg.p2p_rot_tol > 0 else 180.0
     key = jax.random.PRNGKey(int(proto.get("seed", 1)))
-    s = e.batch_reset(key, B)
-    # Pin gseed = -(1..B) and tol = 0.02 just like ChainEvaluator
-    gseed = -jnp.arange(1, B + 1, dtype=jnp.float32)
-    aux = {**s.ts.aux, "gseed": gseed, "tol": jnp.full((B,), 0.02, jnp.float32)}
+    k0, _, _, key = jax.random.split(key, 4)
+    s = e.batch_reset(k0, B)
+    gseed = -1.0 - jnp.arange(B, dtype=jnp.float32) % 512
+    aux = {**s.ts.aux, "gseed": gseed, "tol": jnp.full((B,), tol_m, jnp.float32), "clk": jnp.full((B,), -1e9, jnp.float32)}
     s = sp.bank_start(env.task, s, aux)
 
     aq_j, av_j, aa_j = jnp.asarray(arm_q), jnp.asarray(arm_v), jnp.asarray(arm_act)
@@ -187,8 +152,7 @@ def main():
     oid0 = np.asarray(jax.device_get(s.ts.aux["oid"])).astype(int)
     rest_z0 = np.asarray(jax.device_get(s.ts.aux["rest_z"]))
     P = sp.pool
-    from handplay import p2p_objects as po
-    subtypes = [po.TYPES[int(P["type"][i])] for i in oid0]
+    subtypes = [tho.TYPES[int(P["type"][i])] for i in oid0]
     start_y = op[0, :, 1]
 
     # Segment each episode into goal attempts (g = 0, 1, 2, 3 = local; g >= 4 = post-cross)
@@ -244,10 +208,10 @@ def main():
             tau_sat = tau_cmd >= 0.90 * fl_s
             lag_deg = np.degrees(np.abs(tg_c - q_c))
             # Check if within tol on at least 1 step
-            both_once = bool(np.any((dm <= 0.03) & (rt <= 15.0)))
-            pos_once = bool(np.any(dp <= 0.02))
-            dmax_once = bool(np.any(dm <= 0.03))
-            rot_once = bool(np.any(rt <= 15.0))
+            both_once = bool(np.any((dm <= 1.5 * tol_m) & (rt <= rot_lim)))
+            pos_once = bool(np.any(dp <= tol_m))
+            dmax_once = bool(np.any(dm <= 1.5 * tol_m))
+            rot_once = bool(np.any(rt <= rot_lim))
             ever_lifted = bool(np.any(oz > rest_z0[b] + 0.03))
             end_on_table = bool(oz[-1] <= rest_z0[b] + 0.02)
             end_oob = bool(oob[ts[-1], b])

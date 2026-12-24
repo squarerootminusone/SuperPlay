@@ -14,6 +14,8 @@ from pathlib import Path
 
 import numpy as np
 
+from . import geom
+
 HAND_XML = Path(__file__).parent / "assets" / "shadow_right_hand.xml"
 # Play2Perfect's left Sharpa hand, converted by tools/sharpa_mjcf.py (primitive collision shapes, its servo gains);
 # sharpa/ also holds the visual meshes of the hand and of the arm (drawing only, visual=True)
@@ -822,7 +824,6 @@ def layout(m):
     """Index tables of the compiled scene (a mujoco.MjModel): joints, actuators, bodies, and for each actuator the
     joints its servo reads (the J0 servos read a tendon, the sum of two joints)."""
     import mujoco
-    from . import geom
     jid = lambda n: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n)
     bid = lambda n: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, n)
     names = [mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_ACTUATOR, i) for i in range(m.nu)]
@@ -855,7 +856,6 @@ def rest(m, L):
 
 def pose0(m, L):
     """The start pose before noise: qpos0 with the four fingers bent a little and the thumb opposed."""
-    from . import geom
     return geom.finger_pose0(m, L["joint_names"], L["hand"])
 
 
@@ -887,7 +887,7 @@ def arm_home(m, L, q0, pos, mat, pose=None):
             r = least_squares(res, seed, args=(seed,), bounds=(lim[:, 0] + 0.1, lim[:, 1] - 0.1))
             p, R = fk(r.x)
             ep = float(np.linalg.norm(p - pos))
-            er = float(np.arccos(np.clip((np.trace(R.T @ mat) - 1) / 2, -1, 1)))
+            er = float(geom.rot_angle(R, mat))
             margin = float(np.min(np.minimum(r.x - lim[:, 0], lim[:, 1] - r.x)))
             score = (round(ep + 0.1 * er, 4), -margin)
             if best is None or score < best[0]:

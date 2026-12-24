@@ -5,7 +5,6 @@ RUN/eval_<protocol name>.json. (nablapo-eval builds an encoder-decoder actor for
   [--set task.x=y ...] [--suffix NAME]   (task changes for the evaluation only, e.g. a policy trained with a soft
                                           contact scored in the default physics; results in eval_<protocol>_NAME.json)
 """
-import dataclasses
 import argparse
 import json
 import sys
@@ -30,13 +29,8 @@ def main():
     from nablapo.tasks import registry
     jax_setup()
     run = Path(a.run)
-    cfg = resolve(run / "config.resolved.toml").config
+    cfg = resolve(run / "config.resolved.toml", list(a.set)).config
     tcfg = cfg.task
-    for kv in a.set:
-        k, v = kv.split("=", 1)
-        k = k[5:]
-        cur = getattr(tcfg, k)
-        tcfg = dataclasses.replace(tcfg, **{k: (v.lower() in ("1", "true")) if isinstance(cur, bool) else type(cur)(v)})
     task = registry.get(tcfg.family)(tcfg)
     env = task.make_env(eval_mode=True)               # task.play_timestep, if set
     spec = actor_spec_for(env, cfg, task.actor_family)

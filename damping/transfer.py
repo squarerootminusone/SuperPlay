@@ -5,7 +5,7 @@
 
 The delayed actions are kept in the state as the recurrent memory is (aux["late"], oldest first). One line per
 checkpoint and delay."""
-import argparse, dataclasses, json, sys, time
+import argparse, json, sys, time
 from pathlib import Path
 
 
@@ -28,11 +28,8 @@ def main():
     from nablapo.tasks import registry
     jax_setup()
     run = Path(a.run)
-    cfg = resolve(run / "config.resolved.toml").config
+    cfg = resolve(run / "config.resolved.toml", list(a.set)).config
     tcfg = cfg.task
-    for kv in a.set:
-        k, v = kv.split("=", 1); k = k[5:]; cur = getattr(tcfg, k)
-        tcfg = dataclasses.replace(tcfg, **{k: (v.lower() in ("1", "true")) if isinstance(cur, bool) else type(cur)(v)})
     task = registry.get(tcfg.family)(tcfg)
     env = task.make_env()
     spec = actor_spec_for(env, cfg, task.actor_family)

@@ -25,7 +25,10 @@ from pathlib import Path
 
 import numpy as np
 
+from scipy.spatial.transform import Rotation
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from handplay import geom  # noqa: E402
 ROOT = "left_hand_C_MC"
 BOX = ("left_hand_C_MC", "left_pinky_MC")
 SLAB = {"PP": 0.5, "MP": 0.75, "DP": 0.75}              # the side slabs' share of the enclosing box's height, per phalanx
@@ -50,18 +53,11 @@ P2P_PALM_LINK7 = np.array([0.0, -0.02, 0.16])
 
 
 def rpy_mat(rpy):
-    r, p, y = rpy
-    cr, sr, cp, sp, cy, sy = np.cos(r), np.sin(r), np.cos(p), np.sin(p), np.cos(y), np.sin(y)
-    return np.array([[cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr],
-                     [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr],
-                     [-sp, cp * sr, cp * cr]])
+    return Rotation.from_euler("xyz", rpy).as_matrix()
 
 
 def mat_quat(R):
-    import mujoco
-    q = np.zeros(4)
-    mujoco.mju_mat2Quat(q, np.asarray(R, np.float64).reshape(9))
-    return q
+    return geom.mat_to_quat(R)
 
 
 def origin(el):

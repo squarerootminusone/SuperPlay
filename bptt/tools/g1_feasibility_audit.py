@@ -11,7 +11,6 @@ Usage:
   python tools/g1_feasibility_audit.py [--bank g1_bank_v4.npz]
 """
 import argparse
-import json
 import math
 import sys
 from pathlib import Path
@@ -19,58 +18,24 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import _common  # noqa: E402
+from handplay import bimanual, g1, g1play, geom, two_hand_objects as tho  # noqa: E402
 
 
 def rot_err_deg(R1, R2):
-    tr = float(np.trace(R1.T @ R2))
-    return math.degrees(math.acos(np.clip((tr - 1.0) * 0.5, -1.0, 1.0)))
+    return math.degrees(float(geom.rot_angle(R1, R2)))
 
 
-def solve_6dof_ik(m, d, dofs, qadrs, site_id, tgt_pos, tgt_R, q_init, iters=60, damp=1e-3):
-    """Damped least-squares 6-DoF IK respecting joint limits; returns (q_sol, pos_err_m, rot_err_deg)."""
-    q = q_init.copy()
-    qlo = np.array([m.jnt_range[m.dof_jntid[j], 0] for j in dofs])
-    qhi = np.array([m.jnt_range[m.dof_jntid[j], 1] for j in dofs])
-    jp = np.zeros((3, m.nv))
-    jr = np.zeros((3, m.nv))
-    for _ in range(iters):
-        d.qpos[qadrs] = q
-        mujoco.mj_kinematics(m, d)
-        mujoco.mj_comPos(m, d)
-        p = d.site_xpos[site_id]
-        R = d.site_xmat[site_id].reshape(3, 3)
-        ep = tgt_pos - p
-        # Orientation error vector in world frame
-        Re = tgt_R @ R.T
-        ang = math.acos(np.clip((np.trace(Re) - 1.0) * 0.5, -1.0, 1.0))
-        if ang < 1e-6:
-            er = np.zeros(3)
-        else:
-            axis = np.array([Re[2, 1] - Re[1, 2], Re[0, 2] - Re[2, 0], Re[1, 0] - Re[0, 1]]) / (2.0 * math.sin(ang) + 1e-12)
-            er = axis * ang
-        if np.linalg.norm(ep) < 1e-3 and ang < math.radians(1.0):
-            break
-        mujoco.mj_jacSite(m, d, jp, jr, site_id)
-        J = np.vstack([jp[:, dofs], 0.35 * jr[:, dofs]])  # balance m and rad
-        e = np.concatenate([ep, 0.35 * er])
-        dq = J.T @ np.linalg.solve(J @ J.T + damp * np.eye(6), e)
-        step = min(1.0, 0.5 / (np.linalg.norm(dq) + 1e-9))
-        q = np.clip(q + step * dq, qlo, qhi)
+def solve_6dof_ik(m, d, dofs, qadrs, site_id, tgt_pos, tgt_R, q_init, iters=60, damp=0.03):
+    """Damped least-squares 6-DoF IK delegating to bimanual.ik; returns (q_sol, pos_err_m, rot_err_deg)."""
+    q = bimanual.ik(m, d, dofs, site_id, tgt_pos, tgt_R, w_rot=0.35, iters=iters, damp=damp, q0=q_init)
     d.qpos[qadrs] = q
     mujoco.mj_kinematics(m, d)
     p = d.site_xpos[site_id]
     R = d.site_xmat[site_id].reshape(3, 3)
     return q, float(np.linalg.norm(tgt_pos - p)), rot_err_deg(tgt_R, R)
-
-
-def quat_to_mat(q):
-    w, x, y, z = q / (np.linalg.norm(q) + 1e-12)
-    return np.array([
-        [1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
-        [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
-        [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)],
-    ], dtype=np.float64)
 
 
 def main():
@@ -81,7 +46,6 @@ def main():
     a = ap.parse_args()
 
     from nablapo.config import resolve
-    from handplay import g1, g1play, two_hand_objects as tho, bimanual
     from handplay.task import spec_class
 
     cfg = resolve("configs/g1_play.toml", [f'task.g1_bank="{a.bank}"']).config.task
@@ -91,28 +55,15 @@ def main():
     L = g1play.layout(m)
 
     # Set home pose
-    pose0 = np.array(m.qpos0, np.float64)
-    for j in range(m.njnt):
-        qa, nm = int(m.jnt_qposadr[j]), L["joint_names"][j]
-        if nm.endswith("_MCP_FE") and "thumb" not in nm:
-            pose0[qa] = 0.3
-        if nm.endswith("_thumb_CMC_FE"):
-            pose0[qa] = 0.6
-    d.qpos[:] = pose0
+    d.qpos[:] = geom.finger_pose0(m, L["joint_names"], "sharpa")
     g1.home(m, d, g1.HOME)
     q_home = d.qpos.copy()
 
     arm_names = list(g1.ARM)
-    arm_dofs = {s: [int(m.jnt_dofadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, f"{s}_{jn}_joint")]) for jn in arm_names] for s in ("left", "right")}
-    arm_qadrs = {s: [int(m.jnt_qposadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, f"{s}_{jn}_joint")]) for jn in arm_names] for s in ("left", "right")}
-    arm_flim = {}
-    for s in ("left", "right"):
-        fl = []
-        for jn in arm_names:
-            jid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, f"{s}_{jn}_joint")
-            ai = [i for i in range(m.nu) if int(m.actuator_trnid[i, 0]) == jid][0]
-            fl.append(float(m.actuator_forcerange[ai, 1]))
-        arm_flim[s] = np.array(fl)
+    aspec = _common.arm_joint_spec(m)["per_side"]
+    arm_dofs = {s: aspec[s]["dofs"] for s in g1.SIDES}
+    arm_qadrs = {s: aspec[s]["qadrs"] for s in g1.SIDES}
+    arm_flim = {s: aspec[s]["flim"] for s in g1.SIDES}
     palm_sites = {"left": L["palm_sites"][0], "right": L["palm_sites"][1]}
 
     # 1. Exact mass & gravity torque breakdown
@@ -142,11 +93,9 @@ def main():
         ("box_side_in (0.00, 0.12, 0.22)", np.array([0.00,  0.12, 0.22]), None),  # palm facing -y for box/ball
         ("box_far_in  (0.10, 0.13, 0.18)", np.array([0.10,  0.13, 0.18]), None),
     ]
-    # Build palm-facing-(-y) rotation for left hand (palm normal = local -z? Check palm_down!)
+    # Build palm-facing-(-y) rotation for left hand
     R_pd = g1.palm_down("left")
-    # In palm_down, palm normal points along -z; rotate +90 deg about x so -z points along +y? Wait: Rx(+90)*[0,0,-1] = [0,+1,0], Rx(-90)*[0,0,-1] = [0,-1,0]
-    Rx_m90 = np.array([[1, 0, 0], [0, 0, 1], [0, -1, 0]], float)
-    R_in_left = Rx_m90 @ R_pd
+    R_in_left = geom.rotx(-0.5 * math.pi) @ R_pd
 
     print("\n=== 2. GRAVITY TORQUES & EXACT MAX PAYLOAD ACROSS WORKSPACE (LEFT ARM, NO GRAVCOMP) ===")
     dofs_l, qadrs_l, flim_l = arm_dofs["left"], arm_qadrs["left"], arm_flim["left"]
@@ -227,8 +176,7 @@ def main():
     # In Sharpa palm_down: palm local axes when wrist forward (+x): let's read R_pd directly!
     # At palm_down("left"): palm site x/y/z in world: check which palm axis aligns with forearm (+x) and palm normal (-z)
     print(f"  palm_down('left') columns (x,y,z in world):\n{np.round(R_pd, 2)}")
-    rolls = [np.array([[1, 0, 0], [0, math.cos(th), -math.sin(th)], [0, math.sin(th), math.cos(th)]])
-             for th in np.linspace(0, 2 * math.pi, 8, endpoint=False)]
+    rolls = [geom.rotx(th) for th in np.linspace(0, 2 * math.pi, 8, endpoint=False)]
     # Check both orientations of handle (for headless tools) or handle pointing back along -x (R_tool[:,0] = head dir, so forearm along +x_tool!)
     # Wait: in g1goals.py, h = -R[:,0] points from grip toward shoulder! So forearm (+x_world at home) points along +R[:,0] (toward head)!
     # Therefore at neutral grasp (tool +x along palm +x, palm normal pointing at handle), R_palm_world = R_tool @ roll @ R_pd_local
@@ -237,19 +185,19 @@ def main():
     # Thus for arbitrary tool orientation R_tool: target palm R = R_tool @ roll @ R_pd!
     # Also check flipped handle (180 deg about z) for symmetric/headless tools, AND check palm offset = -0.025 * R_palm[:,2]? No, palm_site is ALREADY at grasp center!
 
-    tool_ok_exact, tool_ok_15, tool_ok_pos_only, tool_fail_rot, tool_fail_pos, tool_low_z, tool_tau_sat = 0, 0, 0, 0, 0, 0, 0
+    tool_ok_15, tool_fail_rot, tool_fail_pos, tool_low_z, tool_tau_sat = 0, 0, 0, 0, 0
     tool_ers, tool_eps = [], []
     for k_idx in range(a.n_tool):
         oi = int(rng.choice(tool_oids))
         ch = int(rng.randint(0, z["pos"].shape[1]))
         gi = int(rng.randint(0, 4))  # local goals 0..3!
         gp = z["pos"][oi, ch, gi].astype(float)
-        gR = quat_to_mat(z["quat"][oi, ch, gi].astype(float))
+        gR = geom.quat_to_mat(z["quat"][oi, ch, gi].astype(float))
         head_on = float(P["head_on"][oi])
         hl = float(P["r_reward"][oi])
         grip = gp - 0.35 * hl * head_on * gR[:, 0]
         # Try both sides, all 8 rolls (and flipped if no head)
-        best = (999.0, 999.0, 0.0, False)  # (score, pos_cm, rot_deg, tau_ok)
+        best = (999.0, 999.0, 180.0, False, 0.0)  # (score, pos_cm, rot_deg, tau_ok, pz)
         flips = [np.eye(3)] if head_on > 0.5 else [np.eye(3), np.diag([-1.0, -1.0, 1.0])]
         for side in ("left", "right"):
             R_base = g1.palm_down(side)
@@ -292,8 +240,7 @@ def main():
     # 5. Two-Hand BigBox IK Feasibility: Current (20-26 cm) vs Smaller Box Sizes (12, 14, 16, 18 cm)!
     print(f"\n=== 5. TWO-HAND BIGBOX 6-DoF IK FEASIBILITY: CURRENT (20-26cm) vs SMALLER BOXES ===")
     box_oids = np.where(z["kind"] == tho.KINDS.index("bigbox"))[0]
-    Rx_p90 = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], float)
-    R_in_right = Rx_p90 @ g1.palm_down("right")
+    R_in_right = geom.rotx(0.5 * math.pi) @ g1.palm_down("right")
 
     samples_box = [(int(rng.choice(box_oids)), int(rng.randint(0, z["pos"].shape[1])), int(rng.randint(0, 10))) for _ in range(a.n_box)]
     for label, override_width_cm in [("current pool (20-26 cm)", None), ("18 cm box", 18.0), ("16 cm box", 16.0), ("14 cm box", 14.0), ("12 cm box", 12.0)]:
@@ -301,7 +248,7 @@ def main():
         errs = []
         for oi, ch, gi in samples_box:
             gp = z["pos"][oi, ch, gi].astype(float)
-            gR = quat_to_mat(z["quat"][oi, ch, gi].astype(float))
+            gR = geom.quat_to_mat(z["quat"][oi, ch, gi].astype(float))
             # Find face normal most along +y (same as g1goals.py)
             ycomp = gR[1, :]
             k_ax = int(np.argmax(np.abs(ycomp)))
@@ -310,9 +257,8 @@ def main():
             lp = gp + (half_w + 0.01) * n_dir
             rp = gp - (half_w + 0.01) * n_dir
             # Solve 6-DoF IK for left palm at lp facing -n_dir, right palm at rp facing +n_dir
-            # Align -y_world -> -n_dir (approximate via R_in_left rotated about z to align y with n_dir)
             yaw = math.atan2(-n_dir[0], n_dir[1])
-            Rz = np.array([[math.cos(yaw), -math.sin(yaw), 0], [math.sin(yaw), math.cos(yaw), 0], [0, 0, 1]])
+            Rz = geom.rotz(yaw)
             d.qpos[:] = q_home
             _, epl, erl = solve_6dof_ik(m, d, arm_dofs["left"], arm_qadrs["left"], palm_sites["left"], lp, Rz @ R_in_left, q_home[arm_qadrs["left"]], iters=50)
             _, epr, err = solve_6dof_ik(m, d, arm_dofs["right"], arm_qadrs["right"], palm_sites["right"], rp, Rz @ R_in_right, q_home[arm_qadrs["right"]], iters=50)

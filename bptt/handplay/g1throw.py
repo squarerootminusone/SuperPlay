@@ -4,52 +4,17 @@ Fits inside NablaEngine's fast <=64-dof, <=64-body forest path (14 arm + 44 fing
 and uses the fast-impact contact settings from NABLA_SETTINGS.md (elliptic cone, impratio 5, 3.33 ms, 3 mm soft onset,
 adj_clamp_kv=1, DK_SPEC_PRED=0).
 """
-import json
 import math
-import re as _re
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 
-from . import bimanual, g1, scene
+from . import bimanual, g1, geom, scene
 from .env import F32, HandPlay, KP, mv, norm
+from .g1play import layout
 
 G1_BALL_GOALS = ("catch", "toss", "wall", "juggle")
-
-
-def layout(m):
-    """Index tables of the two-hand G1 ball scene (same layout convention as g1play.layout)."""
-    import mujoco
-    jid = lambda n: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n)
-    bid = lambda n: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, n)
-    names = [mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_ACTUATOR, i) for i in range(m.nu)]
-    read = np.zeros((m.nu, m.nq), np.float32)
-    for i in range(m.nu):
-        if int(m.actuator_trntype[i]) == int(mujoco.mjtTrn.mjTRN_TENDON):
-            t = int(m.actuator_trnid[i, 0])
-            for w in range(m.tendon_adr[t], m.tendon_adr[t] + m.tendon_num[t]):
-                read[i, m.jnt_qposadr[m.wrap_objid[w]]] = m.wrap_prm[w]
-        else:
-            read[i, m.jnt_qposadr[m.actuator_trnid[i, 0]]] = 1.0
-    oj = jid("obj")
-    robot = [j for j in range(m.njnt) if j != oj]
-    arm_j = [n for s in g1.SIDES for n in g1.arm_joints(s)]
-    tips = [t for s in g1.SIDES for t in g1.tip_bodies(s)]
-    off = np.asarray(json.loads(scene.SHARPA_META.read_text())["tip_offset"], np.float32)
-    S = np.asarray(bimanual.S, np.float32)
-    sites = [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, g1.palm_site(s)) for s in g1.SIDES]
-    assert min(sites) >= 0 and min(bid(t) for t in tips) >= 0
-    return dict(
-        names=names, read=read, obj_q=int(m.jnt_qposadr[oj]), obj_v=int(m.jnt_dofadr[oj]),
-        hand_q=np.array([m.jnt_qposadr[j] for j in robot], np.int32),
-        hand_v=np.array([m.jnt_dofadr[j] for j in robot], np.int32),
-        base_q=np.array([m.jnt_qposadr[jid(n)] for n in arm_j], np.int32), arm=True,
-        base_act=np.array([names.index(f"A_{n}") for n in arm_j], np.int32), obj_body=bid("obj"),
-        tip_bodies=[bid(t) for t in tips], tip_offsets=np.stack([off] * 5 + [S * off] * 5),
-        tip_offset=off, hand="sharpa", palm_site=sites[0], palm_sites=sites, arm_joints=arm_j,
-        joint_names=[mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_JOINT, j) for j in range(m.njnt)],
-    )
 
 
 def _cup_both_fingers(m, L, cmd):
@@ -165,26 +130,16 @@ class G1Throw(HandPlay):
                    f'<geom name="obj" type="sphere" size="{c.half:g}" mass="{c.mass:g}" condim="3" '
                    f'friction="{mu:g} 0.005 0.0001" contype="2" conaffinity="1"'
                    + scene.obj_contact(solimp) + ' rgba="0.85 0.94 0.18 1"/></body>')
-        xml = g1.build(obj_xml, hand, mu=mu, cross="tips", rim=0.0, arm_kp=5.0,
+        xml = g1.build(obj_xml, hand, mu=mu, cross="tips", rim=0.0, arm_kp=bimanual.ARM_KP,
                        mount_roll=c.g1_mount_roll, torso_col=c.g1_torso_col)
         if c.goals == "wall":
             xml = scene.add_wall(xml, c.wall_x, c.wall_e, c.wall_tc, mu=0.6, arm_table=False)
-        if c.ccd_tol > 0 or c.ccd_iters > 0:
-            extra = ((f' ccd_tolerance="{c.ccd_tol:g}"' if c.ccd_tol > 0 else "")
-                     + (f' ccd_iterations="{c.ccd_iters}"' if c.ccd_iters > 0 else ""))
-            xml, k = _re.subn(r"<option\b", "<option" + extra, xml, count=1)
-            assert k == 1
-        if c.impratio > 0:
-            tag = _re.search(r"<option\b[^>]*>", xml).group(0)
-            new = (_re.sub(r'impratio="[^"]*"', f'impratio="{c.impratio:g}"', tag) if "impratio=" in tag
-                   else tag.replace("<option", f'<option impratio="{c.impratio:g}"', 1))
-            xml = xml.replace(tag, new, 1)
-        return xml
+        return geom.patch_option(xml, c.ccd_tol, c.ccd_iters, c.impratio)
 
-    def visual_xml(self):
-        if g1.G1_MESH_DIR.exists() and (any(g1.G1_MESH_DIR.glob("*.STL")) or any(g1.G1_MESH_DIR.glob("*.stl"))):
-            return g1.add_visuals(self.xml, scene.compose(hand="sharpa", visual=True))
-        return self.xml
+    def visual_xml(self, g1_meshes=None):
+        if g1_meshes is None:
+            g1_meshes = g1.G1_MESH_DIR.exists() and (any(g1.G1_MESH_DIR.glob("*.STL")) or any(g1.G1_MESH_DIR.glob("*.stl")))
+        return g1.add_visuals(self.xml, scene.compose(hand="sharpa", visual=True), g1_meshes=g1_meshes)
 
     def params(self):
         return None
@@ -196,7 +151,7 @@ class G1Throw(HandPlay):
         return tuple(n for s in g1.SIDES for n in g1.arm_joints(s))
 
     def arm_gains(self):
-        k = 5.0
+        k = bimanual.ARM_KP
         gs = [bimanual._gains(n) for n in self.arm_joints()]
         return [x[1] * k for x in gs], [x[2] * k ** 0.5 for x in gs]
 
@@ -241,25 +196,6 @@ class G1Throw(HandPlay):
             read=L["read"], pair_tip=None, sizes=None, models=None, pool=None, socket=None,
         )
         return self._c
-
-    def pair_tip(self, env):
-        c = self.consts(env)
-        if c["pair_tip"] is None:
-            from nablaengine.envs.dmc import _pair_bodies
-            b1, b2 = _pair_bodies(env)
-            ob, tb = c["L"]["obj_body"], c["L"]["tip_bodies"]
-            T = np.zeros((len(b1), len(tb)), np.float32)
-            for k, t in enumerate(tb):
-                T[:, k] = ((b1 == t) & (b2 == ob)) | ((b2 == t) & (b1 == ob))
-            T[-1] = 0
-            c["pair_tip"] = T
-        return c["pair_tip"]
-
-    def tips(self, env, F):
-        L = self.consts(env)["L"]
-        off = L["tip_offsets"]
-        return jnp.stack([F.xpos[:, b] + mv(F.xmat[:, b], jnp.asarray(off[k]))
-                          for k, b in enumerate(L["tip_bodies"])], 1)
 
     def _cups(self, c, F, B):
         """Returns palm_p (B, 2, 3), palm_R (B, 2, 3, 3), p_cup (B, 2, 3), up_align (B, 2)."""

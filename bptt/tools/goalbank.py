@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import mujoco, jax, jax.numpy as jnp
-from handplay.env import P2P_VOL_LO, P2P_VOL_HI, P2P_DELTA_M, P2P_DELTA_DEG, quat_mat, rodrigues
+from handplay.env import P2P_VOL_LO, P2P_VOL_HI, P2P_DELTA_M, P2P_DELTA_DEG, quat_mat, quat_mul as qmul, rodrigues
 GR, NEED, CAND, ITS, MARGIN = 64, 4, 8, 50, math.radians(3)
 
 ap = argparse.ArgumentParser(); ap.add_argument("out"); ap.add_argument("recs", nargs="+"); ap.add_argument("--chains", type=int, default=4608)
@@ -72,11 +72,6 @@ for _ in range(50):
 assert worst < 1e-4, worst
 N, lo, hi = a.chains, jnp.asarray(P2P_VOL_LO), jnp.asarray(P2P_VOL_HI)
 key, pos, quat, share, forced = jax.random.PRNGKey(20261216), [], [], [], 0
-
-
-def qmul(a, b):
-    w, v, x, u = a[..., :1], a[..., 1:], b[..., :1], b[..., 1:]
-    return jnp.concatenate([w * x - (v * u).sum(-1, keepdims=True), w * u + x * v + jnp.cross(v, u)], -1)
 
 
 for k in range(51):

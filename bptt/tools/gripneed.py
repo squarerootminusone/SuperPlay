@@ -14,33 +14,25 @@ Writes OUT/gripneed_NAME.npz: per world arrays (scales x worlds) and histograms,
 """
 import argparse
 import json
+import sys
 import time
 from pathlib import Path
 
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from tools import _common  # noqa: E402
 EDGES = np.logspace(-2, 3, 401)                         # N
 
 
 def main(a):
     import jax
     import jax.numpy as jnp
-    from nablapo.config import resolve
-    from nablapo.core import checkpoint
-    from nablapo.core.trainer import actor_spec_for, jax_setup
-    from nablapo.eval.runner import light_checkpoints
-    from nablapo.nets import actor as actor_net
-    from nablapo.tasks import registry
-    from handplay.task import _actor
     from nablaengine.envs.dmc import _pair_bodies
-    jax_setup()
     run, out = Path(a.run), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    cfg = resolve(run / "config.resolved.toml", overrides=a.set).config
-    task = registry.get(cfg.task.family)(cfg.task)
-    env = task.make_env(eval_mode=True)
-    spec = actor_spec_for(env, cfg, task.actor_family)
-    act = _actor(spec, {})
+    L = _common.load_run(run, eval_mode=True, sets=a.set)
+    cfg, env, act, actor, u = L["cfg"], L["env"], L["act"], L["actor"], L["update"]
     tk, sp = env.task, env.task.spec
     c = sp.consts(tk)
     n, dt, m = len(c["pool"]["rest_z"]) * a.repeat, cfg.task.control_dt, tk.original
@@ -59,12 +51,8 @@ def main(a):
     edges = jnp.asarray(EDGES, jnp.float32)
     mtab = jnp.asarray(np.asarray(P["mass"], np.float32))
     bins = cfg.task.obj_mass_scale * jnp.asarray([0.05, 0.1, 0.2, 0.4], jnp.float32)   # kg, tools/rattle.py's, of the unscaled mass
-    box, ctl = {}, {}
-    orig_con, orig_t, orig_c = tk.tip_contacts, tk.targets, tk.command
-
-    def tip_contacts(con):
-        box["con"] = con
-        return orig_con(con)
+    box, ctl = _common.tap_contacts(tk), {}
+    orig_t, orig_c = tk.targets, tk.command
 
     def targets(state, action):
         return ctl["fixed"] if "fixed" in ctl else orig_t(state, action)
@@ -75,7 +63,7 @@ def main(a):
             return u
         q = state.qpos @ READ.T
         return jnp.where(tk._touching_servos(state) & FING[None], q + ctl["scale"] * (tgt - q), u)
-    tk.tip_contacts, tk.targets, tk.command = tip_contacts, targets, command
+    tk.targets, tk.command = targets, command
 
     def sig(s2):
         con = box["con"]
@@ -141,9 +129,6 @@ def main(a):
         del ctl["scale"]
         return {**{k: c[k] for k in ("gend", "drops", "carry", "fsum", "eff", "hf", "hj")}, "oid": oid}
 
-    u, path = sorted(dict(light_checkpoints(run)).items())[-1]
-    arrays, _ = checkpoint.read(path)
-    actor = checkpoint.restore(arrays, "actor", actor_net.init(jax.random.PRNGKey(0), spec))
     key, t0 = jax.random.PRNGKey(a.seed), time.time()
     res = dict(scales=np.asarray(a.scales), play_scales=np.asarray(a.play_scales), update=u, timestep=m.opt.timestep, dt=dt,
                **{"pool_" + k: v for k, v in P.items()})

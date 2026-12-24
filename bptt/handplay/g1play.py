@@ -158,9 +158,11 @@ class G1Play(HandPlay):
         return xml
 
     def notes(self, task):
+        kind_counts = ", ".join(f"{k} {int((self.pool['kind'] == i).sum())}"
+                                for i, k in enumerate(tho.KINDS) if (self.pool["kind"] == i).any())
         return [f"Unitree G1 upper body (pelvis fixed, waist locked, torso leaning {g1.LEAN:.2f} rad), Play2Perfect's Sharpa "
                 "on each wrist (the right one mirrored), no gravity compensation, the G1's arm torque limits",
-                f"two-hand pool: {', '.join(f'{k} {int((self.pool['kind'] == i).sum())}' for i, k in enumerate(tho.KINDS) if (self.pool['kind'] == i).any())}; "
+                f"two-hand pool: {kind_counts}; "
                 f"bank {self.bank_info}"] + (["right hand off (parked)"] if self.cfg.g1_hands == "left" else [])
 
     # ------------------------------------------------------------------ constants

@@ -28,8 +28,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import g1bodycheck as gb  # noqa: E402
 import g1check  # noqa: E402
-import g1goals as gtool  # noqa: E402  (tools/g1goals.py: start(), quat())
-from handplay import g1, g1goals as gg, scene, two_hand_objects as tho  # noqa: E402
+from handplay import g1, g1goals as gg, geom, scene, two_hand_objects as tho  # noqa: E402
 
 W = {}
 
@@ -49,7 +48,7 @@ def init(reach_path, gap, body_gap, box_half=None, box_mass=None, g0_z=None, z_m
 def robot_gap(mk, d, obj, ob, p, R):
     """The smallest distance (m) between the object at (p, R) and any robot shape, up to the object geoms' margin."""
     d.qpos[obj:obj + 3] = p
-    d.qpos[obj + 3:obj + 7] = gtool.quat(R)
+    d.qpos[obj + 3:obj + 7] = geom.mat_to_quat(R)
     mujoco.mj_forward(mk, d)
     gap = W["gap"]
     for c in d.contact[:d.ncon]:
@@ -79,10 +78,11 @@ def work(args):
     free = (lambda cp, cR: gb.dist(mk_b, *bd, cp, cR, bg + 0.01)[0] >= bg) if bg >= 0 else None
     pc = p_cross if tho.KINDS[kind] == "tool" else 0.0
     out = {key: [] for key in ("sp", "sq", "pos", "quat", "zone", "szone", "cross", "held", "ok", "gap")}
+    thy = float(W["vol_y"]) + 0.015 if (W["vol_y"] is not None and W["vol_y"] > 0) else None
     for _ in range(J):
         best = None
         for _ in range(tries):
-            p0, R0, ok = gtool.start(reach, P, k, kind, rng)
+            p0, R0, ok = gg.start(reach, P, k, kind, rng, table_half_y=thy)
             gap = robot_gap(mk, d, obj, ob, p0, R0)
             if best is None or (ok and gap >= W["gap"]) or (ok, gap) > (best[2], best[3]):
                 best = (p0, R0, ok, gap)
@@ -94,8 +94,8 @@ def work(args):
                                        cross_from=cross_from, via_overlap=via_overlap,
                                        zone_w=zw, g0_z=W["g0_z"], z_min=W["z_min"],
                                        vol_y=W["vol_y"], excl_y=W["excl_y"], force_cross_at=force_cross_at)
-        out["sp"].append(p0); out["sq"].append(gtool.quat(R0))
-        out["pos"].append(gp); out["quat"].append(np.array([gtool.quat(R) for R in gR]))
+        out["sp"].append(p0); out["sq"].append(geom.mat_to_quat(R0))
+        out["pos"].append(gp); out["quat"].append(geom.mat_to_quat(gR))
         out["zone"].append(z); out["szone"].append(int(reach.zone(p0[None])[0]))
         out["cross"].append(cr); out["held"].append(held); out["ok"].append(ok); out["gap"].append(gap)
     return k, {key: np.asarray(v) for key, v in out.items()}
@@ -164,12 +164,7 @@ def main():
     np.savez_compressed(a.out, **out)
     # per kind: starts by the rule and the gap, goals the hands can hold, zones, cross draws, handovers per chain
     zc = out["zone"].astype(int)
-    hand = np.zeros_like(zc, bool)
-    last_ex = out["start_zone"].astype(int).copy()
-    for gi in range(zc.shape[-1]):
-        hand[..., gi] = ((last_ex == 1) & (zc[..., gi] == 2)) | ((last_ex == 2) & (zc[..., gi] == 1))
-        ex = (zc[..., gi] == 1) | (zc[..., gi] == 2)
-        last_ex = np.where(ex, zc[..., gi], last_ex)
+    hand = geom.count_handovers(out["start_zone"], zc)
     for i, name in enumerate(tho.KINDS):
         s = out["kind"] == i
         if not s.any():

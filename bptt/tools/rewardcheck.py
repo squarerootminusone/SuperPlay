@@ -14,19 +14,19 @@ its goal (so that tools get lifted, pass their goals, reach some and fall).
 import argparse
 import json
 import math
+import sys
+from pathlib import Path
 
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from handplay import geom  # noqa: E402
 
 N, T = 256, 60
 SETS = {"p2p": ["task.reward=p2p"], "p2pstep": ["task.reward=p2p", "task.p2p_progress=step"], "curve": ["task.near=curve", "task.w_near=40"], "friction": ["task.mu_rest=0.5"],
         "variants": ["task.w_rot=1", "task.near_rot=30", "task.reward_kp=sphere12"]}
 KP = 0.75 * np.array([0.141, 0.03025, 0.0271]) * np.array([[1, 1, 1], [1, 1, -1], [-1, -1, 1], [-1, -1, -1]])   # upstream's fixed size x 1.5 / 2
-
-
-def mat(q):
-    w, x, y, z = np.moveaxis(q / np.linalg.norm(q, axis=-1, keepdims=True), -1, 0)
-    return np.stack([1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y), 2 * (x * y + w * z), 1 - 2 * (x * x + z * z),
-                     2 * (y * z - w * x), 2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)], -1).reshape(*w.shape, 3, 3)
+mat = geom.quat_to_mat
 
 
 def main():
@@ -58,17 +58,14 @@ def main():
         v = (0 * s.ts.qvel).at[:, ov:ov + 3].set(jnp.asarray(vel, jnp.float32))
         return s._replace(ts=tk._attach(s.ts._replace(qpos=q, qvel=v, aux={**aux, **new})))
     gR = np.asarray(aux["goal_R"], np.float64).reshape(N, 3, 3)
-    gq = np.zeros((N, 4))
-    for i in range(N):
-        mujoco.mju_mat2Quat(gq[i], gR[i].ravel())
+    gq = geom.mat_to_quat(gR)
     up = np.zeros((N, 3))
     up[:, 2] = rng.uniform(0.2, 1.0, N)
     off = rng.uniform(-0.02, 0.02, (N, 3))
     if a.which == "variants":                          # start turned 0-40 deg about a random axis
         ax_ = rng.normal(size=(N, 3)); ax_ /= np.linalg.norm(ax_, axis=-1, keepdims=True); th = np.radians(rng.uniform(0, 40, N))
         dq = np.concatenate([np.cos(th / 2)[:, None], np.sin(th / 2)[:, None] * ax_], -1)
-        w0, x0, w1, x1 = dq[:, :1], dq[:, 1:], gq[:, :1], gq[:, 1:]
-        gq = np.concatenate([w0 * w1 - (x0 * x1).sum(-1, keepdims=True), w0 * x1 + w1 * x0 + np.cross(x0, x1)], -1)
+        gq = geom.quat_mul(dq, gq)
     start = place(np.asarray(aux["goal_pos"]) + off, gq, up, near=jnp.asarray(rng.integers(0, 9, N), jnp.float32), tol=jnp.full(N, 0.02))
     A = 0.3 * jax.random.normal(jax.random.PRNGKey(1), (T, N, tk.nu))
     keys, o = {}, 0

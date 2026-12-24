@@ -28,20 +28,13 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import _common  # noqa: E402
 import g1check  # noqa: E402
-import g1goals as g1goals_tool  # noqa: E402
-from handplay import bimanual, g1, g1goals as gg, scene, two_hand_objects as tho  # noqa: E402
+from handplay import bimanual, g1, g1goals as gg, geom, scene, two_hand_objects as tho  # noqa: E402
 
 DT = 0.02
 EY, EZ = np.array([0.0, 1.0, 0.0]), np.array([0.0, 0.0, 1.0])
 PARK = {"left": [-0.08, 0.42, 0.30], "right": [-0.08, -0.42, 0.30]}
-_PD = {}
-
-
-def palm_down(side):
-    if side not in _PD:
-        _PD[side] = g1.palm_down(side)
-    return _PD[side]
 
 
 def palm_R(side, n, f):
@@ -50,7 +43,7 @@ def palm_R(side, n, f):
     f = np.asarray(f, float) - np.dot(f, n) * n
     f /= np.linalg.norm(f)
     Q = np.column_stack([f, np.cross(-n, f), -n])        # palm down (n = -z, fingers +x) -> (n, f)
-    return Q @ palm_down(side)
+    return Q @ g1.palm_down(side)
 
 
 def obj_pose(m, d):
@@ -85,7 +78,7 @@ class Hand:
             self.d2.qpos[[self.m.jnt_qposadr[self.m.dof_jntid[v]] for v in self.dofs]] = q
             mujoco.mj_kinematics(self.m, self.d2)
             Rs = self.d2.site_xmat[self.site].reshape(3, 3)
-            ang = np.arccos(np.clip((np.trace(R @ Rs.T) - 1) / 2, -1, 1))
+            ang = float(geom.rot_angle(R, Rs))
             err.append(np.linalg.norm(self.d2.site_xpos[self.site] - pos) + 0.05 * ang)
         return 1.0 if err[0] <= err[1] else -1.0
 
@@ -268,7 +261,7 @@ def tool_start(reach, P, k, rng, tries=400):
     for _ in range(tries):
         side = "left" if rng.rand() < 0.5 else "right"
         sy = 1.0 if side == "left" else -1.0
-        R = g1goals_tool.yaw_R(np.pi / 2 + rng.uniform(-0.45, 0.45) + (np.pi if rng.rand() < 0.5 else 0.0))
+        R = geom.rotz(np.pi / 2 + rng.uniform(-0.45, 0.45) + (np.pi if rng.rand() < 0.5 else 0.0))
         c = np.array([rng.uniform(-0.08, 0.08), sy * rng.uniform(0.20, 0.40), float(P["rest_z"][k])])
         grip = c - 0.35 * hl * R[:, 0]
         if abs(grip[1]) > g1.TABLE["half_y"] - 0.05 or reach.zone(np.array([[c[0], c[1], 0.15]]))[0] != (1 if side == "left" else 2):
@@ -359,31 +352,25 @@ def main():
     kinds = [tho.KINDS.index(x) for x in a.kinds.split(",")]
     summary = []
     oa = m.jnt_qposadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, "obj")]
-    hand_bodies = {s: set() for s in g1.SIDES}
-    for bb in range(m.nbody):
-        for s in g1.SIDES:
-            r = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, g1.hand_root(s))
-            x = bb
-            while x > 0 and x != r:
-                x = int(m.body_parentid[x])
-            if x == r:
-                hand_bodies[s].add(bb)
+    hand_bodies = _common.hand_bodies(m)
     for kind in kinds:
         name = tho.KINDS[kind]
         ks = np.flatnonzero(P["kind"] == kind)[:a.per_kind]
         for k in ks:
             k = int(k)
-            p0, R0, ok0 = g1goals_tool.start(reach, P, k, kind, np.random.RandomState(1000 * a.seed + k))
             first = None
             goal = None
             if name == "tool":
                 p0, R0, first = tool_start(reach, P, k, np.random.RandomState(1000 * a.seed + k))
+                ok0 = True
                 goal = own_zone_goal(reach, "right" if first == "left" else "left")
+            else:
+                p0, R0, ok0 = gg.start(reach, P, k, kind, np.random.RandomState(1000 * a.seed + k))
             for mode in ("two", "one"):
                 mk = scene.p2p_model(m, P, k)
                 d = mujoco.MjData(mk)
                 d.qpos[:] = q_home
-                g1check.put_obj(mk, d, p0 + np.array([0, 0, 0.002]), g1goals_tool.quat(R0))
+                g1check.put_obj(mk, d, p0 + np.array([0, 0, 0.002]), geom.mat_to_quat(R0))
                 d.ctrl[:] = g1check.hold_ctrl(mk, d)
                 for _ in range(int(round(0.3 / mk.opt.timestep))):     # settle on the table
                     mujoco.mj_step(mk, d)
@@ -459,7 +446,7 @@ def main():
         ks = np.flatnonzero(P["kind"] == kind)
         for c in range(a.chains):
             k = int(ks[(c + 5) % len(ks)])
-            p0, R0, _ = g1goals_tool.start(reach, P, k, kind, rng)
+            p0, R0, _ = gg.start(reach, P, k, kind, rng)
             gp, gR, z, cr, held = gg.chain(reach, kind, S[k], p0, R0, 12, rng,
                                             p_cross=0.5 if name == "tool" else 0.0)
             mk = scene.p2p_model(m, P, k)
@@ -468,10 +455,10 @@ def main():
                             episode_glb=obj_glb(mk, ghost=True).glb(body_ids=[ob_id]), object_body=ob_id,
                             series=["goal", "zone", "cross"])
             q = q_home.copy()
-            prev_p, prev_q = p0, g1goals_tool.quat(R0)
+            prev_p, prev_q = p0, geom.mat_to_quat(R0)
             f = 0
             for gi in range(len(gp)):
-                gq = g1goals_tool.quat(gR[gi])
+                gq = geom.mat_to_quat(gR[gi])
                 w.goal(gp[gi], gq, frame=f)
                 for s_ in range(30):
                     u = min(1.0, s_ / 20)

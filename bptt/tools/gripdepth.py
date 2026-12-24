@@ -17,10 +17,13 @@ steps with a finger actuator at its limit. Writes OUT/gripdepth.json and prints 
 """
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from tools import _common  # noqa: E402
 FINGERS = ("thumb", "index", "middle", "ring", "pinky")
 EDGES = {"depth": np.logspace(-2, 3, 301), "err": np.logspace(-3, 2.5, 301), "load": np.logspace(-4, 0.5, 301),
          "fn": np.logspace(-2, 3, 301)}
@@ -54,13 +57,6 @@ def main(a):
     m = tk.original
     names = [m.body(i).name for i in range(m.nbody)]
     ob = c["L"]["obj_body"]
-
-    def subtree(root):
-        s = {root}
-        for b in range(m.nbody):                        # parents come before their children
-            if int(m.body_parentid[b]) in s:
-                s.add(b)
-        return s
     tips = [names.index(f"left_{f}_DP") for f in FINGERS]
     # each finger's actuated joints: the joints of the bodies between the palm's child that starts the finger and its tip
     fing_act = (np.asarray(c["dscale"]) > 0) & ~np.isin(np.arange(tk.nu), c["L"]["base_act"])
@@ -98,13 +94,7 @@ def main(a):
         TP[:len(b1), i] = ((b1 == t) & (b2 == ob)) | ((b2 == t) & (b1 == ob))
     TP = jnp.asarray(TP)
     TIPS = jnp.asarray(tips)
-    box = {}
-    orig = tk.tip_contacts
-
-    def tip_contacts(con):
-        box["con"] = con
-        return orig(con)
-    tk.tip_contacts = tip_contacts
+    box = _common.tap_contacts(tk)
     E = {k: jnp.asarray(v, jnp.float32) for k, v in EDGES.items()}
 
     @jax.jit
@@ -151,12 +141,7 @@ def main(a):
         (s, cc), _ = jax.lax.scan(body, (s, c0), jnp.arange(T, dtype=jnp.float32))
         return cc
 
-    def pct(hh, q, ed):
-        cs = np.cumsum(hh)
-        if cs[-1] == 0:
-            return None
-        i = int(np.searchsorted(cs, q * cs[-1]))
-        return float(np.sqrt(ed[max(i - 1, 0)] * ed[min(i, len(ed) - 1)]))
+    pct = _common.hist_pct
 
     cks = sorted(dict(light_checkpoints(run)).items())
     u, path = cks[-1] if a.update is None else next(x for x in cks if x[0] == a.update)

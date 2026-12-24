@@ -13,11 +13,14 @@ Writes OUT/gripwhy_NAME.npz: per world arrays (variants x worlds), and per step 
 """
 import argparse
 import json
+import sys
 import time
 from pathlib import Path
 
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from tools import _common  # noqa: E402
 SIG = ("force", "tips", "height", "turn_in_palm", "goal_angle", "goals", "up", "on")
 
 
@@ -28,22 +31,11 @@ def variants(s):
 def main(a):
     import jax
     import jax.numpy as jnp
-    from nablapo.config import resolve
-    from nablapo.core import checkpoint
-    from nablapo.core.trainer import actor_spec_for, jax_setup
-    from nablapo.eval.runner import light_checkpoints
-    from nablapo.nets import actor as actor_net
-    from nablapo.tasks import registry
-    from handplay.task import _actor
     from nablaengine.envs.dmc import _pair_bodies
-    jax_setup()
     run, out = Path(a.run), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    cfg = resolve(run / "config.resolved.toml", overrides=a.set).config
-    task = registry.get(cfg.task.family)(cfg.task)
-    env = task.make_env(eval_mode=True)
-    spec = actor_spec_for(env, cfg, task.actor_family)
-    act = _actor(spec, {})
+    L = _common.load_run(run, eval_mode=True, sets=a.set)
+    cfg, env, act, actor, u = L["cfg"], L["env"], L["act"], L["actor"], L["update"]
     tk, sp = env.task, env.task.spec
     c = sp.consts(tk)
     n, dt, m = len(c["pool"]["rest_z"]) * a.repeat, cfg.task.control_dt, tk.original
@@ -58,12 +50,8 @@ def main(a):
     TBL, READ = jnp.asarray(TBL), jnp.asarray(c["read"])
     fof, _ = tk.finger_servos()
     FING = jnp.asarray(fof >= 0)
-    box, ctl = {}, {}
-    orig_con, orig_t, orig_c, orig_p = tk.tip_contacts, tk.targets, tk.command, tk.push
-
-    def tip_contacts(con):
-        box["con"] = con
-        return orig_con(con)
+    box, ctl = _common.tap_contacts(tk), {}
+    orig_t, orig_c, orig_p = tk.targets, tk.command, tk.push
 
     def targets(state, action):
         return ctl["fixed"] if "fixed" in ctl else orig_t(state, action)
@@ -79,7 +67,7 @@ def main(a):
         f, t = orig_p(state, mass)
         kf, kt = ctl.get("push", (1.0, 1.0))
         return kf * f, kt * t
-    tk.tip_contacts, tk.targets, tk.command, tk.push = tip_contacts, targets, command, push
+    tk.targets, tk.command, tk.push = targets, command, push
 
     def sig(s2):
         con = box["con"]
@@ -165,9 +153,6 @@ def main(a):
         ctl.clear()
         return {k: c[k] for k in ("gend", "drops", "carry", "fsum")}, Y
 
-    u, path = sorted(dict(light_checkpoints(run)).items())[-1]
-    arrays, _ = checkpoint.read(path)
-    actor = checkpoint.restore(arrays, "actor", actor_net.init(jax.random.PRNGKey(0), spec))
     HV, PV = variants(a.hold_variants), variants(a.play_variants)
     oid = np.asarray(oid_of(key)).astype(int)
     lt = np.asarray(P["mass"])[oid] < a.light * cfg.task.obj_mass_scale

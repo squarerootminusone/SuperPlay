@@ -10,30 +10,24 @@ Writes OUT/holdtest.json, prints HOLD lines.
 """
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from handplay import geom  # noqa: E402
+from tools import _common  # noqa: E402
 
 
 def main(a):
     import jax
     import jax.numpy as jnp
-    from nablapo.config import resolve
-    from nablapo.core import checkpoint
-    from nablapo.core.trainer import actor_spec_for, jax_setup
-    from nablapo.eval.runner import light_checkpoints
-    from nablapo.nets import actor as actor_net
-    from nablapo.tasks import registry
-    from handplay.task import _actor
     from nablaengine.envs.dmc import _pair_bodies
-    jax_setup()
     run, out = Path(a.run), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    cfg = resolve(run / "config.resolved.toml", list(a.set)).config
-    task = registry.get(cfg.task.family)(cfg.task)
-    env = task.make_env()
-    spec = actor_spec_for(env, cfg, task.actor_family)
-    act = _actor(spec, {})
+    L = _common.load_run(run, eval_mode=False, sets=a.set)
+    cfg, env, act, actor, u = L["cfg"], L["env"], L["act"], L["actor"], L["update"]
     tk, sp = env.task, env.task.spec
     c = sp.consts(tk)
     pool = c["pool"]
@@ -44,16 +38,12 @@ def main(a):
     m = tk.original
     names = [m.body(i).name for i in range(m.nbody)]
     palm, ob = names.index("left_hand_C_MC"), c["L"]["obj_body"]
-    hand = {palm}
-    for b in range(m.nbody):
-        if int(m.body_parentid[b]) in hand:
-            hand.add(b)
     b1, b2 = (np.asarray(x) for x in _pair_bodies(tk))
     npair = len(b1)
-    HP = np.zeros(npair + 1, np.float32); TBL = np.zeros(npair + 1, np.float32)
-    HP[:npair] = [((x in hand) and y == ob) or ((y in hand) and x == ob) for x, y in zip(b1, b2)]
+    HP = jnp.asarray(geom.hand_obj_pairs(tk, ("left_hand_C_MC",)))
+    TBL = np.zeros(npair + 1, np.float32)
     TBL[:npair] = [(x == 0 and y == ob) or (y == 0 and x == ob) for x, y in zip(b1, b2)]
-    HP, TBL = jnp.asarray(HP), jnp.asarray(TBL)
+    TBL = jnp.asarray(TBL)
     lo, hi, fabs = (np.asarray(c[k]) for k in ("lo", "hi", "fabs"))
     assert fabs.any(), "holdtest: absolute finger actions (task.finger_action=absolute)"
     fing = (np.asarray(c["dscale"]) > 0) & ~np.isin(np.arange(tk.nu), c["L"]["base_act"])
@@ -68,14 +58,7 @@ def main(a):
                 fof[i] = fi
     FOF, FOK = jnp.asarray(np.maximum(fof, 0)), jnp.asarray(fof >= 0)
     READ = jnp.asarray(c["read"])
-    box = {}
-    orig = tk.tip_contacts
-
-    def tip_contacts(con):
-        box["con"] = con
-        return orig(con)
-    tk.tip_contacts = tip_contacts
-    fixed = {}
+    box, fixed = _common.tap_contacts(tk), {}
     orig_t = tk.targets
 
     def targets(state, action):
@@ -117,10 +100,6 @@ def main(a):
         del fixed["t"]
         return R
 
-    cks = sorted(dict(light_checkpoints(run)).items())
-    u, path = cks[-1]
-    arrays, _ = checkpoint.read(path)
-    actor = checkpoint.restore(arrays, "actor", actor_net.init(jax.random.PRNGKey(0), spec))
     s = play(actor, jax.random.PRNGKey(a.seed))
     s0 = s
     # the state at the freeze: which worlds hold the tool off the table
@@ -139,8 +118,7 @@ def main(a):
         hfn, tbl, rel, Rrel, z = (np.asarray(x) for x in jax.device_get(jax.jit(hold, static_argnums=1)(s0, sc)))
         lost = (hfn == 0)[-5:].all(0) & (z[-1] < z0 - 0.02)                  # no contact over the last 0.1 s and fallen
         slide = np.linalg.norm(rel[-1] - rel0, axis=-1) * 1e3
-        tr = np.sum(Rrel[-1] * Rrel0, (1, 2))
-        turn = np.degrees(np.arccos(np.clip((tr - 1) * 0.5, -1, 1)))
+        turn = np.degrees(geom.rot_angle(Rrel[-1], Rrel0))
         kept = held & ~lost
         r = dict(dropped=float(lost[held].mean()), slide_mm_p50=float(np.median(slide[kept])),
                  slide_mm_p90=float(np.percentile(slide[kept], 90)), turn_deg_p50=float(np.median(turn[kept])),

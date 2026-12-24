@@ -48,21 +48,8 @@ def ball_scene(ts, obj_contact="", wall=0.0):
     return mujoco.MjModel.from_xml_string(xml)
 
 
-def palm_up():
-    return np.diag([1.0, -1.0, -1.0]) @ scene.palm_down()  # turned about the fingers' axis
-
-
-def fingers(m, L, cmd):
-    """Servo targets of the hand for (finger MCP, finger PIP and DIP, thumb CMC, thumb MCP and IP), rad."""
-    u = np.zeros(m.nu)
-    for i, n in enumerate(L["names"]):
-        if "thumb" in n:
-            u[i] = cmd[2] if n.endswith("CMC_FE") else cmd[3] if n.endswith(("MCP_FE", "IP")) else 0.0
-        elif n.endswith("MCP_FE"):
-            u[i] = cmd[0]
-        elif n.endswith(("PIP", "DIP")):
-            u[i] = cmd[1] * (1.0 if n.endswith("PIP") else 0.7)
-    return np.clip(u, m.actuator_ctrlrange[:, 0], m.actuator_ctrlrange[:, 1])
+palm_up = scene.palm_up
+fingers = scene.cup_fingers
 
 
 def up_pose(m, L, z=0.30):

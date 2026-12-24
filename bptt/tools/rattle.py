@@ -21,11 +21,14 @@ mean carried force in OUT/rattle_NAME.npz, and prints a RATTLE line.
 """
 import argparse
 import json
+import sys
 import time
 from pathlib import Path
 
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from tools import _common  # noqa: E402
 EDGES = np.logspace(-2, 3, 401)                         # N
 REDGES = np.logspace(-2, 4, 481)                        # safety factor
 MASS_EDGES = np.array([0.05, 0.1, 0.2, 0.4])            # kg: below 50 g, 50-100, 100-200, 200-400, 400 g and up
@@ -41,9 +44,9 @@ def main(a):
     from nablapo.eval.runner import light_checkpoints
     from nablapo.nets import actor as actor_net
     from nablapo.tasks import registry
+    from handplay import geom
     from handplay.task import _actor
     from handplay.p2p_objects import TYPES
-    from nablaengine.envs.dmc import _pair_bodies
     jax_setup()
     run, out = Path(a.run), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -59,23 +62,8 @@ def main(a):
     m = tk.original
     print(f"{a.name}: overrides {a.set}; model timestep {m.opt.timestep * 1e3:.3f} ms x {tk.n_sub}, impratio {m.opt.impratio:g}, "
           f"cone {m.opt.cone}, iterations {cfg.task.iterations}; {n} episodes of {a.seconds:g} s", flush=True)
-    names = [m.body(i).name for i in range(m.nbody)]
-    palm, ob = names.index("left_hand_C_MC"), sp.consts(tk)["L"]["obj_body"]
-    hand = {palm}
-    for b in range(m.nbody):
-        if int(m.body_parentid[b]) in hand:
-            hand.add(b)
-    b1, b2 = (np.asarray(x) for x in _pair_bodies(tk))
-    HP = np.asarray([((x in hand) and y == ob) or ((y in hand) and x == ob) for x, y in zip(b1, b2)], np.float32)
-    HP[-1] = 0.0
-    HP = jnp.asarray(HP)
-    box = {}
-    orig = tk.tip_contacts
-
-    def tip_contacts(con):
-        box["con"] = con
-        return orig(con)
-    tk.tip_contacts = tip_contacts
+    HP = jnp.asarray(geom.hand_obj_pairs(tk, ("left_hand_C_MC",)))
+    box = _common.tap_contacts(tk)
     edges = jnp.asarray(EDGES, jnp.float32)
     redges, medges = jnp.asarray(REDGES, jnp.float32), jnp.asarray(MASS_EDGES, jnp.float32)
     P = pool["P"]
@@ -151,13 +139,7 @@ def main(a):
         return {"oid": oid0} | {k: c[k] for k in ("carry", "fsum", "drops", "gend", "touch", "spikes", "sf", "sw", "hist", "hjump", "tout", "ended",
                                   "kf", "kr", "mf", "mr", "kj", "mj")}
 
-    def pct(hh, qq, E=EDGES):
-        cs = np.cumsum(hh)
-        if cs[-1] == 0:
-            return None
-        i = int(np.searchsorted(cs, qq * cs[-1]))
-        lo, hi = E[max(i - 1, 0)], E[min(i, len(E) - 1)]
-        return float(np.sqrt(lo * hi))
+    pct = lambda hh, qq, E=EDGES: _common.hist_pct(hh, qq, E)
 
     cks = sorted(dict(light_checkpoints(run)).items())
     if a.update:                                        # the newest checkpoint at or before update a.update

@@ -11,7 +11,6 @@ kinds of failure (never touched, touched by fewer than 2 tips, held by 2+ but no
 fail from every start. Uses the run's own config, so a noisy-config run keeps its delays, noise and pushes.
 """
 import argparse
-import dataclasses
 import json
 import sys
 from pathlib import Path
@@ -19,34 +18,14 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from tools import _common  # noqa: E402
 
 
 def rollout(a):
     import jax
     import jax.numpy as jnp
-    from nablapo.config import resolve
-    from nablapo.core import checkpoint
-    from nablapo.core.trainer import actor_spec_for, jax_setup
-    from nablapo.eval.runner import light_checkpoints
-    from nablapo.nets import actor as actor_net
-    from nablapo.tasks import registry
-    from handplay.task import _actor
-    jax_setup()
-    run = Path(a.run)
-    cfg = resolve(run / "config.resolved.toml").config
-    tcfg = cfg.task
-    for kv in a.set:
-        k, v = kv.split("=", 1)
-        cur = getattr(tcfg, k[5:])
-        tcfg = dataclasses.replace(tcfg, **{k[5:]: (v.lower() in ("1", "true")) if isinstance(cur, bool) else type(cur)(v)})
-    task = registry.get(tcfg.family)(tcfg)
-    env = task.make_env()
-    spec = actor_spec_for(env, cfg, task.actor_family)
-    act = _actor(spec, {})
-    cks = dict(light_checkpoints(run))
-    u = max(cks)
-    arrays, _ = checkpoint.read(cks[u])
-    actor = checkpoint.restore(arrays, "actor", actor_net.init(jax.random.PRNGKey(0), spec))
+    L = _common.load_run(a.run, eval_mode=False, sets=a.set)
+    tcfg, env, act, actor, u = L["tcfg"], L["env"], L["act"], L["actor"], L["update"]
     tk, sp = env.task, env.task.spec
     pool = sp.consts(tk)["pool"]
     assert pool is not None, "liftfail: task.objects=p2p"

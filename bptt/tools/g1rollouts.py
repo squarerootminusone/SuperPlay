@@ -28,86 +28,28 @@ from pathlib import Path
 
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-TIGHT = dict(iterations=300, ls_iterations=100, tolerance=1e-12, ls_tolerance=1e-4)
+import _common  # noqa: E402
+TIGHT = _common.TIGHT
 
 
 def rollout(a):
-    import jax
-    import jax.numpy as jnp
     import mujoco
-    from nablapo.config import resolve
-    from nablapo.core import checkpoint
-    from nablapo.core.trainer import actor_spec_for, jax_setup
-    from nablapo.eval.runner import light_checkpoints, load_protocol
-    from nablapo.nets import actor as actor_net
-    from nablapo.tasks import registry
     from handplay import scene
     from handplay import two_hand_objects as tho
-    from handplay.task import _actor
-    jax_setup()
     run, out = Path(a.run), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    cfg = resolve(run / "config.resolved.toml").config
-    tcfg = cfg.task
+    loaded = _common.load_run(run, protocol=a.protocol, eval_mode=True)
+    tcfg, env, proto, act, actor = loaded["tcfg"], loaded["env"], loaded["proto"], loaded["act"], loaded["actor"]
+    u, meta = loaded["update"], loaded["meta"]
     assert tcfg.robot == "g1" and tcfg.goals == "p2p", "a G1 run with chained goals"
-    task = registry.get(tcfg.family)(tcfg)
-    env = task.make_env(eval_mode=True)
-    spec = actor_spec_for(env, cfg, task.actor_family)
-    proto = load_protocol(a.protocol)
-    act = _actor(spec, proto)
-    cks = dict(light_checkpoints(run))
-    u = max(cks)
-    arrays, meta = checkpoint.read(cks[u])
-    actor = checkpoint.restore(arrays, "actor", actor_net.init(jax.random.PRNGKey(0), spec))
     tk, sp = env.task, env.task.spec
     n = int(proto.get("envs", 256))
     tol = float(proto["scenario"].split(":")[1])
     dt = tcfg.episode_s / env.time_limit
-    T, K = int(round(10.0 / dt)), 50
     oq = sp.consts(tk)["L"]["obj_q"]
-
-    def set_aux(s, aux):
-        return s._replace(ts=s.ts._replace(aux=aux))
-
-    names = []                                         # the task's reward terms, filled while tracing
-
-    @jax.jit
-    def run_fn(actor, key):                            # ChainEvaluator.run's chained branch, as a fixed-length scan
-        k0, _, _, key = jax.random.split(key, 4)
-        s = env.batch_reset(k0, n)
-        s = set_aux(s, {**s.ts.aux, "tol": jnp.full((n,), tol), "clk": jnp.full((n,), -1e9)})
-        aux = {**s.ts.aux, "gseed": -1.0 - jnp.arange(n, dtype=jnp.float32) % 512}
-        s = sp.bank_start(tk, s, aux)
-        z = jnp.zeros(n)
-
-        def body(c, _):
-            s, goals, done, length = c
-            x = s.ts
-            o, g = env.policy_obs(s)
-            full = act(actor, o, g)
-            s2 = env.batch_step(s, full)
-            live = ~done
-            a2 = s2.ts.aux
-            goals = jnp.where(live, a2["goals"], goals)
-            end = live & (env.terminated(s2) | (a2["since"] >= T) | (goals >= K))
-            length = jnp.where(live, length + 1, length)
-            act_ = full[..., :env.action_dim]
-            r, _ = env.reward(s, s2, act_)               # as tools/record.py: the step's reward and the task's terms
-            _, terms = tk.reward(s2.ts, act_, s.ts)
-            names[:] = sorted(terms)
-            kp, kpmax, _, _ = sp.errors(tk, x, tk.frames(x))
-            rec = dict(qpos=x.qpos, qvel=x.qvel, ctrl=tk.command(x, a2["tgt"], env.applied(full)),
-                       goal_pos=x.aux["goal_pos"], goal_R=x.aux["goal_R"], goals=x.aux["goals"], live=live,
-                       rew=r, terms=jnp.stack([terms[k] for k in sorted(terms)], -1), kp=kp, kpmax=kpmax)
-            return (s2, goals, done | end, length), rec
-
-        (s, goals, done, length), tr = jax.lax.scan(body, (s, z, jnp.zeros(n, bool), z), None, length=a.steps)
-        return tr, dict(goals=goals, done=done, length=length, oid=s.ts.aux["oid"], gseed=s.ts.aux["gseed"])
-
-    tr, last = jax.device_get(run_fn(actor, jax.random.PRNGKey(int(proto.get("seed", 1)))))
-    tr = {k: np.asarray(v) for k, v in tr.items()}
-    last = {k: np.asarray(v) for k, v in last.items()}
+    tr, last, names = _common.g1_rollout_scan(env, actor, act, proto, a.steps, record_terms=True)
     P = sp.pool
     oid = last["oid"].astype(int)
     kind = P["kind"][oid]
@@ -158,22 +100,13 @@ def export(a):
         by = {w["world"]: w for w in info["worlds"]}
         m0 = mujoco.MjModel.from_binary_path(str(src / "model.mjb"))
         ob = mujoco.mj_name2id(m0, mujoco.mjtObj.mjOBJ_BODY, "obj")
-        hand_bodies = {}
-        for s in g1.SIDES:
-            r = mujoco.mj_name2id(m0, mujoco.mjtObj.mjOBJ_BODY, g1.hand_root(s))
-            hand_bodies[s] = set()
-            for b in range(m0.nbody):
-                x = b
-                while x > 0 and x != r:
-                    x = int(m0.body_parentid[x])
-                if x == r:
-                    hand_bodies[s].add(b)
+        hand_bodies = _common.hand_bodies(m0)
         # the drawing: the run's scene with the G1's and the Sharpas' visual meshes (G1Play.visual_xml); contacts and
         # the object from the physics model (same bodies and state layout)
         from nablapo.config import resolve
         from handplay.task import spec_class
         tc = resolve(Path(info["run"]) / "config.resolved.toml").config.task
-        mv = mujoco.MjModel.from_xml_string(spec_class(tc)(tc).visual_xml())
+        mv = _common.visual_model(spec_class(tc)(tc))
         assert (mv.nq, mv.nv, mv.nbody) == (m0.nq, m0.nv, m0.nbody), "the drawing model changed the body tree"
         assert mujoco.mj_name2id(mv, mujoco.mjtObj.mjOBJ_BODY, "obj") == ob
         b, ex = pa.scene_from_mujoco(mv, keep=lambda g: mv.geom_bodyid[g] != ob, contact_model=m0, object_body="obj")
@@ -182,7 +115,6 @@ def export(a):
         every, dt, oq = max(1, a.every), info["dt"], info["obj_q"]
         tj = [j for j, t in enumerate(info["term_names"]) if np.abs(z["terms"][..., j]).max() > 0]  # (bonus, grip: 0)
         tn = [info["term_names"][j] for j in tj]
-        f6 = np.zeros(6)
         for kind in kinds.split(","):
             ws = [e for e in info["kept"] if by[e]["kind"] == kind]
             ws = [ws[i] for i in np.unique(np.round(np.linspace(0, len(ws) - 1, min(a.per_kind, len(ws)))).astype(int))]

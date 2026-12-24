@@ -11,14 +11,17 @@ Prints, for handover goals and the rest: count, share reached, share with the se
 """
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import mujoco
 import numpy as np
 
-from g1palm import TIGHT
-from handplay import g1
-from handplay.g1goals import Reach
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from _common import TIGHT  # noqa: E402
+from handplay import g1  # noqa: E402
+from handplay.g1goals import Reach  # noqa: E402
 
 
 def touching(m, d, ob):
@@ -66,6 +69,7 @@ def main():
             goals = z["goals"][live, j]
             # goal segments: from the step a goal is set to the step it is reached (or the episode's end)
             cuts = [0] + list(np.flatnonzero(np.diff(goals) > 0) + 1) + [len(live)]
+            last_ex = 0
             for g0, g1_ in zip(cuts[:-1], cuts[1:]):
                 ts = live[g0:g1_]
                 if len(ts) < 2:
@@ -74,8 +78,12 @@ def main():
                 p0 = z["qpos"][ts[0], j, oq:oq + 3].astype(np.float64)
                 zg, z0 = int(reach.zone(gp[None])[0]), int(reach.zone(p0[None])[0])
                 if g0 == 0:                            # from the start (on the table, in no hand's zone): the nearer hand's
-                    z0 = 1 if p0[1] > 0 else 2         # side (the left hand on +y)
-                hand = (z0 == 1 and zg == 2) or (z0 == 2 and zg == 1)
+                    last_ex = 1 if p0[1] > 0 else 2    # side (the left hand on +y)
+                elif z0 in (1, 2):
+                    last_ex = z0
+                hand = (last_ex == 1 and zg == 2) or (last_ex == 2 and zg == 1)
+                if zg in (1, 2):
+                    last_ex = zg
                 holder, seen, other_min = None, set(), np.inf
                 for t in ts[::a.every]:
                     d.qpos[:] = z["qpos"][t, j]

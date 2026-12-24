@@ -37,8 +37,10 @@ def robot_fixed_geoms(m):
 def init(bank, near):
     z = np.load(bank)
     st = json.loads(str(z["settings"]))
-    P = tho.pool(st["counts"], st["pool_seed"])
-    _, m = g1check.make(P)
+    P = tho.pool(st["counts"], st["pool_seed"], box_half=st.get("box_half"), box_mass=st.get("box_mass"))
+    vol_y = st.get("vol_y") or 0.0
+    tbl = dict(g1.TABLE, half_y=float(vol_y) + 0.015) if vol_y > 0 else None
+    _, m = g1check.make(P, table=tbl) if tbl is not None else g1check.make(P)
     d = mujoco.MjData(m)
     g1.home(m, d, g1.HOME)
     W.update(P=P, m=m, q=d.qpos.copy(), near=near, sp=z["start_pos"], sq=z["start_quat"], gp=z["pos"], gq=z["quat"])

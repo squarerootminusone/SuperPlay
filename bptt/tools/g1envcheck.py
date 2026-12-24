@@ -29,11 +29,8 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-
-
-def pct(x, q=(50, 99, 100)):
-    x = np.asarray(x, np.float64).ravel()
-    return [float(np.percentile(x, k)) for k in q] if x.size else None
+import _common  # noqa: E402
+from _common import pct  # noqa: E402
 
 
 def rollout(env, tk, s, o, B, a, L, emit, jax, pct):
@@ -77,9 +74,8 @@ def main():
     import mujoco
     from nablapo.config import resolve
     import g1check
-    import g1goals as gtool
     import g1script as gs
-    from handplay import g1, g1goals as gg, scene, two_hand_objects as tho
+    from handplay import g1, g1goals as gg, geom, scene, two_hand_objects as tho
     from handplay.task import HandplayTask
 
     rows = []
@@ -120,14 +116,7 @@ def main():
     oa, ov = L["obj_q"], L["obj_v"]
     hq, hv = np.asarray(L["hand_q"]), np.asarray(L["hand_v"])
     ob = L["obj_body"]
-    hand_bodies = {}
-    for side in g1.SIDES:
-        root = mujoco.mj_name2id(m0, mujoco.mjtObj.mjOBJ_BODY, g1.hand_root(side))
-        hb = {root}
-        for b in range(m0.nbody):
-            if int(m0.body_parentid[b]) in hb:
-                hb.add(b)
-        hand_bodies[side] = hb
+    hand_bodies = _common.hand_bodies(m0)
     W, o_size, o_inert = tk._com
     blk, inert = scene.p2p_block(P, sp.p2p_g, dtype=np.float64)
     recs = []                                           # (q, v, ctrl, k, q_ref, v_ref, hands on the object)
@@ -144,12 +133,12 @@ def main():
                 p0, R0, first = gs.tool_start(reach, P, k, rng)
                 goal = gs.own_zone_goal(reach, "right" if first == "left" else "left")
             else:
-                p0, R0, _ = gtool.start(reach, P, k, tho.KINDS.index(kind), rng)
+                p0, R0, _ = gg.start(reach, P, k, tho.KINDS.index(kind), rng)
             mk = scene.p2p_model(m0, P, k)
             mk.opt.iterations, mk.opt.tolerance = a.iters, 1e-12
             d, dr = mujoco.MjData(mk), mujoco.MjData(mk)
             d.qpos[:] = c["pose0"]
-            g1check.put_obj(mk, d, p0 + np.array([0, 0, 0.002]), gtool.quat(R0))
+            g1check.put_obj(mk, d, p0 + np.array([0, 0, 0.002]), geom.mat_to_quat(R0))
             d.ctrl[:] = np.clip(d.qpos @ np.asarray(c["read"], np.float64).T, c["lo"], c["hi"])
             for _ in range(int(round(0.3 / mk.opt.timestep))):
                 mujoco.mj_step(mk, d)
@@ -207,11 +196,8 @@ def main():
         n = min(C, N - i0)
         QE[i0:i0 + n], VE[i0:i0 + n] = np.asarray(q1, np.float64)[:n], np.asarray(v1, np.float64)[:n]
 
-    def qang(qa_, qb_):
-        dd = np.abs(np.sum(qa_ * qb_, -1)) / (np.linalg.norm(qa_, axis=-1) * np.linalg.norm(qb_, axis=-1))
-        return 2 * np.arccos(np.clip(dd, -1, 1))
     diff = dict(obj_pos_m=np.linalg.norm(QE[:, oa:oa + 3] - QR[:, oa:oa + 3], axis=1),
-                obj_rot_rad=qang(QE[:, oa + 3:oa + 7], QR[:, oa + 3:oa + 7]),
+                obj_rot_rad=geom.quat_angle(QE[:, oa + 3:oa + 7], QR[:, oa + 3:oa + 7]),
                 obj_vel=np.linalg.norm(VE[:, ov:ov + 6] - VR[:, ov:ov + 6], axis=1),
                 joints_rad=np.abs(QE[:, hq] - QR[:, hq]).max(1), joint_vel=np.abs(VE[:, hv] - VR[:, hv]).max(1))
     out = {"records": N}

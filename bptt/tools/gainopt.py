@@ -10,7 +10,6 @@ mean discounted return (Adam; the gradient of each world is clipped at 10 x the 
 contacts do not decide). Reports the gradient at the start (mean and standard error over worlds), the factors over time
 and the goals per episode of the policy before and after (the run's evaluation protocol, 20 s episodes, 256 worlds)."""
 import argparse
-import dataclasses
 import json
 import sys
 from pathlib import Path
@@ -18,6 +17,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from tools import _common  # noqa: E402
 
 
 def main():
@@ -33,28 +33,10 @@ def main():
     a = ap.parse_args()
     import jax
     import jax.numpy as jnp
-    from handplay.task import _actor
-    from nablapo.config import resolve
-    from nablapo.core import checkpoint
-    from nablapo.core.trainer import actor_spec_for, jax_setup
-    from nablapo.eval.runner import light_checkpoints
-    from nablapo.nets import actor as actor_net
-    from nablapo.tasks import registry
-    jax_setup()
     run = Path(a.run)
-    cfg = resolve(run / "config.resolved.toml").config
-    t = cfg.task
-    for kv in a.set:
-        k, v = kv.split("=", 1)
-        t = dataclasses.replace(t, **{k[5:]: type(getattr(t, k[5:]))(v)})
-    task = registry.get(t.family)(t)
-    env = task.make_env()
+    L = _common.load_run(run, eval_mode=False, sets=a.set)
+    cfg, env, act, actor = L["cfg"], L["env"], L["act"], L["actor"]
     tk = env.task
-    spec = actor_spec_for(env, cfg, task.actor_family)
-    act = _actor(spec, {})
-    cks = dict(light_checkpoints(run))
-    arrays, _ = checkpoint.read(cks[max(cks)])
-    actor = checkpoint.restore(arrays, "actor", actor_net.init(jax.random.PRNGKey(0), spec))
     gamma, n, H, LIM = float(cfg.learner.gamma), a.envs, a.horizon, np.log(3.0)
     mask = jnp.ones((3, 7)).at[:2, 4:].set(0.0)
 

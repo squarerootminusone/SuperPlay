@@ -23,8 +23,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-KINDS = ("ball", "bigbox", "bar", "tool")          # handplay.two_hand_objects.KINDS (object_kind's order)
+from handplay.two_hand_objects import KINDS  # noqa: E402
 
 
 def stats(g, x, kappa, s2, delta):
@@ -98,7 +97,8 @@ def main():
     if a.resume:
         shutil.copytree(a.resume, out, ignore=shutil.ignore_patterns("DONE", "eval_*.json"))
         ck = checkpoint.latest(out / "ckpt")
-        u0 = int(json.loads(bytes(np.load(ck)["__meta__"]).decode())["update"])
+        _, meta = checkpoint.read(ck)
+        u0 = int(meta["update"])
         count["u"] = u0
         res = resolve(out / "config.resolved.toml", [f'run.out="{out}"', f"run.updates={u0 + a.updates}",
                                                      "run.hours=100", *off])

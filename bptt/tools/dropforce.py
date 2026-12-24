@@ -16,10 +16,13 @@ DROPFORCE line per checkpoint.
 """
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from tools import _common  # noqa: E402
 EDGES = np.logspace(-2, 3, 401)                         # N
 
 
@@ -32,9 +35,9 @@ def main(a):
     from nablapo.eval.runner import light_checkpoints
     from nablapo.nets import actor as actor_net
     from nablapo.tasks import registry
+    from handplay import geom
     from handplay.task import _actor
     from handplay.p2p_objects import TYPES
-    from nablaengine.envs.dmc import _pair_bodies
     jax_setup()
     run, out = Path(a.run), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -51,26 +54,11 @@ def main(a):
     ptype = np.asarray(pool["P"]["type"])
 
     # the pairs that join a body of the hand's subtree and the tool
-    m = tk.original
-    names = [m.body(i).name for i in range(m.nbody)]
-    palm, ob = names.index("left_hand_C_MC"), sp.consts(tk)["L"]["obj_body"]
-    hand = {palm}
-    for b in range(m.nbody):                            # parents come before their children
-        if int(m.body_parentid[b]) in hand:
-            hand.add(b)
-    b1, b2 = (np.asarray(x) for x in _pair_bodies(tk))
-    HP = np.asarray([((x in hand) and y == ob) or ((y in hand) and x == ob) for x, y in zip(b1, b2)], np.float32)
-    HP[-1] = 0.0
-    HP = jnp.asarray(HP)
+    hand = geom.body_subtree(tk.original, ("left_hand_C_MC",))
+    HP = jnp.asarray(geom.hand_obj_pairs(tk, ("left_hand_C_MC",)))
     print("hand bodies", len(hand), "hand-tool pairs", int(HP.sum()), flush=True)
 
-    box = {}                                            # the step's contact table, read inside the same trace
-    orig = tk.tip_contacts
-
-    def tip_contacts(con):
-        box["con"] = con
-        return orig(con)
-    tk.tip_contacts = tip_contacts
+    box = _common.tap_contacts(tk)                      # the step's contact table, read inside the same trace
     edges = jnp.asarray(EDGES, jnp.float32)
 
     @jax.jit
@@ -110,13 +98,7 @@ def main(a):
         (s, c), _ = jax.lax.scan(body, (s, c0), jnp.arange(T, dtype=jnp.float32))
         return dict(drops=c["drops"], ended=c["ended"] & ~c["tout"], tout=c["tout"], touch=c["touch"], hist=c["hist"], oid=s.ts.aux["oid"])
 
-    def pct(hh, q):
-        cs = np.cumsum(hh)
-        if cs[-1] == 0:
-            return None
-        i = int(np.searchsorted(cs, q * cs[-1]))
-        lo, hi = EDGES[max(i - 1, 0)], EDGES[min(i, len(EDGES) - 1)]
-        return float(np.sqrt(lo * hi))                  # the bin's geometric middle
+    pct = lambda hh, q: _common.hist_pct(hh, q, EDGES)
 
     cks = sorted(dict(light_checkpoints(run)).items())[::a.every]
     rows = []

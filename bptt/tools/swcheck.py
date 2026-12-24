@@ -11,7 +11,6 @@ the secant slope (J(sigma) - J(-sigma)) / 2 sigma and the least-squares slope th
 is from each. Written to OUT/swcheck_<tag>.npz with one JSON summary line.
 """
 import argparse
-import dataclasses
 import json
 import sys
 from pathlib import Path
@@ -19,6 +18,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from tools import _common  # noqa: E402
 SIGMAS = (1e-3, 1e-2, 1e-1)
 
 
@@ -37,46 +37,14 @@ def main():
     a = ap.parse_args()
     import jax
     import jax.numpy as jnp
-    from nablapo.config import resolve
-    from nablapo.core import checkpoint
-    from nablapo.core.trainer import actor_spec_for, jax_setup
-    from nablapo.eval.runner import light_checkpoints
-    from nablapo.nets import actor as actor_net
-    from nablapo.tasks import registry
-    from handplay.task import _actor
-    jax_setup()
     run, out = Path(a.run), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    cfg = resolve(run / "config.resolved.toml").config
-    tcfg = cfg.task
-    for kv in a.set:
-        k, v = kv.split("=", 1)
-        assert k.startswith("task."), kv
-        k = k[5:]
-        cur = getattr(tcfg, k)
-        tcfg = dataclasses.replace(tcfg, **{k: (v.lower() in ("1", "true")) if isinstance(cur, bool) else type(cur)(v)})
-    task = registry.get(tcfg.family)(tcfg)
-    env = task.make_env()
-    spec = actor_spec_for(env, cfg, task.actor_family)
-    act = _actor(spec, {})
-    cks = dict(light_checkpoints(run))
-    u = max(cks)
-    arrays, _ = checkpoint.read(cks[u])
-    actor = checkpoint.restore(arrays, "actor", actor_net.init(jax.random.PRNGKey(0), spec))
+    L = _common.load_run(run, eval_mode=False, sets=a.set)
+    cfg, env, act, actor, u = L["cfg"], L["env"], L["act"], L["actor"], L["update"]
     tk, n, H = env.task, a.envs, a.horizon
     gamma, noise = float(cfg.learner.gamma), float(cfg.learner.window.act_noise)
     key = jax.random.PRNGKey(a.seed)
-
-    def policy(s, k):
-        o, g = env.policy_obs(s)
-        uu = act(actor, o, g)
-        return uu + noise * jax.random.normal(k, uu.shape)
-
-    @jax.jit
-    def advance(s, k):
-        def body(s, kk):
-            return env.batch_step(s, policy(s, kk)), None
-        return jax.lax.scan(body, s, jax.random.split(k, a.t0))[0]
+    policy, advance = _common.make_noisy_rollout(env, act, noise, actor=actor, steps=a.t0)
 
     d = jax.random.normal(jax.random.fold_in(key, 3), (H, n, tk.nu))
     d = d / jnp.sqrt(jnp.mean(d ** 2, axis=(0, 2), keepdims=True))

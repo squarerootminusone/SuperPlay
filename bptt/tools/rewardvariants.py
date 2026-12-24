@@ -22,22 +22,15 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from handplay import geom  # noqa: E402
+
 KP = 0.75 * np.array([0.141, 0.03025, 0.0271]) * np.array([[1, 1, 1], [1, 1, -1], [-1, -1, 1], [-1, -1, -1]])
 SPH = np.concatenate([np.eye(3), -np.eye(3)])
 TOL, ROT_TOL = 0.02, 15.0
 
-
-def quat_R(q):
-    w, x, y, z = np.moveaxis(q / np.linalg.norm(q, axis=-1, keepdims=True), -1, 0)
-    return np.stack([1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w), 2 * (x * y + z * w), 1 - 2 * (x * x + z * z),
-                     2 * (y * z - x * w), 2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)], -1).reshape(q.shape[:-1] + (3, 3))
-
-
-def rodrigues(ax, rad):
-    t = np.asarray(rad)[..., None, None]
-    K = np.zeros(ax.shape[:-1] + (3, 3))
-    K[..., 0, 1], K[..., 0, 2], K[..., 1, 0], K[..., 1, 2], K[..., 2, 0], K[..., 2, 1] = -ax[..., 2], ax[..., 1], ax[..., 2], -ax[..., 0], -ax[..., 1], ax[..., 0]
-    return np.eye(3) + np.sin(t) * K + (1 - np.cos(t)) * K @ K
+quat_R = geom.quat_to_mat
+rodrigues = geom.rodrigues
 
 
 def dists(p, R, gp, G, K):
@@ -50,7 +43,7 @@ def variants(p, R, gp, G, r):
     db = dists(p, R, gp, G, KP)
     dmax, dkp = db.max(-1), db.mean(-1)
     tr = np.einsum("...ij,...ij->...", R, G)
-    ang = np.degrees(np.arccos(np.clip((tr - 1) / 2, -1, 1)))
+    ang = np.degrees(geom.rot_angle(R, G))
     kin = dmax <= 1.5 * TOL
     near = 30.0 * (kin & (ang <= ROT_TOL))
     lv = lambda d: 2 * (1 - np.tanh(d / 0.1)) + 1.5 * np.exp(-(d / 0.02) ** 2) + 2 * np.maximum(0.6 - d, 0)
@@ -81,9 +74,8 @@ def one(d, scales):
     r = np.broadcast_to(0.02 * scales[oid, 0], p.shape[:2])
     V, ang = variants(p, R, gp, G, r)
     # the missing turn as a world axis: G = rodrigues(axw, ang) @ R
-    M = G @ np.swapaxes(R, -1, -2)
-    v = np.stack([M[..., 2, 1] - M[..., 1, 2], M[..., 0, 2] - M[..., 2, 0], M[..., 1, 0] - M[..., 0, 1]], -1)
-    axw = v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-9)
+    rv = geom.rotvec(G @ np.swapaxes(R, -1, -2))
+    axw = rv / np.maximum(np.linalg.norm(rv, axis=-1, keepdims=True), 1e-9)
     # states: stall ends and reached steps at 40-70 deg (as tools/stallaxis.py)
     zo = p[..., 2] - p[0, :, 2]
     sel = {"stalls": [], "reached_40_70": []}

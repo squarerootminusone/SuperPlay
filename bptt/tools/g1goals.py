@@ -16,60 +16,13 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from handplay import g1, g1goals as gg, two_hand_objects as tho  # noqa: E402
+from handplay import g1, g1goals as gg, geom, two_hand_objects as tho  # noqa: E402
 
 
-def quat(R):
-    """(w, x, y, z) of a rotation matrix."""
-    w = np.sqrt(max(0.0, 1 + R[0, 0] + R[1, 1] + R[2, 2])) / 2
-    x = np.sqrt(max(0.0, 1 + R[0, 0] - R[1, 1] - R[2, 2])) / 2
-    y = np.sqrt(max(0.0, 1 - R[0, 0] + R[1, 1] - R[2, 2])) / 2
-    z = np.sqrt(max(0.0, 1 - R[0, 0] - R[1, 1] + R[2, 2])) / 2
-    x, y, z = np.copysign(x, R[2, 1] - R[1, 2]), np.copysign(y, R[0, 2] - R[2, 0]), np.copysign(z, R[1, 0] - R[0, 1])
-    q = np.array([w, x, y, z])
-    return q / np.linalg.norm(q)
-
-
-def yaw_R(a):
-    c, s = np.cos(a), np.sin(a)
-    return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1.0]])
-
-
-def start(reach, P, k, kind, rng, tries=400):
-    """A start pose on the table for object k (pos, R) and whether it satisfies the kind's rule."""
-    sz = gg.sizes(P)[k]
-    lo, hi = np.array(gg.VOL_LO[:2]), np.array(gg.VOL_HI[:2])
-    down = np.array([0.0, 0.0, -1.0])
-    best = None
-    # the footprint stays on the table, 1.5 cm in from the rim: half extents in the table plane after the yaw
-    half = np.array([P["box"][k][0] if not P["cyl"][k] else P["cyl_size"][k][1] + P["cyl_size"][k][0],
-                     P["box"][k][1] if not P["cyl"][k] else P["cyl_size"][k][0]])
-    reach_x = float(P["head_x"][k] + P["head"][k][0]) if P["head_on"][k] else 0.0
-    half[0] = max(half[0], reach_x)
-    room = np.array([g1.TABLE["half_x"], g1.TABLE["half_y"]]) - 0.015
-    for _ in range(tries):
-        yaw = rng.uniform(-np.pi, np.pi)
-        R = yaw_R(yaw)
-        ext = np.abs(R[:2, :2]) @ half
-        if (ext >= room).any():
-            continue
-        xy = rng.uniform(-(room - ext), room - ext)
-        p = np.array([xy[0], xy[1], float(P["rest_z"][k])])
-        if kind == tho.KINDS.index("tool"):
-            grip = p - gg.GRIP * sz[0] * sz[1] * R[:, 0]
-            q = grip + np.array([0, 0, 0.03])
-            lf = bool(reach.ok("left", q[None], down[None])[0])
-            rt = bool(reach.ok("right", q[None], down[None])[0])
-            side = "left" if lf else "right"            # exactly one hand reaches its handle palm down, and the
-            good = lf != rt and bool(gg.handle_ok(side, grip[None], R[None], sz[1:2])[0])   # handle points to it
-        else:
-            good = bool(gg.holdable(reach, np.array([kind]), p[None], R[None], sz[None])[0])
-        if good:
-            return p, R, True
-        best = best or (p, R)
-    if best is None:
-        return np.array([0.0, 0.0, float(P['rest_z'][k])]), yaw_R(0.0), False
-    return best[0], best[1], False
+# Backwards-compatible aliases (canonical implementations live in handplay.geom / handplay.g1goals)
+quat = geom.mat_to_quat
+yaw_R = geom.rotz
+start = gg.start
 
 
 def main():
@@ -113,9 +66,8 @@ def main():
                 st["zone"][zz] += 1
             prev_p, prev_R, prev_z = np.r_[[p0], gp[:-1]], np.r_[[R0], gR[:-1]], np.r_[[int(reach.zone(p0[None])[0])], z[:-1]]
             st["step_m"] += list(np.linalg.norm(gp - prev_p, axis=1))
-            tr = np.einsum("nij,nij->n", gR, prev_R)
-            st["turn_deg"] += list(np.degrees(np.arccos(np.clip((tr - 1) / 2, -1, 1))))
-            st["handover_goals"] += int(((prev_z == 1) & (z == 2) | (prev_z == 2) & (z == 1)).sum())
+            st["turn_deg"] += list(np.degrees(geom.rot_angle(prev_R, gR)))
+            st["handover_goals"] += int(geom.count_handovers(int(reach.zone(p0[None])[0]), z).sum())
             if c < a.keep:
                 sample.append(dict(k=k, size=[round(float(x), 4) for x in S[k]], mass=round(float(P["mass"][k]), 3),
                                    start=dict(pos=[round(float(x), 4) for x in p0], quat=[round(float(x), 5) for x in quat(R0)], ok=ok),

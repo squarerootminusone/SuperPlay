@@ -15,25 +15,27 @@ from scipy.spatial.transform import Rotation
 def mat_to_quat(R):
     """Rotation matrix (..., 3, 3) -> unit quaternion (..., 4) in MuJoCo (w, x, y, z) order, w >= 0."""
     R = np.asarray(R, dtype=np.float64)
-    q_xyzw = Rotation.from_matrix(R).as_quat()
+    lead = R.shape[:-2]
+    q_xyzw = Rotation.from_matrix(R.reshape(-1, 3, 3)).as_quat().reshape(lead + (4,))
     q = np.concatenate([q_xyzw[..., 3:4], q_xyzw[..., :3]], axis=-1)
-    sign = np.where(q[..., :1] < 0, -1.0, 1.0)
-    return q * sign
+    return q * np.where(q[..., :1] < 0, -1.0, 1.0)
 
 
 def quat_to_mat(q):
     """Quaternion (..., 4) in MuJoCo (w, x, y, z) order -> rotation matrix (..., 3, 3)."""
     q = np.asarray(q, dtype=np.float64)
-    q_xyzw = np.concatenate([q[..., 1:4], q[..., :1]], axis=-1)
-    return Rotation.from_quat(q_xyzw).as_matrix()
+    lead = q.shape[:-1]
+    q_xyzw = np.concatenate([q[..., 1:4], q[..., :1]], axis=-1).reshape(-1, 4)
+    return Rotation.from_quat(q_xyzw).as_matrix().reshape(lead + (3, 3))
 
 
 def quat_mul(a, b):
     """Hamilton product of quaternions (..., 4) in (w, x, y, z) order."""
-    a, b = np.asarray(a, dtype=np.float64), np.asarray(b, dtype=np.float64)
-    ra = Rotation.from_quat(np.concatenate([a[..., 1:4], a[..., :1]], axis=-1))
-    rb = Rotation.from_quat(np.concatenate([b[..., 1:4], b[..., :1]], axis=-1))
-    q_xyzw = (ra * rb).as_quat()
+    a, b = np.broadcast_arrays(np.asarray(a, dtype=np.float64), np.asarray(b, dtype=np.float64))
+    lead = a.shape[:-1]
+    ra = Rotation.from_quat(np.concatenate([a[..., 1:4], a[..., :1]], axis=-1).reshape(-1, 4))
+    rb = Rotation.from_quat(np.concatenate([b[..., 1:4], b[..., :1]], axis=-1).reshape(-1, 4))
+    q_xyzw = (ra * rb).as_quat().reshape(lead + (4,))
     return np.concatenate([q_xyzw[..., 3:4], q_xyzw[..., :3]], axis=-1)
 
 
@@ -43,7 +45,9 @@ def rot_angle(R1, R2=None):
     if R2 is not None:
         R2 = np.asarray(R2, dtype=np.float64)
         R1 = np.swapaxes(R1, -1, -2) @ R2
-    return Rotation.from_matrix(R1).magnitude()
+    lead = R1.shape[:-2]
+    mag = Rotation.from_matrix(R1.reshape(-1, 3, 3)).magnitude()
+    return float(mag[0]) if not lead else mag.reshape(lead)
 
 
 def quat_angle(qa, qb):
@@ -61,12 +65,24 @@ def rodrigues(axis, angle):
     angle = np.asarray(angle, dtype=np.float64)
     n = np.linalg.norm(axis, axis=-1, keepdims=True)
     unit = np.divide(axis, n, out=np.zeros_like(axis), where=n > 1e-12)
-    return Rotation.from_rotvec(unit * angle[..., None]).as_matrix()
+    rv = unit * angle[..., None]
+    lead = rv.shape[:-1]
+    return Rotation.from_rotvec(rv.reshape(-1, 3)).as_matrix().reshape(lead + (3, 3))
 
 
 def rotvec(R):
     """SO(3) rotation vector (..., 3) of rotation matrix R (..., 3, 3), exact up to pi."""
-    return Rotation.from_matrix(np.asarray(R, dtype=np.float64)).as_rotvec()
+    R = np.asarray(R, dtype=np.float64)
+    lead = R.shape[:-2]
+    return Rotation.from_matrix(R.reshape(-1, 3, 3)).as_rotvec().reshape(lead + (3,))
+
+
+def axis_angle_deg(R):
+    """(unit_axis (..., 3), angle_deg (...,)) of rotation matrix R (..., 3, 3), exact up to 180 deg."""
+    rv = rotvec(R)
+    ang = np.linalg.norm(rv, axis=-1)
+    ax = np.divide(rv, ang[..., None], out=np.zeros_like(rv), where=ang[..., None] > 1e-12)
+    return ax, np.degrees(ang)
 
 
 def rotz(angle):

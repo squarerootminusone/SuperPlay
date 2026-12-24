@@ -24,28 +24,12 @@ DT = 0.02
 CUP = (0.4, 0.5, 0.8, 0.0)
 
 
-def palm_up(scene):
-    return np.diag([1.0, -1.0, -1.0]) @ scene.palm_down()
-
-
-def fingers(m, L, cmd):
-    u = np.zeros(m.nu)
-    for i, n in enumerate(L["names"]):
-        if "thumb" in n:
-            u[i] = cmd[2] if n.endswith("CMC_FE") else cmd[3] if n.endswith(("MCP_FE", "IP")) else 0.0
-        elif n.endswith("MCP_FE"):
-            u[i] = cmd[0]
-        elif n.endswith(("PIP", "DIP")):
-            u[i] = cmd[1] * (1.0 if n.endswith("PIP") else 0.7)
-    return np.clip(u, m.actuator_ctrlrange[:, 0], m.actuator_ctrlrange[:, 1])
-
-
 def make_cup_state(m, L, scene, mujoco):
     """Palm-up arm pose + settled ball-in-cup state (also returns palm site position and holding ctrl)."""
     q = scene.pose0(m, L).astype(np.float64)
-    a, ep, er = scene.arm_home(m, L, q, np.array([-0.05, 0.0, 0.30]), palm_up(scene))
+    a, ep, er = scene.arm_home(m, L, q, np.array([-0.05, 0.0, 0.30]), scene.palm_up())
     q[L["base_q"]] = a
-    u = fingers(m, L, CUP)
+    u = scene.cup_fingers(m, L, CUP)
     base_set = set(L["base_act"].tolist())
     for i, n in enumerate(L["names"]):
         j = int(m.actuator_trnid[i, 0])

@@ -49,19 +49,15 @@ def main():
     g = np.array([0.0, 0.0, -9.81])
     want_v = (g + f / m) * dt
     # the free joint's linear velocity is the body origin's; the centre of mass sits at inert[:, 4:7] in the body frame
+    from handplay import geom, scene as _scene
     q1 = np.asarray(s1.ts.qpos[:, aq + 3:aq + 7], np.float64)
-    w1, x1, y1, z1 = (q1 / np.linalg.norm(q1, axis=-1, keepdims=True)).T
-    R1 = np.stack([1 - 2 * (y1 * y1 + z1 * z1), 2 * (x1 * y1 - z1 * w1), 2 * (x1 * z1 + y1 * w1), 2 * (x1 * y1 + z1 * w1), 1 - 2 * (x1 * x1 + z1 * z1),
-                   2 * (y1 * z1 - x1 * w1), 2 * (x1 * z1 - y1 * w1), 2 * (y1 * z1 + x1 * w1), 1 - 2 * (x1 * x1 + y1 * y1)], -1).reshape(N, 3, 3)
-    from handplay import scene as _scene
+    R1 = geom.quat_to_mat(q1)
     c0 = inert[:, 4:7].astype(np.float64) + np.array([_scene.P2P_IPOS0, 0.0, 0.0])          # the row's offset is from P2P_IPOS0
     vcom = v1[:, :3] + np.cross(np.einsum("nij,nj->ni", R1, v1[:, 3:]), np.einsum("nij,nj->ni", R1, c0))
     err_v = np.abs(vcom - want_v).max(-1) / np.maximum(np.linalg.norm(want_v, axis=-1), 1e-3)
     # angular: free joint qvel's rotational part is in the body frame (MuJoCo); world torque -> body frame
     qq = np.asarray(up.ts.qpos[:, aq + 3:aq + 7], np.float64)
-    w_, x_, y_, z_ = (qq / np.linalg.norm(qq, axis=-1, keepdims=True)).T
-    R = np.stack([1 - 2 * (y_ * y_ + z_ * z_), 2 * (x_ * y_ - z_ * w_), 2 * (x_ * z_ + y_ * w_), 2 * (x_ * y_ + z_ * w_), 1 - 2 * (x_ * x_ + z_ * z_),
-                  2 * (y_ * z_ - x_ * w_), 2 * (x_ * z_ - y_ * w_), 2 * (y_ * z_ + x_ * w_), 1 - 2 * (x_ * x_ + y_ * y_)], -1).reshape(N, 3, 3)
+    R = geom.quat_to_mat(qq)
     tb = np.einsum("nji,nj->ni", R, t)
     want_w = tb / inert[:, 1:4] * dt
     fired_t = np.linalg.norm(t, axis=-1) > 0

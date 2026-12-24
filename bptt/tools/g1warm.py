@@ -70,19 +70,16 @@ def models(src_run, g1_cfg, sets):
     import mujoco
     from nablapo.config import resolve
     from handplay.task import spec_class
-    from handplay import g1play
+    from handplay import g1play, scene
     tc = resolve(Path(src_run) / "config.resolved.toml").config.task
     ms = mujoco.MjModel.from_xml_string(spec_class(tc)(tc).xml)
     gc = resolve(g1_cfg, sets).config.task
     mg = mujoco.MjModel.from_xml_string(spec_class(gc)(gc).xml)
-    name = lambda m, t, i: mujoco.mj_id2name(m, t, i) or ""
-    def robot(m):
-        J = [j for j in range(m.njnt) if name(m, mujoco.mjtObj.mjOBJ_JOINT, j) != "obj"]
-        return [name(m, mujoco.mjtObj.mjOBJ_JOINT, j) for j in J], [name(m, mujoco.mjtObj.mjOBJ_ACTUATOR, i)
-                                                                    for i in range(m.nu)]
-    sj, sa = robot(ms)
-    gj, ga = robot(mg)
-    return sj, sa, gj, ga, g1play.layout(mg)
+    Ls = scene.layout(ms)
+    Lg = g1play.layout(mg)
+    sj = [Ls["joint_names"][j] for j in range(ms.njnt) if ms.jnt_qposadr[j] in set(Ls["hand_q"].tolist())]
+    gj = [Lg["joint_names"][j] for j in range(mg.njnt) if mg.jnt_qposadr[j] in set(Lg["hand_q"].tolist())]
+    return sj, list(Ls["names"]), gj, list(Lg["names"]), Lg
 
 
 def side_names(n):
@@ -95,11 +92,11 @@ def build_maps(sj, sa, gj, ga):
     """Input maps (G1 index -> (source index, sign)) per tower, output map (G1 actuator -> source actuator) per tower,
     and both layouts' field offsets."""
     so = dict(joint_pos=len(sj), joint_vel=len(sj), prev_action_targets=len(sa), palm_pos=3, palm_rot=4, object_rot=4,
-              fingertip_pos_rel_palm=15, keypoints_rel_palm=12, keypoints_rel_goal=12, object_scales=1)
+              fingertip_pos_rel_palm=15, keypoints_rel_palm=12, keypoints_rel_goal=12, object_scales=3)
     go = dict(joint_pos=len(gj), joint_vel=len(gj), prev_action_targets=len(ga), palm_pos=6, palm_rot=8, object_rot=4,
               fingertip_pos_rel_palm=30, keypoints_rel_palm=24, keypoints_rel_goal=12, object_scales=3, object_kind=4)
-    off = lambda d, f: {k: (sum(list(d.values())[:i]), v) for i, (k, v) in enumerate(d.items())}
-    S, G = off(so, SRC_FIELDS), off(go, G1_FIELDS)
+    off = lambda d: {k: (sum(list(d.values())[:i]), v) for i, (k, v) in enumerate(d.items())}
+    S, G = off(so), off(go)
     maps = [dict(), dict()]                            # tower -> {g1 index: (src index, sign)}
     finger_j, finger_a = [], []
     for k, n in enumerate(sj):

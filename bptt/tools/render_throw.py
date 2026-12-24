@@ -11,34 +11,21 @@ from pathlib import Path
 
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import _common  # noqa: E402
 
 
 def rollout(a):
     import jax
     import jax.numpy as jnp
     import mujoco
-    from nablapo.config import resolve
-    from nablapo.core import checkpoint
-    from nablapo.core.trainer import actor_spec_for, jax_setup
-    from nablapo.eval.runner import light_checkpoints
-    from nablapo.nets import actor as actor_net
-    from nablapo.tasks import registry
-    from handplay.task import _actor
 
-    jax_setup()
     run, out = Path(a.run), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    cfg = resolve(run / "config.resolved.toml").config
-    tcfg = cfg.task
-    task = registry.get(tcfg.family)(tcfg)
-    env = task.make_env(eval_mode=True)
-    spec = actor_spec_for(env, cfg, task.actor_family)
-    act = _actor(spec, {})
-    cks = dict(light_checkpoints(run))
-    u = a.ckpt if (a.ckpt and a.ckpt in cks) else max(cks)
-    arrays, meta = checkpoint.read(cks[u])
-    actor = checkpoint.restore(arrays, "actor", actor_net.init(jax.random.PRNGKey(0), spec))
+    ckpt = f"actor_{a.ckpt:06d}.npz" if a.ckpt else ""
+    loaded = _common.load_run(run, ckpt=ckpt, eval_mode=True)
+    tcfg, env, act, actor, u = loaded["tcfg"], loaded["env"], loaded["act"], loaded["actor"], loaded["update"]
     tk, sp, n = env.task, env.task.spec, a.envs
 
     @jax.jit
@@ -48,12 +35,13 @@ def rollout(a):
         def body(carry, _):
             s, alive = carry
             o, g = env.policy_obs(s)
-            s2 = env.batch_step(s, act(actor, o, g))
+            act_out = act(actor, o, g)
+            s2 = env.batch_step(s, act_out)
             term = env.terminated(s2)
             # Freeze qpos once terminated so video shows exact episode stop
             q_out = jnp.where(alive[:, None], s2.ts.qpos, s.ts.qpos)
             qv_out = jnp.where(alive[:, None], s2.ts.qvel, jnp.zeros_like(s.ts.qvel))
-            ctrl_out = tk.command(s.ts, s2.ts.aux["tgt"], env.applied(act(actor, o, g)))
+            ctrl_out = tk.command(s.ts, s2.ts.aux["tgt"], env.applied(act_out))
             alive2 = alive & ~term
             return (s2, alive2), (q_out, qv_out, ctrl_out, s2.ts.aux["phase"], s2.ts.aux["goals"], alive2)
 
@@ -108,21 +96,7 @@ def rollout(a):
           flush=True)
 
 
-def _write_png(path, rgb):
-    """Minimal zero-dependency RGB uint8 PNG writer."""
-    import struct
-    import zlib
-    H, W, _ = rgb.shape
-    raw = b"".join(b"\x00" + rgb[y].tobytes() for y in range(H))
-    def chunk(tag, data):
-        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xffffffff)
-    ihdr = struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0)
-    Path(path).write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
-
-
 def render(a):
-    import shutil
-    import subprocess
     import mujoco
 
     out = Path(a.out)
@@ -194,30 +168,22 @@ def render(a):
     row0 = np.concatenate(strip_frames[:3], axis=1)
     row1 = np.concatenate(strip_frames[3:], axis=1)
     strip = np.concatenate([row0, row1], axis=0)
-    _write_png(out / f"{out.name}_strip.png", strip)
+    _common.write_png(out / f"{out.name}_strip.png", strip)
 
     mp4_path = out / f"{out.name}.mp4"
-    ff = shutil.which("ffmpeg")
-    if ff:
-        proc = subprocess.Popen(
-            [ff, "-y", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s", f"{W}x{H}", "-r", str(fps),
-             "-i", "-", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-crf", "18", str(mp4_path)],
-            stdin=subprocess.PIPE, stderr=subprocess.PIPE,
-        )
-        for fr in all_frames:
-            proc.stdin.write(fr.tobytes())
-        proc.stdin.close()
-        err = proc.stderr.read().decode(errors="ignore")
-        rc = proc.wait()
-        assert rc == 0, f"ffmpeg failed rc={rc}: {err[-400:]}"
+    try:
+        import imageio
+        with imageio.get_writer(str(mp4_path), fps=fps, codec="libx264", quality=8) as wr:
+            for fr in all_frames:
+                wr.append_data(fr)
         print(f"[render {out.name}] wrote {mp4_path} ({len(all_frames)} frames @ {fps} fps) + strip.png", flush=True)
-    else:
+    except Exception:
         import gzip
         raw_path = out / f"{out.name}_{W}x{H}_{fps}fps.rgb.gz"
         with gzip.open(raw_path, "wb", compresslevel=3) as f:
             for fr in all_frames:
                 f.write(fr.tobytes())
-        print(f"[render {out.name}] no ffmpeg; wrote {raw_path} ({len(all_frames)} frames) + strip.png", flush=True)
+        print(f"[render {out.name}] imageio/ffmpeg unavailable; wrote {raw_path} ({len(all_frames)} frames) + strip.png", flush=True)
 
 
 def main():

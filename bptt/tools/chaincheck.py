@@ -14,6 +14,7 @@ from nablapo.tasks import registry
 
 jax_setup()
 cfg = resolve(sys.argv[1], ["task.p2p_tol0=1.0", "task.reward_kp=goal", "task.p2p_rot_tol=0", "task.w_far=2.0"]).config.task   # goal-test keypoints; no angle limit, so random actions reach goals
+from handplay import geom
 from handplay.env import P2P_VOL_HI, P2P_VOL_LO
 env = registry.get(cfg.family)(cfg).build({"batch_sizes": (64,)}).env
 tk, sp = env.task, env.task.spec
@@ -37,8 +38,7 @@ d = lambda g: np.linalg.norm(o["kp"] - o[g].reshape(o["kp"].shape), axis=-1).mea
 want = cfg.w_goal * (1 - np.tanh(d("old") / 0.1))
 wrong = cfg.w_goal * (1 - np.tanh(d("new") / 0.1))
 dp = np.abs(o["p1"] - o["p0"])
-tr = (o["R0"] * o["R1"]).sum(-1)
-ang = np.degrees(np.arccos(np.clip((tr - 1) / 2, -1, 1)))
+ang = np.degrees(geom.rot_angle(o["R0"].reshape(*o["R0"].shape[:-1], 3, 3), o["R1"].reshape(*o["R1"].shape[:-1], 3, 3)))
 lo, hi = np.array(P2P_VOL_LO), np.array(P2P_VOL_HI)
 res = dict(goals_after_45=[float(o["g1"][-1].min()), float(o["g1"][-1].max())], hits=int(hit.sum()),
            step_max_m=float(dp[hit].max()), step_mean_m=float(dp[hit].mean()), turn_max_deg=float(ang[hit].max()),

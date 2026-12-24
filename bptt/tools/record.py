@@ -18,7 +18,6 @@ model with its world force (mj_forward at qpos, qvel, ctrl with a converged solv
 scene.bin (the robot and table, without the object) and ep<k>.json + ep<k>.bin.
 """
 import argparse
-import dataclasses
 import json
 import sys
 from pathlib import Path
@@ -26,38 +25,18 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-TIGHT = dict(iterations=300, ls_iterations=100, tolerance=1e-12, ls_tolerance=1e-4)
+from tools import _common  # noqa: E402
+TIGHT = _common.TIGHT
 
 
 def rollout(a):
     import jax
     import jax.numpy as jnp
     import mujoco
-    from nablapo.config import resolve
-    from nablapo.core import checkpoint
-    from nablapo.core.trainer import actor_spec_for, jax_setup
-    from nablapo.eval.runner import light_checkpoints
-    from nablapo.nets import actor as actor_net
-    from nablapo.tasks import registry
-    from handplay.task import _actor
-    jax_setup()
     run, out = Path(a.run), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    cfg = resolve(run / "config.resolved.toml").config
-    tcfg = cfg.task
-    for kv in a.set:
-        k, v = kv.split("=", 1)
-        k = k[5:]
-        cur = getattr(tcfg, k)
-        tcfg = dataclasses.replace(tcfg, **{k: (v.lower() in ("1", "true")) if isinstance(cur, bool) else type(cur)(v)})
-    task = registry.get(tcfg.family)(tcfg)
-    env = task.make_env(eval_mode=True)               # task.play_timestep, if set
-    spec = actor_spec_for(env, cfg, task.actor_family)
-    act = _actor(spec, {})
-    cks = dict(light_checkpoints(run))
-    u = max(cks)
-    arrays, _ = checkpoint.read(cks[u])
-    actor = checkpoint.restore(arrays, "actor", actor_net.init(jax.random.PRNGKey(0), spec))
+    L = _common.load_run(run, eval_mode=True, sets=a.set)
+    tcfg, env, act, actor, u = L["tcfg"], L["env"], L["act"], L["actor"], L["update"]
     tk, sp, n = env.task, env.task.spec, a.envs
     pool = sp.consts(tk)["pool"]
     chain = getattr(tcfg, "goals", "") == "p2p"

@@ -27,7 +27,6 @@ percentile of |t - t_true| / h and the share within h/10, overall and split by s
 and by the gap's rate (grazing: |rate| below 0.02 m/s).
 """
 import argparse
-import dataclasses
 import json
 import sys
 from pathlib import Path
@@ -35,6 +34,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from tools import _common  # noqa: E402
 
 
 def main():
@@ -52,45 +52,15 @@ def main():
     a = ap.parse_args()
     import jax
     import jax.numpy as jnp
-    from nablapo.config import resolve
-    from nablapo.core import checkpoint
-    from nablapo.core.trainer import actor_spec_for, jax_setup
-    from nablapo.eval.runner import light_checkpoints
-    from nablapo.nets import actor as actor_net
-    from nablapo.tasks import registry
-    from handplay.task import _actor
-    jax_setup()
     run, out = Path(a.run), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    cfg = resolve(run / "config.resolved.toml").config
-    tcfg = dataclasses.replace(cfg.task, jump=3, jump_local=True)
-    for kv in a.set:
-        k, v = kv.split("=", 1)
-        k = k[5:]
-        cur = getattr(tcfg, k)
-        tcfg = dataclasses.replace(tcfg, **{k: (v.lower() in ("1", "true")) if isinstance(cur, bool) else type(cur)(v)})
-    task = registry.get(tcfg.family)(tcfg)
-    env = task.make_env()
-    spec = actor_spec_for(env, cfg, task.actor_family)
-    act = _actor(spec, {})
-    cks = dict(light_checkpoints(run))
-    arrays, _ = checkpoint.read(cks[max(cks)])
-    actor = checkpoint.restore(arrays, "actor", actor_net.init(jax.random.PRNGKey(0), spec))
+    L = _common.load_run(run, eval_mode=False, sets=["task.jump=3", "task.jump_local=true", *a.set])
+    cfg, tcfg, env, act, actor = L["cfg"], L["tcfg"], L["env"], L["act"], L["actor"]
     tk, n = env.task, a.envs
     noise = float(cfg.learner.window.act_noise)
     key = jax.random.PRNGKey(a.seed)
     sg = jax.lax.stop_gradient
-
-    def policy(s, k):
-        o, g = env.policy_obs(s)
-        uu = act(actor, o, g)
-        return uu + noise * jax.random.normal(k, uu.shape)
-
-    @jax.jit
-    def advance(s, k):
-        def body(s, kk):
-            return env.batch_step(s, policy(s, kk)), None
-        return jax.lax.scan(body, s, jax.random.split(k, a.t0))[0]
+    policy, advance = _common.make_noisy_rollout(env, act, noise, actor=actor, steps=a.t0)
 
     jc = tk._jconsts()
     npair, ob = jc["npair"], jc["ob"]

@@ -132,7 +132,7 @@ def main():
     half_t = np.where(P["cyl"], P["cyl_size"][:, 0], P["box"].min(1))
     tau = P["mass"] * 9.81 * (0.10 + half_t)
     out["one_wrist_torque_Nm"] = {k: [round(float(np.percentile(tau[P["kind"] == i], q)), 2) for q in (5, 50, 95)]
-                                  for i, k in enumerate(tho.KINDS)}
+                                  for i, k in enumerate(tho.KINDS) if (P["kind"] == i).any()}
     print("one-wrist static torque p5/p50/p95 (limit 5 N m)", out["one_wrist_torque_Nm"], flush=True)
     if a.out:
         Path(a.out).parent.mkdir(parents=True, exist_ok=True)

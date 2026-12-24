@@ -21,10 +21,13 @@ Writes OUT/dropwhy.json and prints DROPWHY lines.
 """
 import argparse
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from tools import _common  # noqa: E402
 EDGES = np.logspace(-2, 3, 401)
 
 
@@ -37,6 +40,7 @@ def main(a):
     from nablapo.eval.runner import light_checkpoints
     from nablapo.nets import actor as actor_net
     from nablapo.tasks import registry
+    from handplay import geom
     from handplay.task import _actor
     from handplay.p2p_objects import TYPES
     from nablaengine.envs.dmc import _pair_bodies
@@ -60,10 +64,7 @@ def main(a):
     g = np.asarray(m.opt.gravity, np.float32)
     names = [m.body(i).name for i in range(m.nbody)]
     palm, ob = names.index("left_hand_C_MC"), c["L"]["obj_body"]
-    hand = {palm}
-    for b in range(m.nbody):
-        if int(m.body_parentid[b]) in hand:
-            hand.add(b)
+    hand = geom.body_subtree(m, ("left_hand_C_MC",))
     tips = [names.index(f"left_{f}_DP") for f in ("thumb", "index", "middle", "ring", "pinky")]
     b1, b2 = (np.asarray(x) for x in _pair_bodies(tk))
     npair = len(b1)
@@ -115,13 +116,7 @@ def main(a):
             on = (state.aux["tipc"][:, FOF] > 0) & FOK[None]          # the actuator's finger touches the tool
             return jnp.where(on, q + a.relax * (t - q), t)
         tk.targets = targets_r
-    box = {}
-    orig = tk.tip_contacts
-
-    def tip_contacts(con):
-        box["con"] = con
-        return orig(con)
-    tk.tip_contacts = tip_contacts
+    box = _common.tap_contacts(tk)
     edges = jnp.asarray(EDGES, jnp.float32)
 
     @jax.jit
@@ -285,12 +280,7 @@ def main(a):
     goals = cc["goals"]
     tch = R["alive"] & (R["hfn"] > 0)
 
-    def pct(hh, q):
-        cs = np.cumsum(hh)
-        if cs[-1] == 0:
-            return None
-        i = int(np.searchsorted(cs, q * cs[-1]))
-        return float(np.sqrt(EDGES[max(i - 1, 0)] * EDGES[min(i, len(EDGES) - 1)]))
+    pct = lambda hh, q: _common.hist_pct(hh, q, EDGES)
     H = np.asarray(cc["hist"]).sum(0)
     res = dict(run=str(run), update=int(u), sets=list(a.set), cap_deg=a.cap_deg, relax=a.relax, episodes=n, seconds=a.seconds,
                goals=float(np.mean(goals)), share_1_goal=float(np.mean(goals > 0)),

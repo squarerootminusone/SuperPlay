@@ -10,7 +10,6 @@ learner; no critic term). norms[K][t, env] = ||dJ_K / dd_t||: row 0 is the sensi
 action at the window's first step. Written to OUT/gradstat_u<update>_t<t0>.npz; a summary line per file is printed.
 """
 import argparse
-import dataclasses
 import json
 import sys
 from pathlib import Path
@@ -18,6 +17,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from tools import _common  # noqa: E402
 KS = (1, 2, 3, 4, 6, 8, 12, 16, 24, 32, 48, 64, 96, 128)
 PCT = (5, 25, 50, 75, 90, 99, 99.9, 100)
 
@@ -45,12 +45,8 @@ def main():
     jax_setup()
     run, out = Path(a.run), Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    cfg = resolve(run / "config.resolved.toml").config
+    cfg = resolve(run / "config.resolved.toml", list(a.set)).config
     tcfg = cfg.task
-    for kv in a.set:
-        k, v = kv.split("=", 1)
-        cur = getattr(tcfg, k[5:])
-        tcfg = dataclasses.replace(tcfg, **{k[5:]: type(cur)(v)})
     task = registry.get(tcfg.family)(tcfg)
     env = task.make_env()
     spec = actor_spec_for(env, cfg, task.actor_family)
@@ -59,16 +55,7 @@ def main():
     tk, n, H = env.task, a.envs, a.horizon
     gamma, noise = float(cfg.learner.gamma), float(cfg.learner.window.act_noise)
     ks = [k for k in KS if k <= H]
-
-    def policy(actor, s, key):
-        o, g = env.policy_obs(s)
-        u = act(actor, o, g)
-        return u + noise * jax.random.normal(key, u.shape)
-
-    def advance(actor, s, key, steps):
-        def body(s, k):
-            return env.batch_step(s, policy(actor, s, k)), None
-        return jax.lax.scan(body, s, jax.random.split(key, steps))[0]
+    policy, advance = _common.make_noisy_rollout(env, act, noise)
 
     def ret(d, w, actor, s, key):
         def body(c, xs):

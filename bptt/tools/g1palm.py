@@ -11,12 +11,15 @@ its terms (the recorded env.reward and its terms).
 import argparse
 import json
 import re
+import sys
 from pathlib import Path
 
 import mujoco
 import numpy as np
 
-TIGHT = dict(iterations=300, ls_iterations=100, tolerance=1e-12, ls_tolerance=1e-4)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from _common import TIGHT  # noqa: E402
 FINGER = re.compile(r"thumb|index|middle|ring|pinky|finger|DP|MP|PP")
 
 
@@ -69,6 +72,8 @@ def main():
                         continue
                     d.qpos[:] = q
                     d.qvel[:] = z["qvel"][t, j]
+                    if "ctrl" in z:
+                        d.ctrl[:] = z["ctrl"][t, j]
                     mujoco.mj_forward(mk, d)
                     held += 1
                     f6 = np.zeros(6)
