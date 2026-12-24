@@ -1,0 +1,12 @@
+# Play2Perfect README benchmark config: matches Play2Perfect's task setup without the post-Dec 22 grip-effort penalty
+# (w_grip), OpenAI lasting pushes, or privileged mass observation (configs/p2p_tools.toml stays the active default).
+base = "p2p_tools.toml"
+
+[task]
+w_grip = 0.0
+push_force = 16.7
+push_torque = 1.67
+push_decay = 0.0
+push_p_lo = 0.0012
+push_p_hi = 0.12
+obs_mass = false
