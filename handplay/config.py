@@ -64,8 +64,9 @@ class HandplayConfig(BenchConfig):
                              "so short tools keep strong rotational reward slope; 0: object's own r_reward",
                              min=0.0, bitwise=True)
     g1_mount_roll: float = opt(0.0, "robot=g1: Sharpa wrist mount rotation about forearm +x (rad, left hand; right "
-                               "mirrored). 0 = palm-down neutral (wrist_roll=0), -1.5708 (-pi/2) = thumbs-up neutral "
-                               "so both palm-down and palm-up lie within wrist_roll +-1.97 rad", bitwise=True)
+                               "mirrored). 0 = palms outward, -1.5708 (-90 deg) = palm-down neutral, -2.6180 (-150 deg) = "
+                               "balanced human neutral (palm-down, palm-in, cup40, and palm-up all within wrist_roll +-113 deg), "
+                               "-3.1416 (-180 deg) = thumbs-up neutral", bitwise=True)
     g1_home_pose: str = opt("", "robot=g1: start hand pose ('': palm_down only; 'palm_in': palms-inward thumbs-up for "
                             "tall objects rest_z>=6cm and palm_down for flat objects, matching mount_roll=-pi/2 neutral "
                             "in both train and eval; 'varieties': uniform mix of 5 training poses, eval stays palm_down)",

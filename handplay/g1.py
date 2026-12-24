@@ -226,6 +226,14 @@ def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT
         wrist = next(b for b in pelvis.iter("body") if b.get("name") == f"{side}_wrist_yaw_link")
         for g in list(wrist.findall("geom")):              # the rubber hand's shapes
             wrist.remove(g)
+        # g1_mjlab.xml's wrist_yaw_link inertial (0.255 kg at x=+7.1 cm) includes the removed rubber hand;
+        # replace with the bare wrist-yaw flange so it isn't double-counted on top of the Sharpa hand.
+        inert = wrist.find("inertial")
+        if inert is not None:
+            inert.set("pos", "0.02 0 0")
+            inert.set("quat", "1 0 0 0")
+            inert.set("mass", "0.05")
+            inert.set("diaginertia", "2e-5 2e-5 2e-5")
         p = np.array(bimanual.WRIST_MOUNT) * (bimanual.S if side == "right" else 1)
         q = q_left if side == "left" else bimanual.qref(q_left)
         hand.set("pos", " ".join(f"{x:.9g}" for x in p))
