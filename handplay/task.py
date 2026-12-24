@@ -41,8 +41,8 @@ class HandEnv(BenchEnv):
             # learner copy NablaPO-crit gives the actor the first part of it (the critic's own segment comes last)
             from nablapo.core import trainer as _tr
             if not getattr(_tr, "CRITIC_WIDER_OK", False):
-                raise NotImplementedError(f"task.critic_extra={cfg.critic_extra}: needs the learner copy NablaPO-crit "
-                                          "(NABLAPO_SRC), whose actor takes the first part of the critic normaliser")
+                raise NotImplementedError(f"task.critic_extra={cfg.critic_extra}: requires squarerootminusone/NablaPO "
+                                          "(CRITIC_WIDER_OK), whose actor slices the leading prefix of cnorm")
             assert not cfg.memory, "task.critic_extra: not with task.memory"
             assert cfg.robot != "g1", "task.critic_extra: not with task.robot=g1"
         self.mem_dim = 2 * cfg.memory

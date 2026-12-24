@@ -7,8 +7,9 @@ Dexterous tool play and assembly with a Sharpa hand on a KUKA arm, built on
 
 ## Additions over Play2Perfect
 
-- **Differentiable engine:** policies learn through the simulator's gradients, on
-  [NablaEngine](https://github.com/squarerootminusone/NablaEngine), heavily modified for hands, tools and assembly.
+- **Differentiable engine & trainer:** policies learn through the simulator's gradients on
+  [NablaEngine](https://github.com/squarerootminusone/NablaEngine) and
+  [NablaPO](https://github.com/squarerootminusone/NablaPO), heavily extended for hands, tools, and assembly.
 - **Simpler reward.**
 - **Heavy and deformable objects.**
 - **Hand self-contact:** the fingers can't pass through each other or the palm (Play2Perfect turns self-collision
@@ -25,7 +26,7 @@ Dexterous tool play and assembly with a Sharpa hand on a KUKA arm, built on
 - `configs/`: TOML training configs (with `base` inheritance) and evaluation protocols.
 - `tools/`: reusable builders (`build_*`), parity/smoke checks (`check_*`), renderers (`render_*`), PhysicalAnalysis exporters (`export_*`), and training helpers.
 - `clariden/`: active Clariden cluster environment & Slurm launcher templates (including `run_arms.sh`).
-- `nablapo_patches/`, `codebase_timeline.html`, `docs/timeline.json`, `notes/`, `figures/`.
+- `codebase_timeline.html`, `docs/timeline.json`, `notes/`, `figures/`.
 
 ## Contributing / Agent Hygiene
 

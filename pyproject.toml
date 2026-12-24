@@ -5,8 +5,14 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "handplay"
 version = "0.1.0"
-description = "Reduced Play2Perfect play task (Shadow hand, cube, one goal) on NablaEngine for NablaPO"
+description = "SuperPlay: differentiable dexterous manipulation & Unitree G1 two-hand tasks on NablaEngine + NablaPO"
 requires-python = ">=3.12"
+dependencies = [
+    "numpy",
+    "scipy",
+    "nablaengine @ git+https://github.com/squarerootminusone/NablaEngine.git",
+    "nablapo @ git+https://github.com/squarerootminusone/NablaPO.git",
+]
 
 [project.entry-points."nablapo.tasks"]
 handplay = "handplay.task:HandplayTask"
@@ -15,4 +21,4 @@ handplay = "handplay.task:HandplayTask"
 packages = ["handplay"]
 
 [tool.setuptools.package-data]
-handplay = ["assets/*.xml"]
+handplay = ["assets/*.xml", "assets/*.json", "assets/g1/*", "assets/sharpa/*"]

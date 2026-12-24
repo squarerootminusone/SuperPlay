@@ -539,8 +539,8 @@ class HandplayConfig(BenchConfig):
     hand_solref: str = opt("", "Sharpa: solref of every contact of the hand (with hand_solimp's priority) (empty: the model's)",
                           bitwise=True)
     self_solimp: str = opt("", "self_pairs: the pairs' solimp (empty: 0.5 0.99 0.0001)", bitwise=True)
-    memory: int = opt(0, "> 0: an LSTM of this many units in front of the actor's MLP (Play2Perfect: 1024); needs the "
-                         "learner copy with bptt/nablapo_patches/memory.patch", min=0, bitwise=True)
+    memory: int = opt(0, "> 0: an LSTM of this many units in front of the actor's MLP (Play2Perfect: 1024); supported "
+                         "natively by squarerootminusone/NablaPO", min=0, bitwise=True)
     obs_barrier: bool = opt(False, "compute the policy's and critic's observation pieces (and the poses they share) once "
                                     "before joining them (jax.lax.optimization_barrier): XLA otherwise fuses the join "
                                     "with everything before it and recomputes shared terms per entry (speed only)")
