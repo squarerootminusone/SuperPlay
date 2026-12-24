@@ -11,6 +11,13 @@ Dexterous tool play and assembly with a Sharpa hand on a KUKA arm, built on
 
 Benchmarked on [Play2Perfect](https://arxiv.org/abs/2606.26428) with a 6.67 ms physics step (float32 on GH200; MuJoCo C in float64 on 288 CPU cores). Charts from [NablaEngine](https://github.com/squarerootminusone/NablaEngine).
 
+### Current `m31` + `NablaPO` 1-GPU Throughput (`configs/p2p_tools.toml`, GH200)
+
+| Setup | Worlds | Sec / update | Throughput | Nsight GPU breakdown (engine / matmul / XLA / other) |
+|---|---:|---:|---:|---|
+| `NablaEngine m31` (`DK_ADJ_GEOM_POOL=1`) + `NablaPO` (perf) | 1,024 | **0.115 s** *(30m avg)* | **285k samples/s** | 57.7 / 13.3 / 38.4 / 2.2 ms |
+| `NablaEngine m31` (`DK_ADJ_GEOM_POOL=1`) + `NablaPO` (perf) | 2,048 | **0.164 s** *(solo)* | **401k samples/s** | 84.1 / 17.7 / 49.3 / 2.5 ms |
+
 ## Additions over Play2Perfect
 
 - **Differentiable engine & trainer:** policies learn through the simulator's gradients on
