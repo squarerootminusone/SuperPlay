@@ -849,31 +849,35 @@ class HandPlay(BallPlayMixin, Spec):
             return (jax.random.uniform(k1, (3,), F32, -P2P_DELTA_M, P2P_DELTA_M), jax.random.normal(k2, (3,), F32),
                     jax.random.uniform(k3, (), F32, -math.radians(P2P_DELTA_DEG), math.radians(P2P_DELTA_DEG)))
         Rp = a["goal_R"].reshape(B, 3, 3)
-        if self._filtered():                           # several candidates per world, the first one that fits
-            K = GOAL_DRAWS
 
-            def draws(seed, k):
-                key = jax.random.fold_in(jax.random.fold_in(jax.random.PRNGKey(17), seed.astype(jnp.int32).astype(jnp.uint32)), k.astype(jnp.uint32))
-                k1, k2, k3 = jax.random.split(key, 3)
-                return (jax.random.uniform(k1, (K, 3), F32, -P2P_DELTA_M, P2P_DELTA_M), jax.random.normal(k2, (K, 3), F32),
-                        jax.random.uniform(k3, (K,), F32, -math.radians(P2P_DELTA_DEG), math.radians(P2P_DELTA_DEG)))
-            dp, ax, ang = (jnp.swapaxes(x, 0, 1) for x in jax.vmap(draws)(a["gseed"], goals))      # (K, B, ...)
-            turn = rodrigues((ax / norm(ax)[..., None]).reshape(-1, 3), ang.reshape(-1)).reshape(K, B, 3, 3)
-            npos, nR = self._pick_goal(self.consts(env), jnp.clip(a["goal_pos"] + dp, lo, hi), mm(turn, Rp[None]), a.get("oid"))
-            gpos = jnp.where(hit[:, None], npos, a["goal_pos"])
-            Rg = jnp.where(hit[:, None, None], nR, Rp)
-        else:
-            dp, ax, ang = jax.vmap(draw)(a["gseed"], goals)
-            gpos = jnp.where(hit[:, None], jnp.clip(a["goal_pos"] + dp, lo, hi), a["goal_pos"])
-            Rg = jnp.where(hit[:, None, None], mm(rodrigues(ax / norm(ax)[:, None], ang), Rp), Rp)
-        if self.goal_bank is not None:
-            bpos, bR = self._bank(a, goals)
-            gpos, Rg = jnp.where(hit[:, None], bpos, a["goal_pos"]), jnp.where(hit[:, None, None], bR, Rp)
-        if self._clear_margin() is not None:
-            gpos = jnp.where(hit[:, None], self.clear_table(env, a, gpos, Rg), gpos)
-        ko = self.kp_world(env, a["oid"]) if "oid" in a else None
-        gkp = (gpos[:, None, :] + mv(Rg[:, None], ko) if ko is not None
-               else gpos[:, None, :] + mv(Rg[:, None], jnp.asarray(self.consts(env)["kp"])[None]))
+        def _draw_next(_):
+            if self.goal_bank is not None:
+                npos, nR = self._bank(a, goals)
+            elif self._filtered():                     # several candidates per world, the first one that fits
+                K = GOAL_DRAWS
+
+                def draws(seed, k):
+                    key = jax.random.fold_in(jax.random.fold_in(jax.random.PRNGKey(17), seed.astype(jnp.int32).astype(jnp.uint32)), k.astype(jnp.uint32))
+                    k1, k2, k3 = jax.random.split(key, 3)
+                    return (jax.random.uniform(k1, (K, 3), F32, -P2P_DELTA_M, P2P_DELTA_M), jax.random.normal(k2, (K, 3), F32),
+                            jax.random.uniform(k3, (K,), F32, -math.radians(P2P_DELTA_DEG), math.radians(P2P_DELTA_DEG)))
+                dp, ax, ang = (jnp.swapaxes(x, 0, 1) for x in jax.vmap(draws)(a["gseed"], goals))      # (K, B, ...)
+                turn = rodrigues((ax / norm(ax)[..., None]).reshape(-1, 3), ang.reshape(-1)).reshape(K, B, 3, 3)
+                npos, nR = self._pick_goal(self.consts(env), jnp.clip(a["goal_pos"] + dp, lo, hi), mm(turn, Rp[None]), a.get("oid"))
+            else:
+                dp, ax, ang = jax.vmap(draw)(a["gseed"], goals)
+                npos = jnp.clip(a["goal_pos"] + dp, lo, hi)
+                nR = mm(rodrigues(ax / norm(ax)[:, None], ang), Rp)
+            gp = jnp.where(hit[:, None], npos, a["goal_pos"])
+            gR = jnp.where(hit[:, None, None], nR, Rp)
+            if self._clear_margin() is not None:
+                gp = jnp.where(hit[:, None], self.clear_table(env, a, gp, gR), gp)
+            ko = self.kp_world(env, a["oid"]) if "oid" in a else None
+            gk = (gp[:, None, :] + mv(gR[:, None], ko) if ko is not None
+                  else gp[:, None, :] + mv(gR[:, None], jnp.asarray(self.consts(env)["kp"])[None]))
+            return gp, gR, gk.reshape(B, 12)
+
+        gpos, Rg, gkp = jax.lax.cond(jnp.any(hit), _draw_next, lambda _: (a["goal_pos"], Rp, a["goal_kp"]), None)
         # the curriculum: episodes that end now (10 s since the last goal, 50 goals, the object out of the workspace)
         p = self.obj_pose(env, env.frames(s2))[0]
         out = self._out(p)
