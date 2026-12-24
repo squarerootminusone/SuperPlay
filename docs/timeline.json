@@ -97,8 +97,8 @@
     {"prefixes": ["bptt/clariden/", "bptt/lyra/", "clariden/", "lyra/"], "sub": "ops_cluster"}
   ],
   "scopes": [
-    {"v": "all",   "label": "All Code",      "prefixes": []},
     {"v": "core",  "label": "handplay+cfg",  "prefixes": ["bptt/handplay/", "bptt/configs/"]},
+    {"v": "all",   "label": "All Code",      "prefixes": []},
     {"v": "tools", "label": "tools+scripts", "prefixes": ["bptt/tools/", "tools/", "damping/", "timing/"]}
   ],
   "time_ranges": [
