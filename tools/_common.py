@@ -160,14 +160,30 @@ def obj_geoms(mm, ob):
 
 
 def write_png(path, rgb):
-    """Write an RGB24 uint8 image (H, W, 3) to PNG using Pillow (falling back to imageio)."""
+    """Write an RGB24 uint8 image (H, W, 3) to PNG using Pillow, imageio, or a zero-dependency stdlib encoder."""
     arr = np.asarray(rgb, np.uint8)
     try:
         from PIL import Image
         Image.fromarray(arr).save(path)
+        return
     except ImportError:
+        pass
+    try:
         import imageio.v3 as iio
         iio.imwrite(path, arr)
+        return
+    except ImportError:
+        pass
+    import struct
+    import zlib
+    h, w, _ = arr.shape
+    raw = b"".join(b"\x00" + arr[y].tobytes() for y in range(h))
+
+    def chunk(tag, data):
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    Path(path).write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
 
 
 def obj_glb(mk, ghost=False):
