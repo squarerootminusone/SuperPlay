@@ -321,8 +321,6 @@ def add_sharpa_visuals(root, bodies, hand_vis_xml, mount=False):
         for side in SIDES:
             ET.SubElement(asset, "mesh", name=f"shv_{side}_{n}", file=m.get("file"),
                           scale=" ".join(f"{x:.9g}" for x in (sc if side == "left" else sc * bimanual.S)))
-
-
 def add_visuals(xml, hand_vis_xml, mesh_dir=G1_MESH_DIR, mount=False, g1_meshes=True):
     """For drawing only: the scene's MJCF (build's text) with the visual meshes of the G1 (Menagerie's, from mesh_dir;
     not its rubber hands; skipped if g1_meshes=False) and of both Sharpa hands (hand_vis_xml:
@@ -409,8 +407,6 @@ def palm_down(side):
     """The palm site's orientation with the palm facing down and the fingers pointing away from the robot (+x), from
     the floating Sharpa scene at rest; the right hand's is its mirror image."""
     return _palm_down_cached(side).copy()
-
-
 def palm_orient(side, roll_in_rad=0.0):
     """Palm orientation rotated inward around the forearm (+x) from palm_down by roll_in_rad:
     0 = palm down, pi/2 = palm facing inward (thumbs up), 3*pi/4 = cupped 45 deg upward, pi = palm up."""
