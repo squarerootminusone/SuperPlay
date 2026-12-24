@@ -14,15 +14,18 @@ Dexterous tool play and assembly with a Sharpa hand on a KUKA arm, built on
 - **Hand self-contact:** the fingers can't pass through each other or the palm (Play2Perfect turns self-collision
   off). 93 frictionless hand-hand pairs, chosen where the visible meshes overlapped in recorded episodes, and contact
   shapes that enclose the meshes, padded 2 mm, for the object and table. On by default since 18 Dec 2026
-  (`self_pairs`, `hand_shapes`, `hand_pad`, `reset_clear` in `bptt/configs/p2p_tools.toml`). In 60 min runs it
+  (`self_pairs`, `hand_shapes`, `hand_pad`, `reset_clear` in `configs/p2p_tools.toml`). In 60 min runs it
   costs about 15% more time per update, goals stay the same, and frames with the fingers more than 0.5 mm inside
   each other go from about half to none.
 - **Game playing** (future).
 
 ## Layout
 
-- `bptt/`: the environment and tasks (`handplay/`), configs (`configs/`), reusable builders/checks/renderers (`tools/`), and active Clariden launcher templates (`clariden/`, including `run_arms.sh`).
-- `codebase_timeline.html`, `docs/timeline.json`, `notes/`, `figures/`.
+- `handplay/`: core simulation, tasks, scenes, evaluators, configs, and robot specs (Shadow, Sharpa, iiwa 14, Unitree G1).
+- `configs/`: TOML training configs (with `base` inheritance) and evaluation protocols.
+- `tools/`: reusable builders (`build_*`), parity/smoke checks (`check_*`), renderers (`render_*`), PhysicalAnalysis exporters (`export_*`), and training helpers.
+- `clariden/`: active Clariden cluster environment & Slurm launcher templates (including `run_arms.sh`).
+- `nablapo_patches/`, `codebase_timeline.html`, `docs/timeline.json`, `notes/`, `figures/`.
 
 ## Contributing / Agent Hygiene
 

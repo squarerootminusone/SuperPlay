@@ -1,7 +1,7 @@
 """Shared helpers for bptt/tools scripts: run/checkpoint loading, G1 ChainEvaluator rollouts, MuJoCo rendering &
 model inspection, and percentile summaries.
 
-Consolidates boilerplate previously duplicated across 20+ CLI tools in bptt/tools/.
+Consolidates boilerplate previously duplicated across 20+ CLI tools in tools/.
 """
 from pathlib import Path
 

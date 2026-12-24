@@ -7,7 +7,7 @@
 # clips are exported on the login node afterwards.
 set -uo pipefail
 R=/iopsstor/scratch/cscs/paulmist/p2p-g1-20261220
-CODE=$R/codes/${CODE:?}; ENVF=$CODE/bptt/clariden/env-m18d.sh
+CODE=$R/codes/${CODE:?}; ENVF=$CODE/clariden/env-m18d.sh
 O=$R/out/${OUTDIR:-rollouts}; RD=$R/runs/${RUNDIR:-round1}; mkdir -p $O
 echo "job $SLURM_JOB_ID $(hostname) $(date +%T) code=$(cat $CODE/COMMIT)"
 UE="uenv --repo /iopsstor/scratch/cscs/wkim/.uenv-images run pytorch/v2.9.1:v2 --view=default --"

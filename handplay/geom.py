@@ -1,7 +1,7 @@
 """Shared geometry, MuJoCo model inspection, XML patching, and SO(3) utilities for handplay and its tools.
 
 Consolidates helpers that were previously duplicated across env.py, g1_play.py, scene.py, task.py, g1_goals.py, and
-bptt/tools/. Uses scipy.spatial.transform.Rotation and xml.etree.ElementTree in place of handrolled NumPy quaternion
+tools/. Uses scipy.spatial.transform.Rotation and xml.etree.ElementTree in place of handrolled NumPy quaternion
 formulas and regex XML edits.
 """
 import xml.etree.ElementTree as ET

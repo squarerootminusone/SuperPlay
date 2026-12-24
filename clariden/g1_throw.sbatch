@@ -6,7 +6,7 @@
 set -uo pipefail
 R2=/capstor/scratch/cscs/paulmist/p2p-cap28
 CODE=$R2/code-throw
-ENVF=$CODE/bptt/clariden/env-cap28.sh
+ENVF=$CODE/clariden/env-cap28.sh
 RUN=$R2/runs/${RUNDIR:-g1-throw-v1}
 MINS=${MINS:-20}
 TRAIN=${TRAIN:-1}
@@ -16,11 +16,11 @@ XLA_CBW="--xla_gpu_enable_command_buffer=+WHILE,+CONDITIONAL,+DYNAMIC_SLICE_FUSI
 echo "job $SLURM_JOB_ID $(hostname) $(date +%T) mins=$MINS train=$TRAIN run=$RUN"
 
 # Link G1 visual STLs if present on /capstor so renders use the full G1 meshes
-STL_TGT=$CODE/bptt/handplay/assets/g1/assets
+STL_TGT=$CODE/handplay/assets/g1/assets
 if [ ! -e "$STL_TGT" ]; then
-  for cand in /capstor/scratch/cscs/paulmist/p2p-g1-cap/code*/bptt/handplay/assets/g1/assets \
+  for cand in /capstor/scratch/cscs/paulmist/p2p-g1-cap/code*/handplay/assets/g1/assets \
               /capstor/scratch/cscs/paulmist/p2p-g1-cap/assets/g1/assets \
-              /capstor/scratch/cscs/paulmist/p2p-cap28/code-g1/bptt/handplay/assets/g1/assets; do
+              /capstor/scratch/cscs/paulmist/p2p-cap28/code-g1/handplay/assets/g1/assets; do
     if [ -d "$cand" ]; then
       ln -s "$cand" "$STL_TGT"
       echo "linked G1 visual meshes: $cand -> $STL_TGT"

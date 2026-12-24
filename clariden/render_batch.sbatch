@@ -7,7 +7,7 @@
 set -uo pipefail
 R2=/capstor/scratch/cscs/paulmist/p2p-cap28
 CODE=$R2/code-throw
-ENVF=$CODE/bptt/clariden/env-cap28.sh
+ENVF=$CODE/clariden/env-cap28.sh
 V=$R2/runs/${VIDDIR:-throw-videos-v4}
 SPECS=${SPECS:-"toss_v4_s0:$R2/runs/throw-v4/toss_v4_s0:2000 toss_v4_high:$R2/runs/throw-v4/toss_v4_high:0 toss_v4_h48:$R2/runs/throw-v4-h/toss_v4_h48:0 toss_v4_h64:$R2/runs/throw-v4-h/toss_v4_h64:0"}
 mkdir -p "$V"

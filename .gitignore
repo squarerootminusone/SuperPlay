@@ -5,5 +5,5 @@ results/
 .DS_Store
 __pycache__/
 videos/
-bptt/clariden/arms_*.txt
-bptt/clariden/g1/arms_*.txt
+clariden/arms_*.txt
+clariden/g1/arms_*.txt

@@ -6,7 +6,7 @@
 set -uo pipefail
 R2=/capstor/scratch/cscs/paulmist/p2p-cap28
 CODE=$R2/code-throw
-ENVF=$CODE/bptt/clariden/env-cap28.sh
+ENVF=$CODE/clariden/env-cap28.sh
 RUN=$R2/runs/g1-throw-v1
 V=$R2/runs/g1-videos-v1
 mkdir -p "$V"

@@ -6,10 +6,9 @@ on:
   push:
     branches: [main]
     paths:
-      - "bptt/handplay/**"
-      - "bptt/tools/**"
-      - "bptt/configs/**"
+      - "handplay/**"
       - "tools/**"
+      - "configs/**"
       - "docs/timeline.json"
       - ".github/workflows/codebase-timeline.yml"
   workflow_dispatch:
