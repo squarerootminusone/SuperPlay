@@ -66,9 +66,10 @@ class HandplayConfig(BenchConfig):
     g1_mount_roll: float = opt(0.0, "robot=g1: Sharpa wrist mount rotation about forearm +x (rad, left hand; right "
                                "mirrored). 0 = palm-down neutral (wrist_roll=0), -1.5708 (-pi/2) = thumbs-up neutral "
                                "so both palm-down and palm-up lie within wrist_roll +-1.97 rad", bitwise=True)
-    g1_home_pose: str = opt("", "robot=g1: training start hand pose variety ('': palm_down only; 'varieties': uniform "
-                            "mix of palm_down, palms-inward, cupped-up, and asymmetric support+top poses; eval stays "
-                            "palm_down)", choices=("", "varieties"), bitwise=True)
+    g1_home_pose: str = opt("", "robot=g1: start hand pose ('': palm_down only; 'palm_in': palms-inward thumbs-up for "
+                            "tall objects rest_z>=6cm and palm_down for flat objects, matching mount_roll=-pi/2 neutral "
+                            "in both train and eval; 'varieties': uniform mix of 5 training poses, eval stays palm_down)",
+                            choices=("", "palm_in", "varieties"), bitwise=True)
     g1_table_half_y: float = opt(0.50, "robot=g1: table half-width in y (m); 0.62 enables unreachable opposite-hand "
                                  "exclusive zones |y|>=0.44m that physically force real handovers", min=0.3, bitwise=True)
     g1_torso_col: bool = opt(False, "robot=g1: enable forearm/wrist/hand collision with torso/pelvis/head so arms "

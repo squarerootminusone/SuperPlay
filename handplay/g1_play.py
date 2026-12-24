@@ -235,7 +235,14 @@ class G1Play(HandPlay):
                 return tbl
 
             home_q_grid = _build_z_table({"left": 0.0, "right": 0.0}, y_abs=0.24, tol=0.05)
-            if cfg.g1_home_pose == "varieties":
+            if cfg.g1_home_pose == "palm_in":
+                pi = math.pi
+                specs = [
+                    ({"left": 0.0, "right": 0.0}, 0.24),                 # 0: palm_down (flat objects)
+                    ({"left": 0.5 * pi, "right": 0.5 * pi}, 0.26),       # 1: palms-inward / thumbs-up (tall objects)
+                ]
+                home_q_poses = np.stack([_build_z_table(r, y_abs=y, tol=0.09) for r, y in specs], axis=0)
+            elif cfg.g1_home_pose == "varieties":
                 pi = math.pi
                 specs = [
                     ({"left": 0.0, "right": 0.0}, 0.24),                 # 0: palm_down
@@ -370,7 +377,10 @@ class G1Play(HandPlay):
         if cfg.g1_home_z or cfg.g1_home_pose:
             zh = self._reset_home_z(c, rnd, oid, B) if cfg.g1_home_z else jnp.full((B,), 0.30, F32)
             pidx = None
-            if cfg.g1_home_pose == "varieties":
+            if cfg.g1_home_pose == "palm_in":
+                rz = jnp.asarray(c["pool"]["rest_z"])[oid]
+                pidx = jnp.where(rz >= 0.06, 1, 0).astype(jnp.int32)
+            elif cfg.g1_home_pose == "varieties":
                 n_p = c["home_q_poses"].shape[0]
                 rz = jnp.asarray(c["pool"]["rest_z"])[oid]
                 # Geometric guard: thin objects on table (rest_z < 6 cm) use palm_down/palm_in (0..1);
@@ -409,7 +419,11 @@ class G1Play(HandPlay):
         aux = {**a, **self._goal_fields(a)}
         if self.cfg.g1_eval_z > 0:
             zh = jnp.full((qpos.shape[0],), float(self.cfg.g1_eval_z), F32)
-            qpos = qpos.at[:, jnp.asarray(L["base_q"])].set(self._arm_pose_for_z(c, zh))
+            pidx = None
+            if self.cfg.g1_home_pose == "palm_in":
+                rz = jnp.asarray(c["pool"]["rest_z"])[aux["oid"].astype(jnp.int32)]
+                pidx = jnp.where(rz >= 0.06, 1, 0).astype(jnp.int32)
+            qpos = qpos.at[:, jnp.asarray(L["base_q"])].set(self._arm_pose_for_z(c, zh, pose_idx=pidx))
             aux["tgt"] = jnp.clip(qpos @ jnp.asarray(c["read"]).T, jnp.asarray(c["lo"]), jnp.asarray(c["hi"]))
         ts2 = ts._replace(qpos=qpos, aux=aux)
         return s._replace(ts=env._attach(ts2))
