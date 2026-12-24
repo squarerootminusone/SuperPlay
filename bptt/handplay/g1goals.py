@@ -173,8 +173,9 @@ def start(reach, P, k, kind, rng, tries=400, table_half_y=None):
     best = None
     half = np.array([P["box"][k][0] if not P["cyl"][k] else P["cyl_size"][k][1] + P["cyl_size"][k][0],
                      P["box"][k][1] if not P["cyl"][k] else P["cyl_size"][k][0]])
-    reach_x = float(P["head_x"][k] + P["head"][k][0]) if P["head_on"][k] else 0.0
-    half[0] = max(half[0], reach_x)
+    if P["head_on"][k]:
+        half[0] = max(half[0], float(abs(P["head_x"][k]) + P["head"][k][0]))
+        half[1] = max(half[1], float(P["head"][k][1]))
     hy = g1.TABLE["half_y"] if table_half_y is None else float(table_half_y)
     room = np.array([g1.TABLE["half_x"], hy]) - 0.015
     for _ in range(tries):

@@ -244,7 +244,7 @@ class G1Throw(HandPlay):
             dz = rnd.uniform((B,), cfg.catch_z_lo, cfg.catch_z_hi)
             bpos = jnp.stack([bx, by, mid_palm[:, 2] + dz], -1)
             vz = rnd.uniform((B,), cfg.catch_vz_lo, cfg.catch_vz_hi)
-            t_f = (-vz + jnp.sqrt(jnp.maximum(vz * vz + 2.0 * 9.81 * dz, 1e-4))) / 9.81
+            t_f = (vz + jnp.sqrt(jnp.maximum(vz * vz + 2.0 * 9.81 * dz, 1e-4))) / 9.81
             land_x = mid_palm[:, 0] + rnd.uniform((B,), -0.04, 0.08)
             land_y = rnd.uniform((B,), -0.18, 0.18)
             vxy = jnp.clip((jnp.stack([land_x, land_y], -1) - bpos[:, :2]) / jnp.maximum(t_f[:, None], 0.15),
@@ -369,22 +369,25 @@ class G1Throw(HandPlay):
             phase = jnp.where(rel, 1.0, jnp.where(to_p2, 2.0, phase))
             air = jnp.where(p0, air_p0, air + 1.0)
             good_arc = (apex >= 0.08) & (air >= 4.0)
-            in_cup = p2 & ok & in_dst & (d_dst < 0.095) & (spd < 0.50) & good_arc
+            in_dst_raw = p2 & ok & in_dst & (d_dst < 0.095) & (spd < 0.50)
+            in_cup = in_dst_raw & good_arc
+            low_dst = in_dst_raw & (~good_arc)
             same_hand_back = p2 & ok & in_hand & (~in_dst) & (d_src < 0.09) & (spd < 0.45)
-            hold = jnp.where(in_cup | same_hand_back, a["hold"] + 1.0, 0.0)
+            hold = jnp.where(in_cup | same_hand_back | low_dst, a["hold"] + 1.0, 0.0)
             hit = in_cup & (hold >= cfg.hold_steps)
-            retry = same_hand_back & (hold >= 6.0)
+            retry_same = same_hand_back & (hold >= 6.0)
+            retry_low = low_dst & (hold >= 6.0)
+            retry = retry_same | retry_low
             just_catch = hit.astype(F32)
             catch_apex = jnp.where(hit, apex, 0.0)
             best_apex = jnp.where(hit, jnp.maximum(best_apex, apex), best_apex)
             goals = goals + just_catch
             succ = jnp.maximum(a["succ"], just_catch)
-            src = jnp.where(hit, 1.0 - src, src)
+            src = jnp.where(hit | retry_low, 1.0 - src, src)
             rst = hit | retry
             phase, air, apex, hold = (jnp.where(rst, 0.0, x) for x in (phase, air, apex, hold))
         else:                                          # goals == "wall"
             p0, p1, p2 = phase < 0.5, (phase >= 0.5) & (phase < 1.5), phase >= 1.5
-            x_line = cfg.cup_x + cfg.wall_reach_max
             max_px = jnp.maximum(palm_p[:, 0, 0], palm_p[:, 1, 0])
             palm_fwd = jnp.where(p0 | p1, jnp.maximum(palm_fwd, max_px - cfg.cup_x), palm_fwd)
             clear = ok & (~in_hand) & (d_min > 0.045) & (v[:, 0] > 0.40)
@@ -537,8 +540,7 @@ class G1Throw(HandPlay):
         bonus = (1.5 * jax.lax.stop_gradient(a2["in_cup"])
                  + 3.0 * jax.lax.stop_gradient(a2["just_rel"])
                  + 10.0 * jax.lax.stop_gradient(a2["just_wall"])
-                 + cfg.w_catch * jax.lax.stop_gradient(a2["just_catch"])
-                 - 5.0 * just_drop)
+                 + cfg.w_catch * jax.lax.stop_gradient(a2["just_catch"]))
         # Gentle arm home-posture pull keeps the off-arm naturally in front instead of flailing/clipping
         q_arm = s2.qpos[:, jnp.asarray(L["base_q"])]
         q_arm0 = jnp.asarray(c["home"]["q"], F32)
@@ -547,7 +549,7 @@ class G1Throw(HandPlay):
         if cfg.w_grip > 0:
             act = act - cfg.w_grip * self._grip_effort(env, c, s2)
         terms = {"reach": ok * (reach + wrap + up), "lift": ok * launch,
-                 "goal": ok * calm, "bonus": ok * bonus, "act": act}
+                 "goal": ok * calm, "bonus": ok * bonus - 5.0 * just_drop, "act": act}
         return sum(terms.values()), terms
 
     def terminated(self, env, s, F):

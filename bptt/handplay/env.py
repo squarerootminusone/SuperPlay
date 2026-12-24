@@ -205,7 +205,7 @@ class HandPlay(Spec):
 
     def hand_roots(self):
         """The hands' root bodies: the finger chains end there (HandTask.finger_servos, hand_force)."""
-        return ("left_hand_C_MC",)
+        return ("rh_palm",) if self.cfg.hand == "shadow" else ("left_hand_C_MC",)
 
     def arm_d(self):
         """task.arm_d as seven numbers, None where empty."""
@@ -253,12 +253,6 @@ class HandPlay(Spec):
         v = [float(x) for x in v.replace(" ", "").split(",")]
         assert len(v) == 7 and min(v) > 0, f"task.{key}: seven positive numbers"
         return v
-
-    def hand_roots(self):
-        return ("left_hand_C_MC",)
-
-    def arm_joints(self):
-        return scene.ARM_JOINTS
 
     def arm_gains(self):
         """The arm servos' gains and dampings (two lists of seven) as the scene has them."""
@@ -546,7 +540,7 @@ class HandPlay(Spec):
             dz = rnd.uniform((B, 1), cfg.catch_z_lo, cfg.catch_z_hi)
             bpos = jnp.concatenate([palm_p[:, :2] + dx, palm_p[:, 2:3] + dz], -1)
             vz = rnd.uniform((B,), cfg.catch_vz_lo, cfg.catch_vz_hi)
-            t_f = (-vz + jnp.sqrt(jnp.maximum(vz * vz + 2.0 * 9.81 * dz[:, 0], 1e-4))) / 9.81
+            t_f = (vz + jnp.sqrt(jnp.maximum(vz * vz + 2.0 * 9.81 * dz[:, 0], 1e-4))) / 9.81
             land = palm_p[:, :2] + rnd.uniform((B, 2), -0.07, 0.07)
             vxy = jnp.clip((land - bpos[:, :2]) / jnp.maximum(t_f[:, None], 0.15), -cfg.catch_vxy, cfg.catch_vxy)
             v = v.at[:, ov:ov + 2].set(vxy).at[:, ov + 2].set(vz)
@@ -583,6 +577,7 @@ class HandPlay(Spec):
 
     def reset(self, env, rnd, B):
         if self.cfg.goals in BALL_GOALS:
+            assert self.cfg.goals != "juggle", "task.goals=juggle requires task.robot=g1"
             return self._reset_ball(env, rnd, B)
         c, cfg = self.consts(env), self.cfg
         L = c["L"]
@@ -745,7 +740,7 @@ class HandPlay(Spec):
     def tool_in_palm(self, env, F, s):
         """(B, 12) the tool's four keypoints in the palm body's frame."""
         m = env.original
-        pb = [m.body(i).name for i in range(m.nbody)].index("left_hand_C_MC")
+        pb = [m.body(i).name for i in range(m.nbody)].index(self.hand_roots()[0])
         pp, R = F.xpos[:, pb], F.xmat[:, pb]
         kp = self.obj_kp(env, F, s)
         return jnp.einsum("bji,bkj->bki", R, kp - pp[:, None, :]).reshape(kp.shape[0], 12)
@@ -1086,9 +1081,12 @@ class HandPlay(Spec):
         B = dmax.shape[0]
         # current tolerance before this step's hit test
         if cfg.cur_mode == "kind":
-            P = self.consts(env)["pool"]["P"]
-            K_kind = int(np.max(P["kind"])) + 1
-            wk = jnp.asarray(np.asarray(P["kind"], np.int32))[a["oid"].astype(jnp.int32)]
+            pool = self.consts(env)["pool"]
+            assert pool is not None, "task.cur_mode=kind requires a pooled object task"
+            P = pool["P"]
+            kinds = P["kind"] if "kind" in P else P["type"]
+            K_kind = int(np.max(kinds)) + 1
+            wk = jnp.asarray(np.asarray(kinds, np.int32))[a["oid"].astype(jnp.int32)]
             M = jnp.arange(K_kind)[:, None] == wk[None, :]                             # (K, B)
             known_k = M & (a["tol"][None] > 0)
             tol_k = jnp.where(jnp.any(known_k, 1), jnp.min(jnp.where(known_k, a["tol"][None], 1.0), 1), cfg.p2p_tol0)
@@ -1280,7 +1278,7 @@ class HandPlay(Spec):
         op, _ = self.obj_pose(env, F)
         d_kp, d_max, _, rot = self.errors(env, st, F)
         rest = st.aux["rest_z"]
-        h = jnp.clip((op[:, 2] - rest) / (goal["goal_pos"][:, 2] - rest), 0.0, 1.0)
+        h = jnp.clip((op[:, 2] - rest) / jnp.maximum(goal["goal_pos"][:, 2] - rest, 0.02), 0.0, 1.0)
         return (-jnp.sum(norm(self.tips(env, F) - op[:, None, :]), -1), h, -d_kp), (d_max, rot)
 
     def _reward_changes(self, env, s2, s, F):
@@ -1291,7 +1289,8 @@ class HandPlay(Spec):
         terms = {k: w * (b - a) for k, w, a, b in zip(("reach", "lift", "closer"), (cfg.c_reach, cfg.c_lift, cfg.c_goal), old, new)}
         terms["act"] = -self._speed_cost(c, s2)
         if cfg.goals == "p2p" and cfg.w_near > 0:
-            near = self._near_goal(*(jax.lax.stop_gradient(x) for x in (*err, s2.aux["tol"])))
+            step_tol = jnp.where(s.aux["tol"] > 0, s.aux["tol"], s2.aux["tol"])
+            near = self._near_goal(*(jax.lax.stop_gradient(x) for x in (*err, step_tol)))
             terms["near"] = cfg.w_near * near.astype(F32)
         return sum(terms.values()), terms
 
@@ -1321,7 +1320,8 @@ class HandPlay(Spec):
         op, _ = self.obj_pose(env, F)
         goal = {g: s.aux[g] for g in ("goal_pos", "goal_R", "goal_kp")}
         _, d_max, _, rot = self.errors(env, s2._replace(aux={**s2.aux, **goal}), F)
-        near = self._near_goal(*(jax.lax.stop_gradient(x) for x in (d_max, rot, s2.aux["tol"])))
+        step_tol = jnp.where(s.aux["tol"] > 0, s.aux["tol"], s2.aux["tol"])
+        near = self._near_goal(*(jax.lax.stop_gradient(x) for x in (d_max, rot, step_tol)))
         terms = {"reach": k * 50.0 * tip * (1.0 - up),
                  "lift": k * 20.0 * jnp.clip(0.05 + op[:, 2] - s.aux["rest_z"], 0.0, 0.5) * (1.0 - up),
                  "lifted": k * 300.0 * (up - s.aux["rec_lift"]), "closer": k * 200.0 * kp * up,
@@ -1444,13 +1444,12 @@ class HandPlay(Spec):
         bonus = (1.5 * jax.lax.stop_gradient(a2["in_cup"])
                  + 3.0 * jax.lax.stop_gradient(a2["just_rel"])
                  + 10.0 * jax.lax.stop_gradient(a2["just_wall"])
-                 + cfg.w_catch * catch_scale * jax.lax.stop_gradient(a2["just_catch"])
-                 - 5.0 * just_drop)
+                 + cfg.w_catch * catch_scale * jax.lax.stop_gradient(a2["just_catch"]))
         act = -cfg.w_act * self._act_cost(c, action) - self._speed_cost(c, s2)
         if cfg.w_grip > 0:
             act = act - cfg.w_grip * self._grip_effort(env, c, s2)
         terms = {"reach": ok * (reach + wrap + up), "lift": ok * launch,
-                 "goal": ok * calm, "bonus": ok * bonus, "act": act}
+                 "goal": ok * calm, "bonus": ok * bonus - 5.0 * just_drop, "act": act}
         return sum(terms.values()), terms
 
     def reward(self, env, s2, action, s, F):
@@ -1471,11 +1470,12 @@ class HandPlay(Spec):
         d_r = d_kp if cfg.reward_kp == "goal" else self._sphere_dist(env, sg_, F)   # the reward's own keypoints
         gz, rest = sg_.aux["goal_pos"][:, 2], s2.aux["rest_z"]
         if cfg.goals == "socket":                      # lifted to the first stage's height; full once past that stage
-            lift = jnp.where(s.aux["stage"] > 0.5, 1.0, jnp.clip((op[:, 2] - rest) / cfg.socket_pre, 0.0, 1.0)) \
+            up_ = op[:, 2] - rest
+            lift = jnp.where(s.aux["stage"] > 0.5, 1.0, jnp.clip(up_ / cfg.socket_pre, 0.0, 1.0)) \
                 if cfg.socket_pre > 0 else jnp.ones_like(rest)
         else:
             up_ = self.low_point(env, s2, F) if cfg.lift_low else op[:, 2] - rest
-            lift = jnp.clip(up_ / (gz - rest), 0.0, 1.0)
+            lift = jnp.clip(up_ / jnp.maximum(gz - rest, 0.02), 0.0, 1.0)
         d_reach = self._reach_dist(env, s2, F, op, lift=lift, sg_aux=sg_.aux)
         reach_w = cfg.w_reach * (1.0 - (1.0 - cfg.reach_hold) * jax.lax.stop_gradient(lift))
         if cfg.rew_kernel == "rational":
@@ -1569,14 +1569,15 @@ class HandPlay(Spec):
                 rot_s = gate * rot_s
             terms["rot"] = cfg.w_rot * rot_s
         near = None
+        step_tol = jnp.where(s.aux["tol"] > 0, s.aux["tol"], s2.aux["tol"]) if cfg.goals == "p2p" else None
         if cfg.goals == "p2p" and cfg.w_near > 0:
-            near = self._near_goal(*(jax.lax.stop_gradient(x) for x in (d_max, rot, s2.aux["tol"])))
+            near = self._near_goal(*(jax.lax.stop_gradient(x) for x in (d_max, rot, step_tol)))
             terms["near"] = cfg.w_near * near.astype(F32)
             if cfg.near_rot > 0:                       # pays the change of g: holding still earns nothing, closing the angle does
-                rtol = self._rot_tol_rad(s2.aux["tol"])
+                rtol = self._rot_tol_rad(step_tol)
                 def g(dm, ang):                        # 1 inside the angle limit, falling smoothly beyond; 0 off the keypoint zone
                     over = jnp.maximum(ang - rtol, 0.0) / math.radians(cfg.near_rot)
-                    return (jax.lax.stop_gradient(dm) <= 1.5 * s2.aux["tol"]).astype(F32) * jnp.exp(-over ** 2)
+                    return (jax.lax.stop_gradient(dm) <= 1.5 * step_tol).astype(F32) * jnp.exp(-over ** 2)
                 _, dm0, _, rot0 = self.errors(env, s, env.frames(s))
                 terms["rotin"] = cfg.w_near * (g(d_max, rot) - g(dm0, rot0))
             if cfg.near == "curve":                    # a counted step pays the curve; every step pays near_steps x its change
@@ -1591,7 +1592,8 @@ class HandPlay(Spec):
             still = jnp.exp(-((spd / cfg.stall_v) ** 2))
             lifted_ok = jax.lax.stop_gradient((up_ > 0.04).astype(F32))
             if near is None:
-                near = self._near_goal(*(jax.lax.stop_gradient(x) for x in (d_max, rot, s2.aux["tol"])))
+                near = (self._near_goal(*(jax.lax.stop_gradient(x) for x in (d_max, rot, step_tol)))
+                        if cfg.goals == "p2p" else jax.lax.stop_gradient(d_max < cfg.tol))
             out_goal = jax.lax.stop_gradient((~near).astype(F32))
             terms["stall"] = -cfg.w_stall * lifted_ok * out_goal * still
         return sum(terms.values()), terms
@@ -1654,15 +1656,17 @@ class HandTask(EngineTask):
             ds = ds * jnp.ones(f.shape[:-1] + ds.shape, ds.dtype).at[..., jnp.asarray(c["L"]["base_act"])].set(f)
         delta = jnp.clip(tgt + ds * a, lo, hi)
         if not c["fabs"].any():
-            return delta
-        k = self.spec.cfg.finger_ema                   # a convex mix of two points of the range: no clip, no flat part
-        out = jnp.where(jnp.asarray(c["fabs"]), k * (lo + 0.5 * (a + 1.0) * (hi - lo)) + (1.0 - k) * tgt, delta)
+            out = delta
+        else:
+            k = self.spec.cfg.finger_ema               # a convex mix of two points of the range: no clip, no flat part
+            out = jnp.where(jnp.asarray(c["fabs"]), k * (lo + 0.5 * (a + 1.0) * (hi - lo)) + (1.0 - k) * tgt, delta)
         return self._force_cap(c, state, self._finger_cap(c, state, out))
 
     def finger_servos(self):
         """Per actuator: the finger (index into the tip bodies) whose chain holds its joint, -1 for the rest; and kp over
         the force limit (1 / rad: the share of the limit one radian of servo error pushes with)."""
         if getattr(self, "_fs", None) is None:
+            import mujoco
             c, m = self.spec.consts(self), self.original
             names = [m.body(i).name for i in range(m.nbody)]
             fing = (np.asarray(c["dscale"]) > 0) & ~np.isin(np.arange(self.nu), c["L"]["base_act"])
@@ -1673,7 +1677,11 @@ class HandTask(EngineTask):
                 while b > 0 and names[b] not in roots:
                     bs.add(b); b = int(m.body_parentid[b])
                 for i in np.nonzero(fing)[0]:
-                    if int(m.jnt_bodyid[m.actuator_trnid[i, 0]]) in bs:
+                    if int(m.actuator_trntype[i]) == int(mujoco.mjtTrn.mjTRN_TENDON):
+                        jid = int(m.wrap_objid[m.tendon_adr[int(m.actuator_trnid[i, 0])]])
+                    else:
+                        jid = int(m.actuator_trnid[i, 0])
+                    if int(m.jnt_bodyid[jid]) in bs:
                         fof[i] = fi
             lim = np.where(m.actuator_forcelimited, np.abs(m.actuator_forcerange).max(-1), np.inf)
             self._fs = (fof, (m.actuator_gainprm[:, 0] / lim).astype(np.float32))
@@ -2131,10 +2139,10 @@ class HandTask(EngineTask):
                 # and second time derivative there (forward-mode through forward kinematics); all three keep their
                 # gradient to the state
                 q0, qm1, v0, acc = mot
-                qa, tr = (q0, 0.0) if started else (qm1, -h)
+                qa, va, tr = (q0, v0, 0.0) if started else (qm1, v0 - acc * h, -h)
 
                 def frames(s):
-                    F = self.kin.fk(self.o, self._integrate(qa, v0 * s + 0.5 * acc * (s * s)))
+                    F = self.kin.fk(self.o, self._integrate(qa, va * s + 0.5 * acc * (s * s)))
                     return F.xpos, F.xmat
 
                 def take(Xs, Rs, b):
@@ -2228,7 +2236,9 @@ class HandTask(EngineTask):
             com_ = Xo + mv(Ro, jnp.asarray(jc["ipos"]))
             tq = jnp.cross(x - com_[:, None, :], fo)
             tl = mtv(Ro[:, None], tq)                          # torque in the object's frame
-            dw = dw + jnp.sum(e[..., None] * mv(jnp.asarray(jc["Iinv"]), tl), 1)
+            dw_c = jnp.sum(e[..., None] * mv(jnp.asarray(jc["Iinv"]), tl), 1)
+            dw = dw + dw_c
+            dv = dv - mv(Ro, jnp.cross(dw_c, jnp.asarray(jc["ipos"])))
         return cfg.jump_scale * dv, cfg.jump_scale * dw
 
     def _one_hs(self, q, v, w, ctrl, hs, com):

@@ -421,7 +421,7 @@ def set_tip_pad(xml, pad):
         if b.get("name") not in tips:
             continue
         for g in b.findall("geom"):
-            if g.get("class") == "sharpa_visual":
+            if g.get("class") == "sharpa_visual" or (int(g.get("contype") or 0) & 1) == 0:
                 continue
             g.set("solref", f"{t} 1")
             g.set("solimp", f"{d0} {d1} {w} 0.5 2")

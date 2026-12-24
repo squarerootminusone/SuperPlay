@@ -113,10 +113,6 @@ class HandplayConfig(BenchConfig):
                         bitwise=True)
     arm: str = opt("", "arm under the hand in place of the six-joint servo base", choices=("", "iiwa14"),
                    bitwise=True)
-    robot: str = opt("", "two-hand robot scene (g1: Unitree G1 upper body + dual Sharpa hands; '': single-arm/hand)",
-                     choices=("", "g1"), bitwise=True)
-    g1_mount_roll: float = opt(0.0, "robot=g1: hand roll about forearm at wrist mount, rad", bitwise=True)
-    g1_torso_col: bool = opt(False, "robot=g1: collide arms/hands against torso/pelvis", bitwise=True)
     hand: str = opt("shadow", "the hand: Menagerie's right Shadow hand, or Play2Perfect's left Sharpa hand",
                     choices=("shadow", "sharpa"), bitwise=True)
     arm_table: bool = opt(False, "the arm's links 3-7 touch the table (their collision spheres against the table "
@@ -618,6 +614,7 @@ class HandEnv(BenchEnv):
                 raise NotImplementedError(f"task.critic_extra={cfg.critic_extra}: needs the learner copy NablaPO-crit "
                                           "(NABLAPO_SRC), whose actor takes the first part of the critic normaliser")
             assert not cfg.memory, "task.critic_extra: not with task.memory"
+            assert cfg.robot != "g1", "task.critic_extra: not with task.robot=g1"
         self.mem_dim = 2 * cfg.memory
         if cfg.memory:
             self.obs = lstm_obs(self.obs, cfg.memory)
@@ -684,10 +681,15 @@ class HandEnv(BenchEnv):
 
     def _late_obs(self, ts, pose_q, draws):
         """The observation of state ts with a pose of the queue pose_q (B, K, 7), late and noisy."""
+        c = self.cfg
+        if not (c.delay_obj or c.noise_obj_pos or c.noise_obj_rot):
+            return self.task.obs(ts)
         from .env import quat_mul
         _, _, lag, dp, dq = draws
         p = pose_q[jnp.arange(lag.shape[0]), lag]
         quat = quat_mul(dq, p[:, 3:] / jnp.linalg.norm(p[:, 3:], axis=-1, keepdims=True))
+        if c.quat_sign == "positive":
+            quat = quat * jnp.where(quat[:, :1] < 0, -1.0, 1.0)
         return self.task.obs_seen(ts, jnp.concatenate([p[:, :3] + dp, quat], -1))
 
     def _pose(self, ts):
@@ -747,7 +749,7 @@ class HandEnv(BenchEnv):
 
     def batch_step(self, state, action):
         if self.cfg.act_hist:                          # the action as sent joins the history, newest first
-            a = jnp.clip(action[..., :self.action_dim], -1.0, 1.0)
+            a = self.applied(action)
             ah = jnp.concatenate([a[:, None], state.ts.aux["ah"][:, :-1]], 1)
             bare = state._replace(ts=state.ts._replace(aux={k: v for k, v in state.ts.aux.items() if k != "ah"}))
             return self._with_aux(self._batch_step(bare, action), {"ah": ah})
@@ -890,7 +892,8 @@ class HandEnv(BenchEnv):
         return (self._targets(state, action) - 0.5 * (lo + hi)) / (0.5 * (hi - lo))
 
     def wm_next(self, state, x, action=None):
-        assert not self.extra_dim, "world-model imagination does not carry task.act_hist or obs_lag"
+        assert not self.extra_dim and not self.mem_dim and not self.late, (
+            "world-model imagination does not carry task.act_hist, obs_lag, memory, or delay_*")
         from nablaengine.envs.env import TaskState
         ts, tk = state.ts, self.task
         nq, nv = ts.qpos.shape[1], ts.qvel.shape[1]
@@ -1167,8 +1170,14 @@ class EngineEvaluator:
                 hist = tap.add(hist, alive)
                 r = jnp.nan_to_num(env.reward(s, s2, a)[0])
                 ret = ret + jnp.where(alive, r, 0.0)
-                alive = alive & ~env.terminated(s2)
-                return (s2, ret, alive, tips + s2.ts.aux["tipc"].sum(-1), hist), None
+                tips = tips + jnp.where(alive, s2.ts.aux["tipc"].sum(-1), 0.0)
+                finite = jnp.all(jnp.isfinite(s2.ts.qpos), -1) & jnp.all(jnp.isfinite(s2.ts.qvel), -1)
+                keep = alive & finite
+                s_next = jax.tree.map(
+                    lambda nv, ov: jnp.where(keep.reshape((n,) + (1,) * (nv.ndim - 1)), nv, ov)
+                    if hasattr(nv, "ndim") and nv.ndim > 0 and nv.shape[0] == n else nv, s2, s)
+                alive = alive & finite & ~env.terminated(s2) & ~env.truncated(s2)
+                return (s_next, ret, alive, tips, hist), None
             z0 = jnp.zeros(n)
             with tap:
                 (s, ret, alive, tips, hist), _ = jax.lax.scan(body, (s, z0, jnp.ones(n, bool), z0, jnp.zeros(FORCE_NBIN)),
@@ -1213,12 +1222,23 @@ class MujocoEvaluator:
             return a, tgt, tk.command(s.ts, tgt, env.applied(a))
 
         @jax.jit
-        def after(s, q, v, tgt, tipc, a):
+        def after(s, q, v, tgt, tipc, a, hforce, wall_in, table_in, side_in):
             from nablaengine.envs.env import TaskState
+            from .env import BALL_GOALS
             ts = TaskState(q, v, s.ts.warm, s.ts.t + 1, s.ts.aux)
-            ts = ts._replace(aux=sp.after(tk, ts, tgt, tipc))
-            s2 = s._replace(ts=ts)
-            return s2, env.reward(s, s2, a)[0], env.terminated(s2)
+            if sp.cfg.goals in BALL_GOALS:
+                kw = dict(hand_in=(hforce > 0.0).astype(jnp.float32),
+                          wall_in=wall_in if sp.cfg.goals == "wall" else None, table_in=table_in)
+                if len(sp.hand_roots()) == 2:
+                    kw["side_in"] = side_in
+                a2 = sp.after(tk, ts, tgt, tipc, **kw)
+            else:
+                a2 = sp.after(tk, ts, tgt, tipc)
+            if sp.cfg.w_band > 0 or sp.cfg.grip_r0 > 0:
+                a2 = {**a2, "hforce": hforce}
+            s2 = s._replace(ts=ts._replace(aux=a2))
+            done = env.terminated(s2) | env.truncated(s2)
+            return s2, env.reward(s, s2, a)[0], done
 
         @jax.jit
         def final(s):
@@ -1235,6 +1255,12 @@ class MujocoEvaluator:
         m = tk.original
         c = tk.spec.consts(tk)
         ob, tips = c["L"]["obj_body"], c["L"]["tip_bodies"]
+        from . import geom
+        roots = tk.spec.hand_roots()
+        hand_sets = [geom.body_subtree(m, (r,)) or set() for r in roots]
+        hand_all = set().union(*hand_sets)
+        table_g = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, "table")
+        wall_g = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, "wall")
         s = jax.jit(lambda k: env.batch_reset(k, n))(self.key)
         # several sizes: each world on the copy of the model with its box; pool objects: with its object
         if c["pool"] is not None:
@@ -1258,29 +1284,56 @@ class MujocoEvaluator:
             a, tgt, u = self.policy(actor, s)
             u = np.asarray(u, np.float64)
             tipc = np.zeros((n, len(tips)), np.float32)
+            hforce = np.zeros(n, np.float32)
+            wall_in = np.zeros(n, np.float32)
+            table_in = np.zeros(n, np.float32)
+            side_in = np.zeros((n, max(len(hand_sets), 1)), np.float32)
             for i, d in enumerate(datas):
+                if not alive[i]:
+                    continue
                 d.ctrl[:] = u[i]
                 mujoco.mj_step(ms[i], d, tk.n_sub)
                 q[i], v[i] = d.qpos, d.qvel
                 for j in range(d.ncon):
                     con = d.contact[j]
-                    b1, b2 = int(m.geom_bodyid[con.geom[0]]), int(m.geom_bodyid[con.geom[1]])
+                    g1, g2 = int(con.geom[0]), int(con.geom[1])
+                    b1, b2 = int(m.geom_bodyid[g1]), int(m.geom_bodyid[g2])
                     other = b1 if b2 == ob else b2 if b1 == ob else -1
+                    if other < 0:
+                        continue
+                    mujoco.mj_contactForce(ms[i], d, j, f6)
+                    if f6[0] <= 0:
+                        continue
                     if other in tips:
-                        mujoco.mj_contactForce(ms[i], d, j, f6)
-                        if f6[0] > 0:
-                            tipc[i, tips.index(other)] = 1.0
-            s, r, term = self.after(s, jnp.asarray(q, jnp.float32), jnp.asarray(v, jnp.float32), tgt,
-                                    jnp.asarray(tipc), a)
+                        tipc[i, tips.index(other)] = 1.0
+                    if other in hand_all:
+                        hforce[i] += float(f6[0])
+                        for si, hset in enumerate(hand_sets):
+                            if other in hset:
+                                side_in[i, si] = 1.0
+                    og = g1 if b2 == ob else g2
+                    if og == table_g:
+                        table_in[i] = 1.0
+                    if wall_g >= 0 and og == wall_g:
+                        wall_in[i] = 1.0
+            s2, r, term = self.after(s, jnp.asarray(q, jnp.float32), jnp.asarray(v, jnp.float32), tgt,
+                                     jnp.asarray(tipc), a, jnp.asarray(hforce), jnp.asarray(wall_in),
+                                     jnp.asarray(table_in), jnp.asarray(side_in))
+            alive_j = jnp.asarray(alive)
+            s = jax.tree.map(lambda nv, ov: jnp.where(alive_j.reshape((n,) + (1,) * (nv.ndim - 1)), nv, ov)
+                             if hasattr(nv, "ndim") and nv.ndim > 0 and nv.shape[0] == n else nv, s2, s)
             ret += np.where(alive, np.nan_to_num(np.asarray(r)), 0.0)
+            tsum += np.where(alive, tipc.sum(-1), 0.0)
             alive &= ~np.asarray(term)
-            tsum += tipc.sum(-1)
         kp, pos, rot, z = (np.asarray(x) for x in self.final(s))
         a = {k: np.asarray(x) for k, x in s.ts.aux.items()}
         return summary(dict(succ=a["succ"], lifted=a["lifted"], regrasp=a["regrasp"], kp_end=kp, pos_end=pos,
                             rot_end=rot, z_end=z, z_lift=a["rest_z"] + 0.03, ret=ret,
                             alive=alive.astype(np.float32), tips_mean=tsum / env.time_limit,
-                            **({"oid": a["oid"]} if "oid" in a else {})), c["pool"])
+                            **({"oid": a["oid"]} if "oid" in a else {}), **({"stage": a["stage"]} if "stage" in a else {}),
+                            **({"ball_goals": a["goals"], "dropped_table": a["dropped_table"],
+                                "best_apex": a["best_apex"], "wall_hits": a["wall_hits"]}
+                               if "dropped_table" in a else {})), c["pool"])
 
 
 def _joint_groups(tk):
@@ -1381,18 +1434,21 @@ class ChainEvaluator:
             else:
                 s = set_aux(s, with_goal(s.ts.aux, lo + (hi - lo) * jax.random.uniform(k1, (n, 3)),
                                          quat_mat(jax.random.normal(k2, (n, 4)))))
+            if env.late and (not chained or sp.goal_bank is not None):
+                s = env._late_reset(s)
             z = jnp.zeros(n)
             c0 = (s, key, z, z, z, jnp.zeros(n, bool), z - 1.0, z, jnp.int32(0), jnp.zeros(FORCE_NBIN), jnp.zeros(na + 2),
-                  jnp.zeros(3), jnp.zeros(n, jnp.int32), z)
+                  jnp.zeros(3), jnp.zeros(n, jnp.int32), z, z)
 
             def cond(c):
                 return (c[8] < cap) & ~jnp.all(c[5])
 
             def body(c):
-                s, key, goals, near, timer, done, t1, length, i, hist, mot, touch, last_sole, real_ho = c
+                s, key, goals, near, timer, done, t1, length, i, hist, mot, touch, last_sole, real_ho, lifted = c
                 o, g = env.policy_obs(s)
                 s2 = env.batch_step(s, act(actor, o, g))
                 live = ~done
+                lifted = jnp.where(live, s2.ts.aux["lifted"], lifted)
                 hist = tap.add(hist, live)
                 v, lf = jnp.abs(s2.ts.qvel), live.astype(jnp.float32)
                 mot = mot + jnp.concatenate([lf @ v[:, arm_d], (lf @ jnp.mean(v[:, hand_d], 1))[None], jnp.sum(lf)[None]])
@@ -1414,7 +1470,7 @@ class ChainEvaluator:
                     end = live & (env.terminated(s2) | (a["since"] >= T) | (goals >= K))
                     length = jnp.where(live, (i + 1) * dt, length)
                     return (s2, key, goals, near, a["since"], done | end, t1, length, i + 1, hist, mot, touch,
-                            last_sole, real_ho)
+                            last_sole, real_ho, lifted)
                 F = tk.frames(s2.ts)
                 _, dmax, _, _ = sp.errors(tk, s2.ts, F)
                 near = near + (dmax <= tol)
@@ -1434,13 +1490,13 @@ class ChainEvaluator:
                 end = live & (env.terminated(s2) | (timer >= T) | (goals >= K))
                 length = jnp.where(live, (i + 1) * dt, length)
                 return (s2, key, goals, near, timer, done | end, t1, length, i + 1, hist, mot, touch,
-                        last_sole, real_ho)
+                        last_sole, real_ho, lifted)
 
             with tap:
-                s, _, goals, _, _, done, t1, length, i, hist, mot, touch, _, real_ho = jax.lax.while_loop(cond, body, c0)
+                s, _, goals, _, _, done, t1, length, i, hist, mot, touch, _, real_ho, lifted = jax.lax.while_loop(cond, body, c0)
             a = s.ts.aux
             return dict(goals=goals, ended=done.astype(jnp.float32), t_first=t1, length=length,
-                        lifted=a["lifted"], steps=i, force_hist=hist, motion=mot, **({"oid": a["oid"]} if "oid" in a else {}),
+                        lifted=lifted, steps=i, force_hist=hist, motion=mot, **({"oid": a["oid"]} if "oid" in a else {}),
                         **({"touch": touch, "gseed": a["gseed"], "real_ho": real_ho} if HS is not None else {}))
         self.fn = run
 

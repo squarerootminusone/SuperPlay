@@ -234,21 +234,22 @@ def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT
         wrist.append(hand)
         act.extend(acts)
         con.extend(pairs)
-    # cross-side contacts
+    # cross-side contacts and torso collision on forearm/wrist/hand bodies
     for b in pelvis.iter("body"):
         side = _side(b.get("name"))
-        if side is None or cross == "none":
+        if side is None:
             continue
-        if cross == "tips" and not any(k in b.get("name") for k in CROSS_BODIES):
+        do_cross = cross != "none" and (cross != "tips" or any(k in b.get("name") for k in CROSS_BODIES))
+        do_torso = torso_col and any(k in b.get("name") for k in ("elbow", "wrist", "hand_C_MC", "_DP"))
+        if not (do_cross or do_torso):
             continue
         ct, ca = (16, 32) if side == "left" else (32, 16)
         for g in b.findall("geom"):
             if g.get("contype") in (None, "0") and g.get("conaffinity") in (None, "0"):
                 continue                                    # shapes only in explicit pairs (or drawing)
-            g.set("contype", str(int(g.get("contype") or 0) | ct))
-            ca_cur = int(g.get("conaffinity") or 0) | ca
-            if torso_col and any(k in b.get("name") for k in ("elbow", "wrist", "hand_C_MC", "_DP")):
-                ca_cur |= 64
+            if do_cross:
+                g.set("contype", str(int(g.get("contype") or 0) | ct))
+            ca_cur = int(g.get("conaffinity") or 0) | (ca if do_cross else 0) | (64 if do_torso else 0)
             g.set("conaffinity", str(ca_cur))
     # the arm servos (after the hands' in the actuator list)
     for side in SIDES:
