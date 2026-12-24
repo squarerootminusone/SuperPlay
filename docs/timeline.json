@@ -1,7 +1,17 @@
 {
   "repo": "SuperPlay",
-  "dot_colors": ["#34d399", "#3b82f6"],
-  "code_exts": [".py", ".toml", ".js", ".sh", ".bash", ".sbatch"],
+  "dot_colors": [
+    "#34d399",
+    "#3b82f6"
+  ],
+  "code_exts": [
+    ".py",
+    ".toml",
+    ".js",
+    ".sh",
+    ".bash",
+    ".sbatch"
+  ],
   "exclude_prefixes": [
     "handplay/assets/",
     "handplay/data/",
@@ -24,54 +34,194 @@
     "timing/clariden/",
     "timing/lyra/"
   ],
-  "exclude_exact": ["codebase_timeline.html", "docs/codebase_timeline.html"],
-  "module_roots": ["bptt/", "bptt/tools/", "tools/", ""],
-  "pkg_roots": ["bptt/"],
-  "milestones": [
-    ["shadow-bptt",     "29edd86"],
-    ["iiwa-arm",        "f92e64c"],
-    ["per-world-I",     "54f5fcf"],
-    ["event-split",     "109a3d8"],
-    ["sharpa-hand",     "66483e8"],
-    ["p2p-objects",     "929394a"],
-    ["obs-p2p",         "a5c7024"],
-    ["p2p-chain",       "988fd0d"],
-    ["abs-fingers",     "3802941"],
-    ["arm-damping",     "be2fe88"],
-    ["merge-obj",       "fc0b339"],
-    ["step-rew",        "cd59b3b"],
-    ["review-1",        "ebcf0f7"],
-    ["lpeg-socket",     "db01344"],
-    ["dropwhy",         "19d8661"],
-    ["tip-pad",         "e2e6ddf"],
-    ["eval-forces",     "dd38e60"],
-    ["w-vib",           "0e14199"],
-    ["surface-grip",    "3366820"],
-    ["impratio",        "1a36361"],
-    ["g1-scene",        "c095c99"],
-    ["g1-goals",        "14ca760"],
-    ["g1-env",          "772c909"],
-    ["g1-rollouts",     "dceca28"],
-    ["g1-bank-v2",      "1875eeb"],
-    ["g1-warm",         "9236f39"],
-    ["g1-meshes",       "27aca35"],
-    ["g1-r3",           "f006e81"],
-    ["g1-lift-low",     "3eff6d3"],
-    ["g1-handover",     "b49b093"],
-    ["g1-sync",         "cbdf932"],
-    ["g1-geom",         "55613f9"],
-    ["merge-throw",     "147d7af"],
-    ["dedup+stdlib",    "c726bc4"],
-    ["g1-reach-far",    "a465c29"],
-    ["handplay-fixes",  "3670487"],
-    ["prune-diag",      "400fadd"],
-    ["prune-g1-probes", "4ac7622"],
-    ["prune-bloat",     "4fefa18"],
-    ["rename-clean",    "39365bb"],
-    ["dedup-configs",   "9b6d0c8"],
-    ["split-god-files", "2c7e173"]
+  "exclude_exact": [
+    "codebase_timeline.html",
+    "docs/codebase_timeline.html"
   ],
-  "auto_since": "2c7e173",
+  "module_roots": [
+    "bptt/",
+    "bptt/tools/",
+    "tools/",
+    ""
+  ],
+  "pkg_roots": [
+    "bptt/"
+  ],
+  "milestones": [
+    [
+      "shadow-bptt",
+      "29edd86"
+    ],
+    [
+      "iiwa-arm",
+      "f92e64c"
+    ],
+    [
+      "per-world-I",
+      "54f5fcf"
+    ],
+    [
+      "event-split",
+      "109a3d8"
+    ],
+    [
+      "sharpa-hand",
+      "66483e8"
+    ],
+    [
+      "p2p-objects",
+      "929394a"
+    ],
+    [
+      "obs-p2p",
+      "a5c7024"
+    ],
+    [
+      "p2p-chain",
+      "988fd0d"
+    ],
+    [
+      "abs-fingers",
+      "3802941"
+    ],
+    [
+      "arm-damping",
+      "be2fe88"
+    ],
+    [
+      "merge-obj",
+      "fc0b339"
+    ],
+    [
+      "step-rew",
+      "cd59b3b"
+    ],
+    [
+      "review-1",
+      "ebcf0f7"
+    ],
+    [
+      "lpeg-socket",
+      "db01344"
+    ],
+    [
+      "dropwhy",
+      "19d8661"
+    ],
+    [
+      "tip-pad",
+      "e2e6ddf"
+    ],
+    [
+      "eval-forces",
+      "dd38e60"
+    ],
+    [
+      "w-vib",
+      "0e14199"
+    ],
+    [
+      "surface-grip",
+      "3366820"
+    ],
+    [
+      "impratio",
+      "1a36361"
+    ],
+    [
+      "g1-scene",
+      "c095c99"
+    ],
+    [
+      "g1-goals",
+      "14ca760"
+    ],
+    [
+      "g1-env",
+      "772c909"
+    ],
+    [
+      "g1-rollouts",
+      "dceca28"
+    ],
+    [
+      "g1-bank-v2",
+      "1875eeb"
+    ],
+    [
+      "g1-warm",
+      "9236f39"
+    ],
+    [
+      "g1-meshes",
+      "27aca35"
+    ],
+    [
+      "g1-r3",
+      "f006e81"
+    ],
+    [
+      "g1-lift-low",
+      "3eff6d3"
+    ],
+    [
+      "g1-handover",
+      "b49b093"
+    ],
+    [
+      "g1-sync",
+      "cbdf932"
+    ],
+    [
+      "g1-geom",
+      "55613f9"
+    ],
+    [
+      "merge-throw",
+      "147d7af"
+    ],
+    [
+      "dedup+stdlib",
+      "c726bc4"
+    ],
+    [
+      "g1-reach-far",
+      "a465c29"
+    ],
+    [
+      "handplay-fixes",
+      "3670487"
+    ],
+    [
+      "prune-diag",
+      "400fadd"
+    ],
+    [
+      "prune-g1-probes",
+      "4ac7622"
+    ],
+    [
+      "prune-bloat",
+      "4fefa18"
+    ],
+    [
+      "rename-clean",
+      "39365bb"
+    ],
+    [
+      "dedup-configs",
+      "9b6d0c8"
+    ],
+    [
+      "split-god-files",
+      "2c7e173"
+    ],
+    [
+      "flatten-root",
+      "83c7438"
+    ]
+  ],
+  "auto_since": "83c7438",
   "auto_paths": [
     "handplay/",
     "tools/",
@@ -79,40 +229,207 @@
   ],
   "default_sub": "handplay_core",
   "subsystems": [
-    {"key": "handplay_core", "label": "handplay core",  "color": "#3b82f6", "angle": -1.10, "dist": 190},
-    {"key": "handplay_g1",   "label": "handplay G1",    "color": "#10b981", "angle": -0.35, "dist": 215},
-    {"key": "configs",       "label": "configs",        "color": "#22d3ee", "angle": -2.05, "dist": 235},
-    {"key": "tools_g1",      "label": "G1 & render",    "color": "#a78bfa", "angle":  0.45, "dist": 260},
-    {"key": "tools_diag",    "label": "tools & checks", "color": "#f59e0b", "angle":  1.35, "dist": 270},
-    {"key": "damping",       "label": "damping",        "color": "#84cc16", "angle":  2.25, "dist": 235},
-    {"key": "timing",        "label": "timing & bench", "color": "#f87171", "angle":  2.95, "dist": 235},
-    {"key": "ops_cluster",   "label": "cluster ops",    "color": "#ec4899", "angle": -2.75, "dist": 275}
+    {
+      "key": "handplay_core",
+      "label": "handplay core",
+      "color": "#3b82f6",
+      "angle": -1.1,
+      "dist": 190
+    },
+    {
+      "key": "handplay_g1",
+      "label": "handplay G1",
+      "color": "#10b981",
+      "angle": -0.35,
+      "dist": 215
+    },
+    {
+      "key": "configs",
+      "label": "configs",
+      "color": "#22d3ee",
+      "angle": -2.05,
+      "dist": 235
+    },
+    {
+      "key": "tools_g1",
+      "label": "G1 & render",
+      "color": "#a78bfa",
+      "angle": 0.45,
+      "dist": 260
+    },
+    {
+      "key": "tools_diag",
+      "label": "tools & checks",
+      "color": "#f59e0b",
+      "angle": 1.35,
+      "dist": 270
+    },
+    {
+      "key": "damping",
+      "label": "damping",
+      "color": "#84cc16",
+      "angle": 2.25,
+      "dist": 235
+    },
+    {
+      "key": "timing",
+      "label": "timing & bench",
+      "color": "#f87171",
+      "angle": 2.95,
+      "dist": 235
+    },
+    {
+      "key": "ops_cluster",
+      "label": "cluster ops",
+      "color": "#ec4899",
+      "angle": -2.75,
+      "dist": 275
+    }
   ],
   "subsystem_rules": [
-    {"prefixes": ["handplay/", "bptt/handplay/"], "names": ["g1.py", "g1play.py", "g1_play.py", "g1throw.py", "g1_throw.py", "g1goals.py", "g1_goals.py", "bimanual.py", "two_hand_objects.py"], "sub": "handplay_g1"},
-    {"prefixes": ["handplay/", "bptt/handplay/"], "sub": "handplay_core"},
-    {"prefixes": ["configs/", "bptt/configs/"],   "sub": "configs"},
-    {"prefixes": ["tools/", "bptt/tools/"], "names": ["_common.py", "goalbank.py", "build_p2p_goal_bank.py"], "name_prefixes": ["g1", "render_", "export_", "warmstart_", "distill_"], "name_contains": ["_g1_", "throw", "render"], "sub": "tools_g1"},
-    {"prefixes": ["tools/", "bptt/tools/"], "sub": "tools_diag"},
-    {"prefix": "damping/", "sub": "damping"},
-    {"prefix": "timing/",  "sub": "timing"},
-    {"prefixes": ["clariden/", "lyra/", "bptt/clariden/", "bptt/lyra/"], "sub": "ops_cluster"}
+    {
+      "prefixes": [
+        "handplay/",
+        "bptt/handplay/"
+      ],
+      "names": [
+        "g1.py",
+        "g1play.py",
+        "g1_play.py",
+        "g1throw.py",
+        "g1_throw.py",
+        "g1goals.py",
+        "g1_goals.py",
+        "bimanual.py",
+        "two_hand_objects.py"
+      ],
+      "sub": "handplay_g1"
+    },
+    {
+      "prefixes": [
+        "handplay/",
+        "bptt/handplay/"
+      ],
+      "sub": "handplay_core"
+    },
+    {
+      "prefixes": [
+        "configs/",
+        "bptt/configs/"
+      ],
+      "sub": "configs"
+    },
+    {
+      "prefixes": [
+        "tools/",
+        "bptt/tools/"
+      ],
+      "names": [
+        "_common.py",
+        "goalbank.py",
+        "build_p2p_goal_bank.py"
+      ],
+      "name_prefixes": [
+        "g1",
+        "render_",
+        "export_",
+        "warmstart_",
+        "distill_"
+      ],
+      "name_contains": [
+        "_g1_",
+        "throw",
+        "render"
+      ],
+      "sub": "tools_g1"
+    },
+    {
+      "prefixes": [
+        "tools/",
+        "bptt/tools/"
+      ],
+      "sub": "tools_diag"
+    },
+    {
+      "prefix": "damping/",
+      "sub": "damping"
+    },
+    {
+      "prefix": "timing/",
+      "sub": "timing"
+    },
+    {
+      "prefixes": [
+        "clariden/",
+        "lyra/",
+        "bptt/clariden/",
+        "bptt/lyra/"
+      ],
+      "sub": "ops_cluster"
+    }
   ],
   "scopes": [
-    {"v": "core",  "label": "handplay+cfg",  "prefixes": ["handplay/", "configs/", "bptt/handplay/", "bptt/configs/"]},
-    {"v": "all",   "label": "All Code",      "prefixes": []},
-    {"v": "tools", "label": "tools+scripts", "prefixes": ["tools/", "bptt/tools/", "damping/", "timing/"]}
+    {
+      "v": "core",
+      "label": "handplay+cfg",
+      "prefixes": [
+        "handplay/",
+        "configs/",
+        "bptt/handplay/",
+        "bptt/configs/"
+      ]
+    },
+    {
+      "v": "all",
+      "label": "All Code",
+      "prefixes": []
+    },
+    {
+      "v": "tools",
+      "label": "tools+scripts",
+      "prefixes": [
+        "tools/",
+        "bptt/tools/",
+        "damping/",
+        "timing/"
+      ]
+    }
   ],
   "time_ranges": [
-    {"v": "all",    "label": "All (Dec 9+)"},
-    {"v": "g1",     "label": "G1 era (Dec 20+)", "since": "2026-12-20T00:00:00Z"},
-    {"v": "recent", "label": "Last 24h",         "hours": 24}
+    {
+      "v": "all",
+      "label": "All (Dec 9+)"
+    },
+    {
+      "v": "g1",
+      "label": "G1 era (Dec 20+)",
+      "since": "2026-12-20T00:00:00Z"
+    },
+    {
+      "v": "recent",
+      "label": "Last 24h",
+      "hours": 24
+    }
   ],
   "default_range": "all",
-  "base_choices": ["shadow-bptt", "p2p-objects", "g1-scene", "merge-throw", "dedup+stdlib", "prune-diag", "prune-bloat", "split-god-files"],
+  "base_choices": [
+    "shadow-bptt",
+    "p2p-objects",
+    "g1-scene",
+    "merge-throw",
+    "dedup+stdlib",
+    "prune-diag",
+    "prune-bloat",
+    "split-god-files"
+  ],
   "hud_metric": {
     "kind": "targets",
-    "targets": ["handplay/geom.py", "tools/_common.py", "bptt/handplay/geom.py", "bptt/tools/_common.py"],
+    "targets": [
+      "handplay/geom.py",
+      "tools/_common.py",
+      "bptt/handplay/geom.py",
+      "bptt/tools/_common.py"
+    ],
     "label": "shared geom/_common",
     "good_when": "positive"
   },
