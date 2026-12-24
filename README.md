@@ -1,5 +1,7 @@
 # SuperPlay
 
+[![codebase timeline](https://img.shields.io/badge/codebase%20timeline-interactive-3b82f6)](codebase_timeline.html)
+
 Dexterous tool play and assembly with a Sharpa hand on a KUKA arm, built on
 [Play2Perfect](https://arxiv.org/abs/2606.26428) ([code](https://github.com/kushal2000/play2perfect)).
 
