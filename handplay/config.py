@@ -5,6 +5,7 @@ from nablapo.config.schema import opt
 from nablapo.tasks.bench.config import BenchConfig
 
 
+@dataclass(frozen=True)
 class HandplayConfig(BenchConfig):
     family: str = opt("handplay", "task family", choices=("handplay",))
     env: str = opt("cube", "object", choices=("cube",), bitwise=True)
