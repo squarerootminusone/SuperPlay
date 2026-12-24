@@ -21,8 +21,8 @@ Dexterous tool play and assembly with a Sharpa hand on a KUKA arm, built on
 
 - `bptt/`: the environment and tasks (`handplay/`), configs (`configs/`), reusable CLIs/checks (`tools/`), and active Clariden launcher templates (`clariden/`).
 - `timing/nabla_runs.sh`: shared multi-GPU arm runner sourced by Clariden sbatch templates.
-- `tools/`, `docs/timeline.json`, `notes/`, `figures/`.
+- `tools/`, `codebase_timeline.html`, `docs/timeline.json`, `notes/`, `figures/`.
 
 ## Contributing / Agent Hygiene
 
-See [AGENTS.md](AGENTS.md). Do **not** commit one-off diagnostic/probe scripts, per-experiment `.sbatch` / `arms_*.txt` sweep manifests, raw benchmark/eval outputs (`results/`, `*.out`, `*.jsonl`, unreferenced `.npz` dumps), generated `docs/codebase_timeline.html`, or duplicated `build_codebase_timeline.py` scripts.
+See [AGENTS.md](AGENTS.md). Do **not** commit one-off diagnostic/probe scripts, per-experiment `.sbatch` / `arms_*.txt` sweep manifests, raw benchmark/eval outputs (`results/`, `*.out`, `*.jsonl`, unreferenced `.npz` dumps), or duplicated `build_codebase_timeline.py` scripts.

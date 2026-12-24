@@ -22,7 +22,7 @@
     "timing/clariden/",
     "timing/lyra/"
   ],
-  "exclude_exact": ["docs/codebase_timeline.html"],
+  "exclude_exact": ["codebase_timeline.html", "docs/codebase_timeline.html"],
   "module_roots": ["bptt/", "bptt/tools/", ""],
   "pkg_roots": ["bptt/"],
   "milestones": [

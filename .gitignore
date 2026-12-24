@@ -5,7 +5,6 @@ results/
 .DS_Store
 __pycache__/
 videos/
-docs/codebase_timeline.html
 bptt/clariden/arms_*.txt
 bptt/clariden/g1/arms_*.txt
 timing/results/
