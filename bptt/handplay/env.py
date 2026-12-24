@@ -1,6 +1,5 @@
-"""The reduced play task on NablaEngine: a Shadow hand on a servo base picks a cube up from the table and brings it to
-a goal pose (a lift plus a rotation of a set angle about a random axis), in the style of Play2Perfect's play stage with
-one goal per episode.
+"""Core differentiable dexterous manipulation environments on NablaEngine: Shadow/Sharpa hands on a servo base or KUKA
+iiwa 14 arm for Play2Perfect object play, L-peg socket insertion, and single-arm ball throw/catch/wall tasks.
 
 HandPlay is the task definition (a nablaengine.envs Spec: reset, observation, reward, termination) and HandTask the
 engine wrapper (a nablaengine.envs Task whose action is a change of the servo targets). Both are JAX only.
@@ -284,7 +283,7 @@ class HandPlay(Spec):
     def notes(self, task):
         hand = (["Shadow hand with capsule fingertips; forearm, wrist and knuckle hubs do not collide"]
                 if self.cfg.hand == "shadow" else
-                ["Play2Perfect's left Sharpa hand, one box or capsule per link (tools/sharpa_mjcf.py)"])
+                ["Play2Perfect's left Sharpa hand, one box or capsule per link (tools/build_sharpa_assets.py)"])
         arm = ["KUKA iiwa 14, gravity compensated, " + ("links 3-7 touch the table" if self.cfg.arm_table
                else "without contacts")] if self.cfg.arm else []
         return hand + arm

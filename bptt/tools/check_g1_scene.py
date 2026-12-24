@@ -1,6 +1,6 @@
 """Checks of the G1 two-hand scene (handplay.g1) in MuJoCo C, without the engine (a login node):
 
-  python tools/g1check.py [--out out/g1check.json]
+  python tools/check_g1_scene.py [--out out/g1check.json]
 
 1. The model compiles; bodies and dofs (raw, and as the engine's converter fuses jointless bodies), actuators, pairs.
 2. The arms' home pose by inverse kinematics: both palms over the table, palm down; the residual.

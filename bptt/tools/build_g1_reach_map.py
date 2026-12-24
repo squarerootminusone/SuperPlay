@@ -1,6 +1,6 @@
 """Reach maps of the G1's two hands over the table (MuJoCo C, a login node, no engine):
 
-  python tools/g1reach.py --out out/g1reach [--n 300000]
+  python tools/build_g1_reach_map.py --out out/g1reach [--n 300000]
 
 Per arm, n random joint configurations (uniform in the joint ranges; the other arm and the fingers at home). A sample
 counts where the arm and hand clear the table and the torso (MuJoCo's collision with those shapes made to collide;
@@ -20,7 +20,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import g1check  # noqa: E402
+import check_g1_scene as g1check  # noqa: E402
 from handplay import g1, two_hand_objects as tho  # noqa: E402
 
 DIRS = np.array([(i, j, k) for i in (-1, 0, 1) for j in (-1, 0, 1) for k in (-1, 0, 1) if (i, j, k) != (0, 0, 0)], float)

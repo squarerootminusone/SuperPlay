@@ -3,7 +3,7 @@ distills three specialist actors (ball, bigbox, tool) into one shared generalist
 using NablaPO's exact ActorSpec, Muon+muP optimizer, EMA, observation normaliser, and evaluator.
 
 Usage:
-  python tools/g1distill.py \
+  python tools/distill_g1.py \
       --config configs/g1_play.toml \
       --ball RUN_OR_NPZ --bigbox RUN_OR_NPZ --tool RUN_OR_NPZ \
       --out OUT_DIR \
@@ -12,7 +12,7 @@ Usage:
 
 Outputs in OUT_DIR are NablaPO-compatible (config.resolved.toml, policy_spec.json,
 ckpt/actor_<u:06d>.npz, ckpt/full_<u:06d>.npz, eval_<proto>.json, log.jsonl, DONE),
-so the distilled generalist can be evaluated with tools/evalrun.py, audited with
+so the distilled generalist can be evaluated with tools/eval_checkpoints.py, audited with
 tools/g1toolgrip.py / g1handover.py, or fine-tuned with:
   nablapo-train --out OUT_DIR --resume latest --set ...
 """

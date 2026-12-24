@@ -1,7 +1,7 @@
 """Evaluate light checkpoints of a learner run (nablapo-train) with a protocol; results merged into
 RUN/eval_<protocol name>.json. (nablapo-eval builds an encoder-decoder actor for every task; this one asks the task.)
 
-  python tools/evalrun.py RUN --protocol configs/eval_mujoco.toml [--updates U ...]     (default: the last one)
+  python tools/eval_checkpoints.py RUN --protocol configs/eval_mujoco.toml [--updates U ...]     (default: the last one)
   [--set task.x=y ...] [--suffix NAME]   (task changes for the evaluation only, e.g. a policy trained with a soft
                                           contact scored in the default physics; results in eval_<protocol>_NAME.json)
 """

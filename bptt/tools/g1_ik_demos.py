@@ -1,6 +1,6 @@
 """The G1 two-hand tasks shown before any training, as a Physical Analysis clip folder (MuJoCo C, a login node):
 
-  python tools/g1script.py --reach out/reach_main.npz --out out/clips [--per_kind 3]
+  python tools/g1_ik_demos.py --reach out/reach_main.npz --out out/clips [--per_kind 3]
 
 Recording "attempts": per object kind, scripted grasps of pool objects with both hands and with one (the other arm
 parked out of the way): damped least squares on each arm's palm site, finger targets from open to closed
@@ -15,7 +15,7 @@ the carry to the same goal, which that arm cannot reach.
 An attempt counts (ok) when the object ends at least 3 cm above where it lay, still held (tool: within 5 cm of the
 goal).
 
-Recording "chains": per kind, goal chains of handplay.g1goals (as tools/g1goals.py draws them) replayed with the object
+Recording "chains": per kind, goal chains of handplay.g1_goals (as tools/sample_g1_goals.py draws them) replayed with the object
 moved from goal to goal (no physics), the robot at home, the table coloured by reach zone at 15 cm (blue: left hand
 only, orange: right only, green: both, grey: neither)."""
 import argparse
@@ -29,8 +29,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import _common  # noqa: E402
-import g1check  # noqa: E402
-from handplay import bimanual, g1, g1goals as gg, geom, scene, two_hand_objects as tho  # noqa: E402
+import check_g1_scene as g1check  # noqa: E402
+from handplay import bimanual, g1, g1_goals as gg, geom, scene, two_hand_objects as tho  # noqa: E402
 
 DT = 0.02
 EY, EZ = np.array([0.0, 1.0, 0.0]), np.array([0.0, 0.0, 1.0])
@@ -253,8 +253,8 @@ def plans(kind, P, k, mode, goal=None, first=None):
 def tool_start(reach, P, k, rng, tries=400):
     """(pos, R, side) for a scripted tool pick: lying roughly crosswise (axis within 25 degrees of y) where at 15 cm only one hand reaches (its own
     zone, its grip (0.35 of the handle's half length from the centre) reached by that hand palm down 2 and 6 cm above,
-    and its handle pointing back toward that hand (handplay.g1goals.handle_ok).
-    The sampler's starts (tools/g1goals.py) also take tools at the edge of the reach, where the scripted grip, whose
+    and its handle pointing back toward that hand (handplay.g1_goals.handle_ok).
+    The sampler's starts (tools/sample_g1_goals.py) also take tools at the edge of the reach, where the scripted grip, whose
     yaw is fixed by the tool's, often stops short."""
     hl = float(P["cyl_size"][k][1] if P["cyl"][k] else P["box"][k][0])
     down = np.array([[0, 0, -1.0]])
@@ -284,22 +284,6 @@ def own_zone_goal(reach, side, z=0.15):
     return own[np.argmin(np.linalg.norm(own - [0.0, sy * 0.36, z], axis=1))]
 
 
-def obj_glb(mk, ghost=False):
-    """The episode's own geoms: the object (and its ghost at the goal) from model mk."""
-    import physical_analysis as pa
-    ob = pa.Builder()
-    ob.add_body("obj")
-    b = mujoco.mj_name2id(mk, mujoco.mjtObj.mjOBJ_BODY, "obj")
-    for g in range(mk.ngeom):
-        if mk.geom_bodyid[g] != b or mk.geom_contype[g] == 0 or not np.any(mk.geom_size[g] > 0):
-            continue
-        args = (int(mk.geom_type[g]), mk.geom_size[g], mk.geom_pos[g], mk.geom_quat[g])
-        ob.add_geom(0, *args, rgba=mk.geom_rgba[g], name=mk.geom(g).name)
-        if ghost:
-            ob.add_geom(-1, *args, rgba=(0.2, 0.75, 0.35, 0.35), name=mk.geom(g).name + "_goal")
-    return ob
-
-
 def zone_tiles(reach, z=0.15):
     """Flat boxes on the table top, one per run of equal zone along y in each 2 cm row of x."""
     xs = reach.lo[0] + reach.vox * (np.arange(reach.shape[0]) + 0.5)
@@ -322,7 +306,7 @@ def zone_tiles(reach, z=0.15):
 
 
 def main():
-    import physical_analysis as pa                    # (here: tools/g1envcheck.py imports the plans without it)
+    import physical_analysis as pa                    # (here: tools/check_g1_parity.py imports the plans without it)
     from physical_analysis import sources
     ap = argparse.ArgumentParser()
     ap.add_argument("--reach", required=True)
@@ -382,7 +366,7 @@ def main():
                 meta = dict(kind=name, hands=mode, k=k, mass_kg=round(float(P["mass"][k]), 3),
                             size_cm=round(float(200 * S[k].max()), 1))
                 w = rec.writer(f"{name}_{k}_{mode}", dt=DT, kinematics=ex["kinematics"], contact_source="mujoco",
-                               meta=meta, episode_glb=obj_glb(mk, ghost=goal is not None).glb(body_ids=[ob_id]),
+                               meta=meta, episode_glb=_common.obj_glb(mk, ghost=goal is not None).glb(body_ids=[ob_id]),
                                object_body=ob_id, series=["obj_lift_cm", "left_contacts", "right_contacts"])
                 if goal is not None:
                     w.goal(goal, [1, 0, 0, 0], frame=0)
@@ -452,7 +436,7 @@ def main():
             mk = scene.p2p_model(m, P, k)
             w = recz.writer(f"{name}_chain{c}", dt=DT, kinematics=ex["kinematics"], contact_source="mujoco",
                             meta=dict(kind=name, k=k, cross_goals=int(cr.sum()), held=int(held.sum())),
-                            episode_glb=obj_glb(mk, ghost=True).glb(body_ids=[ob_id]), object_body=ob_id,
+                            episode_glb=_common.obj_glb(mk, ghost=True).glb(body_ids=[ob_id]), object_body=ob_id,
                             series=["goal", "zone", "cross"])
             q = q_home.copy()
             prev_p, prev_q = p0, geom.mat_to_quat(R0)

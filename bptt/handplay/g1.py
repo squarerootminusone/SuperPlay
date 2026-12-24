@@ -40,7 +40,7 @@ ARM = ("shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow", "wrist_roll",
 TABLE = dict(half_x=0.15, half_y=0.50, half_z=0.38)
 # pelvis 0.15 m behind the table's near edge, 3.3 cm above its top (as the standing G1 at a 0.76 m table), the locked
 # torso leaning forward 20 deg: the arms (0.45 m from shoulder to palm) then reach the whole table at goal heights
-# (tools/g1reach.py: 1-4% of the table area unreached at 0.15-0.4 m above it; without the lean 10-30%)
+# (tools/build_g1_reach_map.py: 1-4% of the table area unreached at 0.15-0.4 m above it; without the lean 10-30%)
 ROBOT_X, ROBOT_Z, LEAN = -0.30, 0.033, 0.35
 PELVIS_H = 0.793                         # the standing G1's pelvis height (g1_mjlab.xml)
 RIM, RIM_T = 0.02, 0.01                  # a 2 cm rim, 1 cm thick, round the table (no rolling friction:

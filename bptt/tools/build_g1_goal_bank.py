@@ -1,14 +1,14 @@
 """Start poses and goal chains of two-hand play on the G1, per pool object (the env reads them: task.robot=g1,
-task.g1_bank), from a reach map of tools/g1reach.py (MuJoCo C, a login node, no engine):
+task.g1_bank), from a reach map of tools/build_g1_reach_map.py (MuJoCo C, a login node, no engine):
 
-  python tools/g1bank.py --reach ../out/reach_main.npz --out handplay/data/g1_bank_v1.npz [--chains 32] [--eval 4]
+  python tools/build_g1_goal_bank.py --reach ../out/reach_main.npz --out handplay/data/g1_bank_v1.npz [--chains 32] [--eval 4]
 
 For each object of the pool (two_hand_objects.pool(), its default mix) `chains` chains. Each starts on the table by
-tools/g1goals.py's rule (balls and boxes: a pose both palms can hold; tools: one hand reaches the handle palm down and
+tools/sample_g1_goals.py's rule (balls and boxes: a pose both palms can hold; tools: one hand reaches the handle palm down and
 the handle points to it) at least --gap from every robot shape with the arms at home (handplay.g1.HOME; the object's
-own model, scene.p2p_model), then has --goals goals by handplay.g1goals.chain (tools: --p_cross of them in the other
+own model, scene.p2p_model), then has --goals goals by handplay.g1_goals.chain (tools: --p_cross of them in the other
 hand's zone) whose object clears the table top by 5 mm and the robot's fixed shapes (pelvis, torso, head:
-tools/g1bodycheck.py) by --body_gap. The last --eval chains of each object are the evaluator's
+tools/check_g1_bank_clearance.py) by --body_gap. The last --eval chains of each object are the evaluator's
 (gseed < 0), the others training's.
 
 Writes start_pos (N, J, 3), start_quat (N, J, 4), pos (N, J, G, 3), quat (N, J, G, 4) (w x y z), zone (N, J, G) and
@@ -26,9 +26,9 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import g1bodycheck as gb  # noqa: E402
-import g1check  # noqa: E402
-from handplay import g1, g1goals as gg, geom, scene, two_hand_objects as tho  # noqa: E402
+import check_g1_bank_clearance as gb  # noqa: E402
+import check_g1_scene as g1check  # noqa: E402
+from handplay import g1, g1_goals as gg, geom, scene, two_hand_objects as tho  # noqa: E402
 
 W = {}
 

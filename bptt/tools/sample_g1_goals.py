@@ -1,11 +1,11 @@
-"""Goal chains of two-hand play on the G1 (handplay.g1goals), drawn in numpy from a reach map, with statistics and a
+"""Goal chains of two-hand play on the G1 (handplay.g1_goals), drawn in numpy from a reach map, with statistics and a
 JSON of sample chains for the task page:
 
-  python tools/g1goals.py --reach out/reach_main.npz --out out/g1goals.json [--chains 200] [--p_cross 0.5]
+  python tools/sample_g1_goals.py --reach out/reach_main.npz --out out/g1goals.json [--chains 200] [--p_cross 0.5]
 
 Per object kind, `chains` objects of the pool (in turn), each from a start on the table: a pose the hands can hold
 (ball, bigbox, bar) or, for a tool, a spot where one palm reaches its handle facing down 3 cm above it, only one hand
-reaches, and the handle points back toward that hand (handplay.g1goals.handle_ok; so that the first cross-zone goal asks
+reaches, and the handle points back toward that hand (handplay.g1_goals.handle_ok; so that the first cross-zone goal asks
 for a handover). Then 50 goals: Play2Perfect's steps, and for tools with
 probability p_cross a goal in the other hand's zone."""
 import argparse
@@ -16,10 +16,10 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from handplay import g1, g1goals as gg, geom, two_hand_objects as tho  # noqa: E402
+from handplay import g1, g1_goals as gg, geom, two_hand_objects as tho  # noqa: E402
 
 
-# Backwards-compatible aliases (canonical implementations live in handplay.geom / handplay.g1goals)
+# Backwards-compatible aliases (canonical implementations live in handplay.geom / handplay.g1_goals)
 quat = geom.mat_to_quat
 yaw_R = geom.rotz
 start = gg.start
@@ -35,7 +35,7 @@ def main():
     ap.add_argument("--keep", type=int, default=6, help="sample chains per kind written to the JSON")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--zone_w", type=float, default=None,
-                    help="balls and boxes: draw weight of the one-hand zones (default handplay.g1goals.ZONE_W)")
+                    help="balls and boxes: draw weight of the one-hand zones (default handplay.g1_goals.ZONE_W)")
     a = ap.parse_args()
     reach = gg.Reach(a.reach)
     P = tho.pool()

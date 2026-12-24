@@ -17,9 +17,9 @@ echo "job $SLURM_JOB_ID $(hostname) $(date +%T) mins=$MINS run=$RUN"
 
 srun --overlap --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "source $ENVF && export DK_FP64=0 XLA_PYTHON_CLIENT_PREALLOCATE=false PYTHONUNBUFFERED=1 && cd \$HP_CODE
   echo \"=== G1 v2 SMOKE CHECK \$(date +%T) ===\"
-  (CUDA_VISIBLE_DEVICES=0 python tools/throw_smoke.py configs/g1_wall.toml   > $RUN/smoke_wall.log   2>&1; echo \"smoke g1_wall   rc=\$?\") &
+  (CUDA_VISIBLE_DEVICES=0 python tools/check_throw_smoke.py configs/g1_wall.toml   > $RUN/smoke_wall.log   2>&1; echo \"smoke g1_wall   rc=\$?\") &
   sleep 2
-  (CUDA_VISIBLE_DEVICES=1 python tools/throw_smoke.py configs/g1_juggle.toml > $RUN/smoke_juggle.log 2>&1; echo \"smoke g1_juggle rc=\$?\") &
+  (CUDA_VISIBLE_DEVICES=1 python tools/check_throw_smoke.py configs/g1_juggle.toml > $RUN/smoke_juggle.log 2>&1; echo \"smoke g1_juggle rc=\$?\") &
   wait
   cat $RUN/smoke_wall.log $RUN/smoke_juggle.log
   grep -q SMOKE_OK $RUN/smoke_wall.log && grep -q SMOKE_OK $RUN/smoke_juggle.log || { echo 'SMOKE FAILED'; exit 1; }

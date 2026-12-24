@@ -2,7 +2,7 @@
 
 Usage:
   uv run --with mujoco --with mcap --with zstandard --with /Users/paulmist/Documents/source/physical-analysis \
-    python bptt/tools/throw_pa.py --out videos/pa_clips
+    python bptt/tools/export_throw_pa_clips.py --out videos/pa_clips
 """
 import argparse
 import json

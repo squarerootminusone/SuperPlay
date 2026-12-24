@@ -1,6 +1,6 @@
 """The engine against MuJoCo C on Play2Perfect's objects (task.objects=p2p), one control step at a time.
 
-  DK_FP64=1 python tools/p2pcheck.py OUT.json [--per 4] [--steps 60] [--cyl 0|1] [--cube] [--grad 8]
+  DK_FP64=1 python tools/check_p2p_parity.py OUT.json [--per 4] [--steps 60] [--cyl 0|1] [--cube] [--grad 8]
 
 Worlds: --per objects of every pool distribution (the cube with --cube, as the floor of the comparison). Each world
 starts from the task's reset; MuJoCo C (each world on its own model copy, scene.p2p_model) drives the trajectory:

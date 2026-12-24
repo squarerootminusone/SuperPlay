@@ -1,4 +1,4 @@
-"""Goals for two-hand play on the G1: which object poses the hands can hold, from the reach maps of tools/g1reach.py, and
+"""Goals for two-hand play on the G1: which object poses the hands can hold, from the reach maps of tools/build_g1_reach_map.py, and
 Play2Perfect's goal chains drawn with that test (task.robot=g1).
 
 The reach map: per hand, per 2 cm voxel over the table, a 26-bit mask of the directions the palm can face there (bit k:
@@ -42,14 +42,14 @@ CROSS_YAW_DEG, CROSS_TILT_DEG = 50.0, 15.0
 # the G1's shoulder roll links with the default placement (handplay.g1: robot_x -0.30, robot_z 0.033, lean 0.35)
 SHOULDER = {"left": (-0.225, 0.139, 0.316), "right": (-0.225, -0.139, 0.316)}
 # goal draw weight per zone at the candidate's centre (0 neither, 1 left only, 2 right only, 3 both), for about 20% of
-# the goals on each side, with goals clear of the robot's body (tools/g1bank.py --body_gap 0.02: the shares the bank
+# the goals on each side, with goals clear of the robot's body (tools/build_g1_goal_bank.py --body_gap 0.02: the shares the bank
 # gave with the weights before, 24-26% a side, solved back to 20%; with equal weights the left side gets a few % more
 # ball goals than the right). Bank v1 (no body test) used ball (1.0, 1.9, 2.6, 1.0), bigbox (1.0, 2.5, 2.9, 1.0).
 ZONE_W = {"ball": (1.0, 1.35, 1.81, 1.0), "bigbox": (1.0, 1.52, 1.83, 1.0)}
 
 
 class Reach:
-    """The reach map of tools/g1reach.py (<out>.npz)."""
+    """The reach map of tools/build_g1_reach_map.py (<out>.npz)."""
 
     def __init__(self, path, dex=DEX):
         z = np.load(path)

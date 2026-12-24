@@ -2,8 +2,8 @@
 the same worlds the run's evaluation scores (its envs and seed, the bank's evaluation chains), the run's last light
 checkpoint (the actor the evaluations score).
 
-  python tools/g1rollouts.py rollout RUN OUT [--steps 3000] [--per_kind 8]     (needs the engine)
-  python tools/g1rollouts.py export CLIPS --run OUT ID TAB KINDS [--run ...] [--per_kind 6] [--every 2]
+  python tools/export_g1_pa_clips.py rollout RUN OUT [--steps 3000] [--per_kind 8]     (needs the engine)
+  python tools/export_g1_pa_clips.py export CLIPS --run OUT ID TAB KINDS [--run ...] [--per_kind 6] [--every 2]
                                                                               (MuJoCo C and physical_analysis only)
 
 rollout: every world for --steps control steps (episodes end as the evaluator ends them: 10 s after the last goal, at
@@ -91,7 +91,7 @@ def export(a):
     import physical_analysis as pa
     from physical_analysis import sources
     from handplay import g1
-    from g1script import obj_glb                    # (tools/ is the script's own directory)
+    obj_glb = _common.obj_glb
     idx = pa.Index(a.clips)
     for out, name, label, kinds in a.run:
         src = Path(out)

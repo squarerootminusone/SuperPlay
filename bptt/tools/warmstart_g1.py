@@ -3,10 +3,10 @@ Sharpa hand, obs_set p2p): the one-hand actor (its EMA) copied into two towers o
 hand, the right one seeing its hand mirrored through y = 0 (the G1's right Sharpa is the left one mirrored, hinge axes
 flipped as pseudovectors: the same joint values give the mirror pose).
 
-  python tools/g1warm.py --src RUN_1HAND --g1 configs/g1_play.toml [--set task.x=y ...] --check --stats CKPT_G1
-  python tools/g1warm.py --src RUN_1HAND --template TPL_RUN --out NEW_RUN
+  python tools/warmstart_g1.py --src RUN_1HAND --g1 configs/g1_play.toml [--set task.x=y ...] --check --stats CKPT_G1
+  python tools/warmstart_g1.py --src RUN_1HAND --template TPL_RUN --out NEW_RUN
 
-What each tower sees, per G1 observation entry (handplay/g1play.py obs; the one-hand list of handplay/env.py obs):
+What each tower sees, per G1 observation entry (handplay/g1_play.py obs; the one-hand list of handplay/env.py obs):
 its hand's finger joint positions, speeds and servo targets (by joint and actuator name), its palm position and
 quaternion, its fingertips and the object's keypoints relative to its palm, and the object's quaternion, the keypoints'
 offsets from the goal and the object scale (shared). Mirrored: positions (x, -y, z), quaternions (x y z w) to
@@ -70,7 +70,7 @@ def models(src_run, g1_cfg, sets):
     import mujoco
     from nablapo.config import resolve
     from handplay.task import spec_class
-    from handplay import g1play, scene
+    from handplay import g1_play as g1play, scene
     tc = resolve(Path(src_run) / "config.resolved.toml").config.task
     ms = mujoco.MjModel.from_xml_string(spec_class(tc)(tc).xml)
     gc = resolve(g1_cfg, sets).config.task

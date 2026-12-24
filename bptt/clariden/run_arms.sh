@@ -1,5 +1,5 @@
 #!/bin/bash
-# nabla_runs.sh: short timed runs of the Play2Perfect play task on NablaEngine (Sharpa hand on the KUKA arm, arm links
+# run_arms.sh: short timed runs of the Play2Perfect play task on NablaEngine (Sharpa hand on the KUKA arm, arm links
 # touching the table, 180 deg goals), one chain per GPU. Source the cluster's nabla_env.sh first; cwd = $HP_CODE.
 #   RUN   output folder; NSYS nsys binary; CONFIG config file (default configs/bptt.toml)
 #   ARMS  lines "<gpu> <name> <learner nm|ref> <changes or -> <mode nsys|timers|plain> <minutes>"
@@ -91,7 +91,7 @@ arm() {  # arm GPU NAME LEARNER CHANGES MODE MIN
 
 for sc in ${PREBUILD_SCENES:-sharpa}; do  # build the engine's CUDA library per scene once, before the parallel chains
   t0=$SECONDS; X=""; [ $sc = shadow ] && X=$SHADOW
-  CUDA_VISIBLE_DEVICES=0 python tools/smoke.py configs/bptt.toml --out $RUN/prebuild_$sc --checks geom \
+  CUDA_VISIBLE_DEVICES=0 python tools/check_handplay_smoke.py configs/bptt.toml --out $RUN/prebuild_$sc --checks geom \
     --set learner.window.remat=false $TASK $X > $RUN/prebuild_$sc.log 2>&1 < /dev/null
   echo "prebuild $sc rc=$? $((SECONDS - t0)) s"; grep -m2 -E "Traceback|Error" $RUN/prebuild_$sc.log | cut -c1-300
 done

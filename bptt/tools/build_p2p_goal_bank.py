@@ -2,7 +2,7 @@
 goals (handplay.env P2P_*), but a goal is kept only if at least NEED of GR grasps reach it. The grasps are palm poses
 relative to the tool at the moment policies reached goals in recorded rollouts (tools/record.py); a grasp reaches when
 inverse kinematics inside the joint limits (2 starts) brings the tool within 1 cm and 6 deg with the palm 3 cm above the
-table. Contacts are not checked.   python tools/goalbank.py OUT.npz REC [REC ...] [--chains 4608]"""
+table. Contacts are not checked.   python tools/build_p2p_goal_bank.py OUT.npz REC [REC ...] [--chains 4608]"""
 import argparse, json, math, sys
 from pathlib import Path
 import numpy as np

@@ -1,6 +1,6 @@
 """Engine checks of two-hand play on the G1 (task.robot=g1), on one GPU:
 
-  DK_FP64=1 python tools/g1envcheck.py configs/g1_play.toml OUT.json --reach ../out/reach_main.npz [--set ...]
+  DK_FP64=1 python tools/check_g1_parity.py configs/g1_play.toml OUT.json --reach ../out/reach_main.npz [--set ...]
             [--per_kind 2] [--grad 8]
 
 One JSON line per check on stdout, all of them in OUT.json:
@@ -8,7 +8,7 @@ build    the scene as the engine sees it: bodies (raw and fused), dofs, actuator
          actor input and action sizes; the bank (objects, chains, start gaps); the start palms' IK error
 rollout  (float32: the env's own reset and step are float32) 64 worlds, 50 control steps of random actions: finite
          states and rewards, the reward terms, fingertip contacts
-parity   MuJoCo C (each object on its own model copy, scene.p2p_model) drives tools/g1script.py's scripted two-hand
+parity   MuJoCo C (each object on its own model copy, scene.p2p_model) drives tools/g1_ik_demos.py's scripted two-hand
          attempts for --per_kind objects of each kind (balls and boxes squeezed between the palms and lifted, tools
          handed over). From every control step's state both simulators take one control step with the same servo
          targets (zero warm start, --iters solver iterations; MuJoCo at tolerance 1e-12). Differences of the object's
@@ -73,9 +73,9 @@ def main():
     import jax.numpy as jnp
     import mujoco
     from nablapo.config import resolve
-    import g1check
-    import g1script as gs
-    from handplay import g1, g1goals as gg, geom, scene, two_hand_objects as tho
+    import check_g1_scene as g1check
+    import g1_ik_demos as gs
+    from handplay import g1, g1_goals as gg, geom, scene, two_hand_objects as tho
     from handplay.task import HandplayTask
 
     rows = []

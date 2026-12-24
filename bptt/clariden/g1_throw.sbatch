@@ -31,13 +31,13 @@ fi
 
 srun --overlap --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "source $ENVF && export DK_FP64=0 XLA_PYTHON_CLIENT_PREALLOCATE=false PYTHONUNBUFFERED=1 && cd \$HP_CODE
   echo \"=== G1 SMOKE CHECK (4 scenes) \$(date +%T) ===\"
-  (CUDA_VISIBLE_DEVICES=0 python tools/throw_smoke.py configs/g1_catch.toml  > $RUN/smoke_catch.log  2>&1; echo \"smoke g1_catch  rc=\$?\") &
+  (CUDA_VISIBLE_DEVICES=0 python tools/check_throw_smoke.py configs/g1_catch.toml  > $RUN/smoke_catch.log  2>&1; echo \"smoke g1_catch  rc=\$?\") &
   sleep 2
-  (CUDA_VISIBLE_DEVICES=1 python tools/throw_smoke.py configs/g1_toss.toml   > $RUN/smoke_toss.log   2>&1; echo \"smoke g1_toss   rc=\$?\") &
+  (CUDA_VISIBLE_DEVICES=1 python tools/check_throw_smoke.py configs/g1_toss.toml   > $RUN/smoke_toss.log   2>&1; echo \"smoke g1_toss   rc=\$?\") &
   sleep 2
-  (CUDA_VISIBLE_DEVICES=2 python tools/throw_smoke.py configs/g1_juggle.toml > $RUN/smoke_juggle.log 2>&1; echo \"smoke g1_juggle rc=\$?\") &
+  (CUDA_VISIBLE_DEVICES=2 python tools/check_throw_smoke.py configs/g1_juggle.toml > $RUN/smoke_juggle.log 2>&1; echo \"smoke g1_juggle rc=\$?\") &
   sleep 2
-  (CUDA_VISIBLE_DEVICES=3 python tools/throw_smoke.py configs/g1_wall.toml   > $RUN/smoke_wall.log   2>&1; echo \"smoke g1_wall   rc=\$?\") &
+  (CUDA_VISIBLE_DEVICES=3 python tools/check_throw_smoke.py configs/g1_wall.toml   > $RUN/smoke_wall.log   2>&1; echo \"smoke g1_wall   rc=\$?\") &
   wait
   cat $RUN/smoke_catch.log $RUN/smoke_toss.log $RUN/smoke_juggle.log $RUN/smoke_wall.log
   for s in catch toss juggle wall; do

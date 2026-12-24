@@ -21,9 +21,8 @@ Dexterous tool play and assembly with a Sharpa hand on a KUKA arm, built on
 
 ## Layout
 
-- `bptt/`: the environment and tasks (`handplay/`), configs (`configs/`), reusable CLIs/checks (`tools/`), and active Clariden launcher templates (`clariden/`).
-- `timing/nabla_runs.sh`: shared multi-GPU arm runner sourced by Clariden sbatch templates.
-- `tools/`, `codebase_timeline.html`, `docs/timeline.json`, `notes/`, `figures/`.
+- `bptt/`: the environment and tasks (`handplay/`), configs (`configs/`), reusable builders/checks/renderers (`tools/`), and active Clariden launcher templates (`clariden/`, including `run_arms.sh`).
+- `codebase_timeline.html`, `docs/timeline.json`, `notes/`, `figures/`.
 
 ## Contributing / Agent Hygiene
 

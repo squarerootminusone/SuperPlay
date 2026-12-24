@@ -1,10 +1,10 @@
-# Two-hand play on the G1 (task.robot=g1, handplay/g1play.py): the P2P default without Play2Perfect's realism settings
+# Two-hand play on the G1 (task.robot=g1, handplay/g1_play.py): the P2P default without Play2Perfect's realism settings
 # (p2p_tools_clean.toml) on the Unitree G1's upper body with a Sharpa hand on each wrist, pelvis fixed and waist locked,
 # at a 0.3 x 1 m table, with objects that need both hands (balls of 18-24 cm, boxes of 20-26 cm) and Play2Perfect's tools,
 # whose goals ask for handovers between the hands. Only the keys the robot needs change; the reward has no term for using
 # both hands.
-# Starts and goal chains come from the bank of tools/g1bank.py (handplay/data/g1_bank_v2.npz, made on Clariden from the
-# reach map out/reach_main.npz of tools/g1reach.py; not in git: 20 MB). v2 (20 Dec) keeps every goal 2 cm clear of the
+# Starts and goal chains come from the bank of tools/build_g1_goal_bank.py (handplay/data/g1_bank_v2.npz, made on Clariden from the
+# reach map out/reach_main.npz of tools/build_g1_reach_map.py; not in git: 20 MB). v2 (20 Dec) keeps every goal 2 cm clear of the
 # robot's pelvis, torso and head; v1 (round 1) put 9% of the ball goals and 15% of the box goals inside them.
 base = "p2p_tools_clean.toml"
 

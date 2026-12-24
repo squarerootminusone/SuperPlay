@@ -12,7 +12,7 @@ import numpy as np
 
 from . import bimanual, g1, geom, scene
 from .env import F32, HandPlay, KP, mv, norm
-from .g1play import layout
+from .g1_play import layout
 
 G1_BALL_GOALS = ("catch", "toss", "wall", "juggle")
 

@@ -63,9 +63,10 @@
     ["g1-reach-far",   "a465c29"],
     ["handplay-fixes", "3670487"],
     ["prune-diag",     "400fadd"],
-    ["prune-g1-probes","4ac7622"]
+    ["prune-g1-probes","4ac7622"],
+    ["prune-bloat",    "4fefa18"]
   ],
-  "auto_since": "4ac7622",
+  "auto_since": "4fefa18",
   "auto_paths": [
     "bptt/handplay/",
     "bptt/tools/",
@@ -86,10 +87,10 @@
     {"key": "ops_cluster",   "label": "cluster ops",    "color": "#ec4899", "angle": -2.75, "dist": 275}
   ],
   "subsystem_rules": [
-    {"prefix": "bptt/handplay/", "names": ["g1.py", "g1play.py", "g1throw.py", "g1goals.py", "bimanual.py", "two_hand_objects.py"], "sub": "handplay_g1"},
+    {"prefix": "bptt/handplay/", "names": ["g1.py", "g1play.py", "g1_play.py", "g1throw.py", "g1_throw.py", "g1goals.py", "g1_goals.py", "bimanual.py", "two_hand_objects.py"], "sub": "handplay_g1"},
     {"prefix": "bptt/handplay/", "sub": "handplay_core"},
     {"prefix": "bptt/configs/",  "sub": "configs"},
-    {"prefix": "bptt/tools/", "names": ["_common.py", "goalbank.py"], "name_prefixes": ["g1"], "name_contains": ["throw", "render"], "sub": "tools_g1"},
+    {"prefix": "bptt/tools/", "names": ["_common.py", "goalbank.py", "build_p2p_goal_bank.py"], "name_prefixes": ["g1", "render_", "export_", "warmstart_", "distill_"], "name_contains": ["_g1_", "throw", "render"], "sub": "tools_g1"},
     {"prefixes": ["bptt/tools/", "tools/"], "sub": "tools_diag"},
     {"prefix": "damping/", "sub": "damping"},
     {"prefix": "timing/",  "sub": "timing"},
@@ -106,7 +107,7 @@
     {"v": "recent", "label": "Last 24h",         "hours": 24}
   ],
   "default_range": "all",
-  "base_choices": ["shadow-bptt", "p2p-objects", "g1-scene", "merge-throw", "dedup+stdlib", "prune-diag"],
+  "base_choices": ["shadow-bptt", "p2p-objects", "g1-scene", "merge-throw", "dedup+stdlib", "prune-diag", "prune-bloat"],
   "hud_metric": {
     "kind": "targets",
     "targets": ["bptt/handplay/geom.py", "bptt/tools/_common.py"],
@@ -119,9 +120,9 @@
     "bptt": "Differentiable BPTT RL training package on NablaEngine + NablaPO.",
     "bptt/handplay": "Core simulation, reward, scene composition, evaluators, and robot specs (Shadow, Sharpa, iiwa 14, Unitree G1).",
     "bptt/configs": "TOML training configs and evaluation protocols (P2P tools, L-peg socket, G1 play, throw/catch/juggle/wall).",
-    "bptt/tools": "Rollout/clip renderers, goal-bank generators, MuJoCo parity & gradient checks, and shared CLI helpers.",
-    "tools": "Top-level Isaac Lab / TensorBoard comparison and clip extraction scripts.",
+    "bptt/tools": "Reusable builders (build_*), parity/smoke checks (check_*), renderers (render_*), PhysicalAnalysis exporters (export_*), and training helpers.",
+    "tools": "Historical top-level scripts (pruned).",
     "damping": "Historical arm damping ratio and action-delay study (pruned).",
-    "timing": "Launcher helper (nabla_runs.sh) and historical throughput benchmarks (pruned)."
+    "timing": "Historical throughput benchmarks (pruned; arm runner moved to bptt/clariden/run_arms.sh)."
   }
 }

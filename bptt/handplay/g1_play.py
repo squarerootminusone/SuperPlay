@@ -4,8 +4,8 @@ waist locked, 14 arm joints, 2 x 22 finger joints) at a 0.3 x 1 m table, with th
 balls, big boxes, Play2Perfect's tools).
 
 What differs from the one-hand task:
-- starts and goals come from a bank made offline per pool object (tools/g1bank.py, task.g1_bank): a start on the table
-  the hands can grip from (2-3 cm clear of them at home), then 50 goals the hands can hold (handplay.g1goals: reach
+- starts and goals come from a bank made offline per pool object (tools/build_g1_goal_bank.py, task.g1_bank): a start on the table
+  the hands can grip from (2-3 cm clear of them at home), then 50 goals the hands can hold (handplay.g1_goals: reach
   maps, ball and box goals between the two palms, tools held by the handle pointing back to the hand, cross-zone goals
   that force a handover), each clearing the table. A world's chain is picked by its seed (training: the first
   J - n_eval chains of its object; the evaluator: the last n_eval);

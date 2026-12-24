@@ -2,7 +2,7 @@
 as MJCF for the engine: handplay/assets/sharpa_left_hand.xml, plus its visual meshes and the arm's in
 handplay/assets/sharpa/ (drawing only).
 
-  python tools/sharpa_mjcf.py URDF_DIR [--out handplay/assets]
+  python tools/build_sharpa_assets.py URDF_DIR [--out handplay/assets]
 
 What changes against the URDF:
 - the hand only (from left_hand_C_MC down); fixed links (elastomer pads, fingertip frames) are fused into their

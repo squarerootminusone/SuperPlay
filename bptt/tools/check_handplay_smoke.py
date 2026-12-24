@@ -1,6 +1,6 @@
 """Checks of the handplay task before any training. Prints one JSON line per check and writes them to --out.
 
-  python tools/smoke.py configs/bptt.toml --out DIR [--checks geom,mujoco,speed,script,grad] [--set task.x=v ...]
+  python tools/check_handplay_smoke.py configs/bptt.toml --out DIR [--checks geom,mujoco,speed,script,grad] [--set task.x=v ...]
 
 geom    the scene at reset: palm direction, heights, contacts
 mujoco  the engine against MuJoCo C on the same model: random actions from the same starts, state differences

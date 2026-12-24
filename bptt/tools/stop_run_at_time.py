@@ -1,6 +1,6 @@
 """End running trainings at the full checkpoint nearest a training time, for runs whose budget was set too long.
 
-    /usr/bin/python3 tools/stopat.py RUN_ROOT SECONDS JOB:NAME [JOB:NAME ...] [--dry]
+    /usr/bin/python3 tools/stop_run_at_time.py RUN_ROOT SECONDS JOB:NAME [JOB:NAME ...] [--dry]
 
 The trainer has no way to shorten run.hours once started and writes its light checkpoint (what tools/record.py
 reads) only at the end. One call checks every arm once and is safe to repeat: for an arm whose newest full checkpoint

@@ -1,10 +1,10 @@
 """Roll out and render MuJoCo EGL clips of a G1 two-hand play policy (any light checkpoint).
 
 Stage 1 (GPU, physics rollout under ChainEvaluator protocol):
-  python tools/g1_render_clips.py rollout RUN OUT [--ckpt actor_010250.npz] [--steps 1500] [--per-kind 3]
+  python tools/render_g1_play.py rollout RUN OUT [--ckpt actor_010250.npz] [--steps 1500] [--per-kind 3]
 
 Stage 2 (GPU EGL, renders raw gzipped RGB24 frames + PNG contact sheets, zero PIL/imageio dependency):
-  MUJOCO_GL=egl python tools/g1_render_clips.py render OUT [--size 480 640] [--every 2] [--max-sec 20]
+  MUJOCO_GL=egl python tools/render_g1_play.py render OUT [--size 480 640] [--every 2] [--max-sec 20]
 """
 import argparse
 import gzip

@@ -9,7 +9,7 @@ geoms (box handle, capsule handle, box head) hold every kind:
   so it is held between the
   palms. Not heavier: a palm squeezes through the G1's wrist (5 N m in pitch and yaw, about half of it taken by holding
   the 1.3 kg Sharpa hand), about 25 N at the palm, which caps a two-palm lift near 2.5 kg at the palm's friction 0.5
-  (tools/g1script.py: 1-3 kg boxes rose 2-5 cm and slipped).
+  (tools/g1_ik_demos.py: 1-3 kg boxes rose 2-5 cm and slipped).
 - bar: a beam 50-80 cm long and 5-7 cm square, 1.2-2.5 kg. Each hand can wrap one end; held by one hand at its middle
   its weight alone puts the wrist near its 5 N m limit, and any tilt away from level beyond it. (A flat plank was
   tried first: lying on the table nothing gets under it, and squeezing its ends asks the palms to reach the table top
@@ -76,7 +76,7 @@ def tools(n, per_type=100):
     return recs
 
 
-# no bars by default: no scripted grip lifted one (tools/g1script.py; lying on the table a 5-7 cm beam leaves the
+# no bars by default: no scripted grip lifted one (tools/g1_ik_demos.py; lying on the table a 5-7 cm beam leaves the
 # fingers no room to wrap it, and the palms do not reach low enough at its ends to squeeze it lengthwise)
 DEFAULT_COUNTS = dict(ball=150, bigbox=150, bar=0, tool=150)
 

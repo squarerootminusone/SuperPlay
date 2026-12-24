@@ -17,7 +17,7 @@ import numpy as np
 from . import geom
 
 HAND_XML = Path(__file__).parent / "assets" / "shadow_right_hand.xml"
-# Play2Perfect's left Sharpa hand, converted by tools/sharpa_mjcf.py (primitive collision shapes, its servo gains);
+# Play2Perfect's left Sharpa hand, converted by tools/build_sharpa_assets.py (primitive collision shapes, its servo gains);
 # sharpa/ also holds the visual meshes of the hand and of the arm (drawing only, visual=True)
 SHARPA_XML = Path(__file__).parent / "assets" / "sharpa_left_hand.xml"
 SHARPA_META = Path(__file__).parent / "assets" / "sharpa_left_hand.json"
@@ -584,7 +584,7 @@ SELF_PAIR_ATTR = dict(condim="1", solref="0.005 1", solimp="0.5 0.99 0.0001", ma
 
 def sharpa_enclosing():
     """The shapes that enclose each Sharpa link's visual meshes: the <body>_e geoms of sharpa_left_hand.xml (class
-    sharpa_enclose, fitted by tools/sharpa_mjcf.py), {body: dict(type, size, pos and quat | fromto)} in the body frame."""
+    sharpa_enclose, fitted by tools/build_sharpa_assets.py), {body: dict(type, size, pos and quat | fromto)} in the body frame."""
     import xml.etree.ElementTree as ET
     out = {}
     for b in ET.parse(SHARPA_XML).getroot().iter("body"):
@@ -615,7 +615,7 @@ def sharpa_self_pairs(mode):
         s_ = lambda b: f"{b}_s"
         out = [(s_(L(f1, a)), s_(L(f2, b))) for f1, f2 in (("index", "middle"), ("middle", "ring"), ("ring", "pinky"))
                for a in PH for b in PH if (a, b) != ("PP", "PP")]
-        # the pairs that sit within a millimetre or two in the open hand, by trimmed shapes (sharpa_mjcf.py): the
+        # the pairs that sit within a millimetre or two in the open hand, by trimmed shapes (build_sharpa_assets.py): the
         # proximal phalanges side by side, the palm against the pinky's knuckle, the pinky's metacarpal against the
         # ring's knuckle
         out += [(L("index", "PP") + "_p", L("middle", "PP") + "_p"), (L("middle", "PP") + "_p", L("ring", "PP") + "_p"),

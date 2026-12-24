@@ -170,6 +170,23 @@ def write_png(path, rgb):
         iio.imwrite(path, arr)
 
 
+def obj_glb(mk, ghost=False):
+    """Build a PhysicalAnalysis Builder for an episode's object body (plus optional goal ghost) from model `mk`."""
+    import mujoco
+    import physical_analysis as pa
+    ob = pa.Builder()
+    ob.add_body("obj")
+    b = mujoco.mj_name2id(mk, mujoco.mjtObj.mjOBJ_BODY, "obj")
+    for g in range(mk.ngeom):
+        if mk.geom_bodyid[g] != b or mk.geom_contype[g] == 0 or not np.any(mk.geom_size[g] > 0):
+            continue
+        args = (int(mk.geom_type[g]), mk.geom_size[g], mk.geom_pos[g], mk.geom_quat[g])
+        ob.add_geom(0, *args, rgba=mk.geom_rgba[g], name=mk.geom(g).name)
+        if ghost:
+            ob.add_geom(-1, *args, rgba=(0.2, 0.75, 0.35, 0.35), name=mk.geom(g).name + "_goal")
+    return ob
+
+
 def tip_contacts(tk, con):
     """Fingertip contact mask (B, K) — thin wrapper delegating to HandTask.tip_contacts."""
     return tk.tip_contacts(con)

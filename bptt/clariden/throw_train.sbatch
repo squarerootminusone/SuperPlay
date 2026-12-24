@@ -16,9 +16,9 @@ echo "job $SLURM_JOB_ID $(hostname) $(date +%T) mins=$MINS run=$RUN code=$(cat $
 
 srun --overlap --nodes=1 --ntasks=1 --cpu-bind=none $UE bash -c "source $ENVF && export DK_FP64=0 XLA_PYTHON_CLIENT_PREALLOCATE=false PYTHONUNBUFFERED=1 && cd \$HP_CODE
   echo \"=== SMOKE CHECK \$(date +%T) ===\"
-  (CUDA_VISIBLE_DEVICES=0 python tools/throw_smoke.py configs/p2p_toss.toml > $RUN/smoke_toss.log 2>&1; echo \"smoke toss rc=\$?\") &
+  (CUDA_VISIBLE_DEVICES=0 python tools/check_throw_smoke.py configs/p2p_toss.toml > $RUN/smoke_toss.log 2>&1; echo \"smoke toss rc=\$?\") &
   sleep 2
-  (CUDA_VISIBLE_DEVICES=1 python tools/throw_smoke.py configs/p2p_wall.toml > $RUN/smoke_wall.log 2>&1; echo \"smoke wall rc=\$?\") &
+  (CUDA_VISIBLE_DEVICES=1 python tools/check_throw_smoke.py configs/p2p_wall.toml > $RUN/smoke_wall.log 2>&1; echo \"smoke wall rc=\$?\") &
   wait
   cat $RUN/smoke_toss.log $RUN/smoke_wall.log
   grep -q SMOKE_OK $RUN/smoke_toss.log && grep -q SMOKE_OK $RUN/smoke_wall.log || { echo 'SMOKE FAILED'; exit 1; }

@@ -1,9 +1,9 @@
-"""How far each start and goal of a G1 goal bank (tools/g1bank.py) keeps its object from the robot's fixed shapes:
+"""How far each start and goal of a G1 goal bank (tools/build_g1_goal_bank.py) keeps its object from the robot's fixed shapes:
 the geoms welded to the world that belong to the robot (pelvis, torso, head; the waist is locked), not the table, the
 floor or the arms. MuJoCo C (mj_geomDistance over every robot geom and object geom pair whose bounding spheres come
 within --near), a login node, no engine:
 
-  python tools/g1bodycheck.py handplay/data/g1_bank_v1.npz OUT.npz [--near 0.05] [--workers 8]
+  python tools/check_g1_bank_clearance.py handplay/data/g1_bank_v1.npz OUT.npz [--near 0.05] [--workers 8]
 
 Writes OUT.npz: goal_d (N, J, G) and start_d (N, J), the least signed distance (m, negative: inside; --near where no
 pair came that close), and goal_geom / start_geom, the robot geom it was to (-1 none). Prints per object kind the share
@@ -21,7 +21,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-import g1check  # noqa: E402
+import check_g1_scene as g1check  # noqa: E402
 from handplay import g1, scene, two_hand_objects as tho  # noqa: E402
 
 W = {}

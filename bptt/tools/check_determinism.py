@@ -1,8 +1,8 @@
 """Bitwise check of an engine build or switch on the task: a fixed forward rollout and the exact gradient of a window's
 return, saved for comparison with another build or switch (same config, same GPU type).
 
-  python tools/bitcheck.py CONFIG --out A.npz [--n 1024 --warm 150 --horizon 16] [--set task.x=v ...]
-  python tools/bitcheck.py --compare A.npz B.npz
+  python tools/check_determinism.py CONFIG --out A.npz [--n 1024 --warm 150 --horizon 16] [--set task.x=v ...]
+  python tools/check_determinism.py --compare A.npz B.npz
 
 The run: reset n worlds (fixed key), `warm` control steps with fixed random actions (forward only: k_pre, k_post), then
 the gradient of the summed reward (plus a fixed weighting of the policy's observations) of `horizon` more steps with respect to their actions (forward and k_adjoint). Saved:

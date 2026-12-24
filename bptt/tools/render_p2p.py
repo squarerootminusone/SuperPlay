@@ -1,10 +1,10 @@
 """Videos of a trained policy in the training simulator. Two stages, so that the renderer's GL backend can be chosen
 per process (MUJOCO_GL is read when mujoco is imported):
 
-  python tools/render.py rollout RUN OUT [--episodes 5] [--envs 64] [--seed 1]     episodes of RUN's last policy
+  python tools/render_p2p.py rollout RUN OUT [--episodes 5] [--envs 64] [--seed 1]     episodes of RUN's last policy
       [--fail K]  keep the first EPISODES successes and the first K failures instead of the first EPISODES episodes
       [--set task.x=y ...]  task changes for the rollout only (e.g. a soft-trained policy in the default physics)
-  MUJOCO_GL=egl python tools/render.py render OUT [--size 480 640] [--view AZIMUTH ELEVATION DISTANCE]
+  MUJOCO_GL=egl python tools/render_p2p.py render OUT [--size 480 640] [--view AZIMUTH ELEVATION DISTANCE]
 
 rollout writes OUT/rollout.npz (joint positions per control step, goals, outcomes) and OUT/model.mjb; render draws
 them with MuJoCo: the goal pose as a translucent cube (white, green once the success counter is set) and the four

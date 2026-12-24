@@ -40,8 +40,8 @@ class HandplayConfig(BenchConfig):
     size_obs: bool = opt(True, "with sizes: the policy and the critic see the box's half extents", bitwise=True)
     robot: str = opt("", "g1: the Unitree G1's upper body with a Sharpa hand on each wrist (pelvis fixed, waist locked) at "
                      "a 0.3 x 1 m table, with two-hand objects (balls, big boxes, tools) and goal chains that need both "
-                     "hands (handplay.g1play; '': the arm task.arm and one hand)", choices=("", "g1"), bitwise=True)
-    g1_bank: str = opt("g1_bank_v1.npz", "robot=g1: the start poses and goal chains per pool object (tools/g1bank.py), "
+                     "hands (handplay.g1_play; '': the arm task.arm and one hand)", choices=("", "g1"), bitwise=True)
+    g1_bank: str = opt("g1_bank_v1.npz", "robot=g1: the start poses and goal chains per pool object (tools/build_g1_goal_bank.py), "
                        "a file in handplay/data", bitwise=True)
     g1_kinds: str = opt("ball,bigbox,tool", "robot=g1: the object kinds in play (two_hand_objects.KINDS; the bank's "
                         "objects of other kinds are left out)", bitwise=True)
@@ -205,7 +205,7 @@ class HandplayConfig(BenchConfig):
     self_margin: float = opt(0.0, "Sharpa: contact margin of the self_pairs, m (the shapes are held about this far apart)",
                              min=0.0, bitwise=True)
     hand_shapes: str = opt("fit", "Sharpa: the hand's contact shapes with object and table. fit: a box or capsule fitted to each "
-                           "link's collision mesh (tools/sharpa_mjcf.py; the visual mesh sticks out by up to 4 mm). enclose: "
+                           "link's collision mesh (tools/build_sharpa_assets.py; the visual mesh sticks out by up to 4 mm). enclose: "
                            "shapes that enclose each link's visual mesh (<body>_e in sharpa_left_hand.xml)", choices=("fit", "enclose"),
                            bitwise=True)
     nativeccd: bool = opt(False, "MuJoCo's native CCD on in the scene (box-box by GJK/EPA); off: box-box by the "
@@ -228,7 +228,7 @@ class HandplayConfig(BenchConfig):
     timestep: float = opt(0.002, "physics substep, s; control_dt must be a whole multiple of it", min=1e-5,
                           bitwise=True)
     play_timestep: float = opt(0.0, "physics substep while the policy plays rather than trains: evaluations run on their own "
-                               "(nablapo's eval runner, tools/evalrun.py), recordings and the play tools (tools/record.py, "
+                               "(nablapo's eval runner, tools/eval_checkpoints.py), recordings and the play tools (tools/record.py, "
                                "dropforce.py, rattle.py) build their environment with it; the evaluation inside training "
                                "stays at task.timestep (the engine holds one model per process); 0: task.timestep. A step shorter than the "
                                "training one steadies held tools (fewer contacts switching per substep, no step-to-step "
@@ -325,7 +325,7 @@ class HandplayConfig(BenchConfig):
     p2p_cur_goals: float = opt(3.0, "goals=p2p: goals per finished episode that tighten the tolerance", bitwise=True)
     p2p_cur_s: float = opt(50.0, "goals=p2p: simulated seconds between tightenings at most (P2P: 3000 frames of "
                            "16.7 ms)", bitwise=True)
-    p2p_goal_bank: str = opt("", "goals=p2p: goal chains from this file of handplay/data (tools/goalbank.py), each goal "
+    p2p_goal_bank: str = opt("", "goals=p2p: goal chains from this file of handplay/data (tools/build_p2p_goal_bank.py), each goal "
                              "within the arm's reach with several grasps, in place of random draws; its last 512 chains "
                              "are only used by the evaluator (empty: random draws, as Play2Perfect)", bitwise=True)
     p2p_goal_clear: float = opt(-1.0, "goals=p2p: goals are raised until the object at the goal clears the table by this "
@@ -995,9 +995,9 @@ def spec_class(cfg):
     if cfg.robot == "g1":
         from .env import BALL_GOALS
         if cfg.goals in BALL_GOALS:
-            from .g1throw import G1Throw
+            from .g1_throw import G1Throw
             return G1Throw
-        from .g1play import G1Play
+        from .g1_play import G1Play
         return G1Play
     from .env import HandPlay
     return HandPlay

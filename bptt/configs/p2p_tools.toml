@@ -40,7 +40,7 @@
 # To try sometime (19 Dec, Paul): window 48 (learner.window.horizon; 32 stays for now). 1 h on Clariden, 2 seeds: 48 ties 32
 # by training time (21.4/21.0 against 21.7) and learns more per update (same score with 71% of the updates, fewer stalls),
 # 64 falls behind (19.7/18.0); worth a longer run, where 48's per-update gain may pay off.
-# bptt.toml plus timing/nabla_runs.sh's settings. Before: delta, 0.02, menagerie, 0, 0, positive, 1.0.
+# bptt.toml plus bptt/clariden/run_arms.sh's settings. Before: delta, 0.02, menagerie, 0, 0, positive, 1.0.
 techniques = []
 # Since 18 Dec the hand does not pass through itself: 93 frictionless hand-hand pairs (task.self_pairs=env: shapes that
 # enclose each link's visible mesh for the thumb and palm, slab boxes for side-by-side fingers, trimmed shapes for the
