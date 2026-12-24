@@ -825,7 +825,16 @@ class HandPlay(BallPlayMixin, Spec):
             tol = jnp.where(pinned, a["tol"], tol_ep)
         else:
             known = a["tol"] > 0
-            tol = jnp.where(jnp.any(known), jnp.min(jnp.where(known, a["tol"], 1.0)), cfg.p2p_tol0)
+            try:
+                jax.lax.axis_index("dp")
+                in_dp = True
+            except NameError:
+                in_dp = False
+            if in_dp:
+                k_any = jax.lax.pmax(jnp.any(known).astype(jnp.int32), "dp") > 0
+                tol = jnp.where(k_any, jax.lax.pmin(jnp.min(jnp.where(known, a["tol"], 1.0)), "dp"), cfg.p2p_tol0)
+            else:
+                tol = jnp.where(jnp.any(known), jnp.min(jnp.where(known, a["tol"], 1.0)), cfg.p2p_tol0)
         near = a["near"] + self._near_goal(dmax, rot, tol).astype(F32)
         hit = near >= cfg.hold_steps
         goals = a["goals"] + hit
