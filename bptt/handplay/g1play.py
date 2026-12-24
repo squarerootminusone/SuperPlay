@@ -23,8 +23,8 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from . import bimanual, g1, scene, two_hand_objects as tho
-from .env import F32, HandPlay, KP_P2P, mat2quat, mv, norm, quat_mat
+from . import bimanual, g1, geom, scene, two_hand_objects as tho
+from .env import F32, HandPlay, KP_P2P, mv, norm, quat_mat
 
 DATA = Path(__file__).resolve().parent / "data"
 PARK = (-0.30, -0.30, 0.10)      # g1_hands=left: the right palm behind the table's near edge (x -0.15), clear of the rim
@@ -38,14 +38,7 @@ def layout(m):
     jid = lambda n: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n)
     bid = lambda n: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, n)
     names = [mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_ACTUATOR, i) for i in range(m.nu)]
-    read = np.zeros((m.nu, m.nq), np.float32)
-    for i in range(m.nu):
-        if int(m.actuator_trntype[i]) == int(mujoco.mjtTrn.mjTRN_TENDON):
-            t = int(m.actuator_trnid[i, 0])
-            for w in range(m.tendon_adr[t], m.tendon_adr[t] + m.tendon_num[t]):
-                read[i, m.jnt_qposadr[m.wrap_objid[w]]] = m.wrap_prm[w]
-        else:
-            read[i, m.jnt_qposadr[m.actuator_trnid[i, 0]]] = 1.0
+    read = geom.act_read_matrix(m)
     oj = jid("obj")
     robot = [j for j in range(m.njnt) if j != oj]
     arm_j = [n for s in g1.SIDES for n in g1.arm_joints(s)]
@@ -71,11 +64,11 @@ class G1Play(HandPlay):
         self.cfg = cfg
         self._check(cfg)
         self.control_dt, self.time_limit = float(cfg.control_dt), float(cfg.episode_s)
-        self.max_reward = float(cfg.w_reach + cfg.w_lift + cfg.w_goal + cfg.w_bonus)
+        self.max_reward = float(cfg.w_reach + cfg.w_lift + cfg.w_goal + cfg.w_bonus + cfg.w_goal_wide)
         self.sizes, self.lpeg, self._kd, self._c = None, None, None, None
         z = np.load(DATA / cfg.g1_bank)
         st = json.loads(str(z["settings"]))
-        P = tho.pool(st["counts"], st["pool_seed"])
+        P = tho.pool(st["counts"], st["pool_seed"], box_half=st.get("box_half"), box_mass=st.get("box_mass"))
         assert len(P["mass"]) == len(z["mass"]) and np.allclose(P["mass"], z["mass"]), \
             f"{cfg.g1_bank}: made for another pool than two_hand_objects.pool()"
         kinds = [k for k in cfg.g1_kinds.replace(" ", "").split(",") if k]
@@ -91,9 +84,8 @@ class G1Play(HandPlay):
         self.n_train = int(z["pos"].shape[1]) - self.n_eval
         # the bank on the device in float16 (positions to 0.25 mm, rotations to 0.06 deg): half the program's constants
         self.goal_bank = {k: z[k][keep].astype(np.float16) for k in ("start_pos", "start_quat", "pos", "quat")}
-        zone = z["zone"][keep].astype(int)
-        prev = np.concatenate([z["start_zone"][keep][..., None].astype(int), zone[..., :-1]], -1)
-        hand = ((prev == 1) & (zone == 2)) | ((prev == 2) & (zone == 1))   # goals that pass the object between hands
+        self.goal_bank["zone"] = z["zone"][keep].astype(np.int8)
+        hand = geom.count_handovers(z["start_zone"][keep], z["zone"][keep])
         self.hand_cum = np.concatenate([np.zeros(hand.shape[:2] + (1,), int), np.cumsum(hand, -1)], -1)
         self.bank_info = dict(file=cfg.g1_bank, objects=int(len(keep)), chains=int(z["pos"].shape[1]),
                               n_eval=self.n_eval, goals=int(z["pos"].shape[2]))
@@ -138,26 +130,17 @@ class G1Play(HandPlay):
             hand = scene.set_tip_pad(hand, [float(x) for x in c.tip_pad.replace(";", ",").split(",")])
         solimp = c.obj_solimp + (";" + c.obj_solref if c.obj_solref or c.obj_solmix else "") + (
             f";{c.obj_solmix:g}" if c.obj_solmix else "")
-        xml = g1.build(scene.p2p_body(self.p2p_b, mu, solimp), hand, mu=mu, cross="tips", rim=c.g1_rim)
+        tbl = dict(g1.TABLE, half_y=c.g1_table_half_y) if abs(c.g1_table_half_y - g1.TABLE["half_y"]) > 1e-6 else None
+        xml = g1.build(scene.p2p_body(self.p2p_b, mu, solimp), hand, mu=mu, table=tbl, cross="tips", rim=c.g1_rim,
+                       mount_roll=c.g1_mount_roll, torso_col=c.g1_torso_col)
         if c.obj_condim != 3:
             xml = scene.set_obj_condim(xml, c.obj_condim, c.obj_torsion)
-        import re as _re
-        if c.ccd_tol > 0 or c.ccd_iters > 0:
-            extra = ((f' ccd_tolerance="{c.ccd_tol:g}"' if c.ccd_tol > 0 else "")
-                     + (f' ccd_iterations="{c.ccd_iters}"' if c.ccd_iters > 0 else ""))
-            xml, k = _re.subn(r"<option\b", "<option" + extra, xml, count=1)
-            assert k == 1
-        if c.impratio > 0:
-            tag = _re.search(r"<option\b[^>]*>", xml).group(0)
-            new = (_re.sub(r'impratio="[^"]*"', f'impratio="{c.impratio:g}"', tag) if "impratio=" in tag
-                   else tag.replace("<option", f'<option impratio="{c.impratio:g}"', 1))
-            xml = xml.replace(tag, new, 1)
-        return xml
+        return geom.patch_option(xml, c.ccd_tol, c.ccd_iters, c.impratio)
 
-    def visual_xml(self):
+    def visual_xml(self, g1_meshes=True):
         """The scene with the G1's and both Sharpas' visual meshes and its contact shapes hidden (g1.add_visuals), for
         drawing only."""
-        return g1.add_visuals(self.xml, scene.compose(hand="sharpa", visual=True))
+        return g1.add_visuals(self.xml, scene.compose(hand="sharpa", visual=True), g1_meshes=g1_meshes)
 
     def arm_joints(self):
         return tuple(n for s in g1.SIDES for n in g1.arm_joints(s))
@@ -166,8 +149,8 @@ class G1Play(HandPlay):
         return tuple(g1.hand_root(s) for s in g1.SIDES)
 
     def arm_gains(self):
-        """The arm servos' kp and kd (14 each) as g1.build makes them (G1's gains, kp x 5, kd x sqrt 5)."""
-        k = 5.0
+        """The arm servos' kp and kd (14 each) as g1.build makes them (G1's gains, kp x ARM_KP, kd x sqrt(ARM_KP))."""
+        k = bimanual.ARM_KP
         g = [bimanual._gains(n) for n in self.arm_joints()]
         return [x[1] * k for x in g], [x[2] * k ** 0.5 for x in g]
 
@@ -207,13 +190,7 @@ class G1Play(HandPlay):
         if not (cfg.w_vel_arm > 0 or cfg.w_vel_hand > 0):
             arm_v = fing_v = None
         # the start pose: fingers bent a little and the thumbs opposed (scene.pose0), the palms at g1.HOME by IK
-        pose0 = np.array(m.qpos0, np.float32)
-        for j in range(m.njnt):
-            a, name = int(m.jnt_qposadr[j]), L["joint_names"][j]
-            if name.endswith("_MCP_FE") and "thumb" not in name:
-                pose0[a] = 0.3
-            if name.endswith("_thumb_CMC_FE"):
-                pose0[a] = 0.6
+        pose0 = geom.finger_pose0(m, L["joint_names"], "sharpa")
         target = dict(g1.HOME, **({"right": PARK} if cfg.g1_hands == "left" else {}))
         d = mujoco.MjData(m)
         d.qpos[:] = pose0
@@ -224,11 +201,50 @@ class G1Play(HandPlay):
         assert max(err.values()) < 0.05, f"no arm pose reaches the start palms: {err}"
         palm_R0 = np.stack([d.site_xmat[s].reshape(3, 3) for s in L["palm_sites"]]).astype(np.float32)
         home = dict(q=d.qpos[L["base_q"]].tolist(), palm_err=err)
+        home_z_grid = home_q_grid = home_q_poses = None
+        if cfg.g1_home_z or cfg.g1_eval_z > 0 or cfg.g1_home_pose:
+            # smooth warm-started IK table from z=0.30 down to z=0.15 in 1 cm steps for per-world start heights
+            home_z_grid = np.linspace(0.15, 0.30, 16, dtype=np.float32)
+            arm_dofs = {s: [int(m.jnt_dofadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n)])
+                            for n in g1.arm_joints(s)] for s in g1.SIDES}
+            arm_qadr = {s: [int(m.jnt_qposadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n)])
+                            for n in g1.arm_joints(s)] for s in g1.SIDES}
+            sides_ik = ("left",) if cfg.g1_hands == "left" else g1.SIDES
+
+            def _build_z_table(rolls, y_abs=0.24, tol=0.05):
+                tbl = np.zeros((len(home_z_grid), len(L["base_q"])), np.float32)
+                d_z = mujoco.MjData(m)
+                d_z.qpos[:] = pose0
+                Rs = {s: g1.palm_orient(s, rolls[s]) for s in g1.SIDES}
+                for idx in range(len(home_z_grid) - 1, -1, -1):
+                    z_val = float(home_z_grid[idx])
+                    for s_i, s in enumerate(sides_ik):
+                        yy = y_abs if s == "left" else -y_abs
+                        tgt_p = np.array([g1.HOME[s][0], yy, z_val], float)
+                        q_arm = bimanual.ik(m, d_z, arm_dofs[s], L["palm_sites"][s_i], tgt_p, Rs[s], iters=100)
+                        d_z.qpos[arm_qadr[s]] = q_arm
+                    mujoco.mj_forward(m, d_z)
+                    for s_i, s in enumerate(sides_ik):
+                        yy = y_abs if s == "left" else -y_abs
+                        e_z = float(np.linalg.norm(d_z.site_xpos[L["palm_sites"][s_i]]
+                                                   - np.array([g1.HOME[s][0], yy, z_val])))
+                        assert e_z < tol, f"IK table rolls={rolls} z={z_val:.2f} {s}: err={e_z:.3f} m"
+                    tbl[idx] = d_z.qpos[L["base_q"]]
+                return tbl
+
+            home_q_grid = _build_z_table({"left": 0.0, "right": 0.0}, y_abs=0.24, tol=0.05)
+            if cfg.g1_home_pose == "varieties":
+                pi = math.pi
+                specs = [
+                    ({"left": 0.0, "right": 0.0}, 0.24),                 # 0: palm_down
+                    ({"left": 0.5 * pi, "right": 0.5 * pi}, 0.26),       # 1: palms-inward (thumbs up)
+                    ({"left": 0.72 * pi, "right": 0.72 * pi}, 0.26),     # 2: cupped ~40 deg upward (under-scoop)
+                    ({"left": 0.78 * pi, "right": 0.35 * pi}, 0.26),     # 3: asym left support-cup + right top/side
+                    ({"left": 0.35 * pi, "right": 0.78 * pi}, 0.26),     # 4: asym right support-cup + left top/side
+                ]
+                home_q_poses = np.stack([_build_z_table(r, y_abs=y, tol=0.09) for r, y in specs], axis=0)
         if cfg.g1_hands == "left":                     # the parked hand: all of it behind the table's near edge
-            rb = {mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "right_wrist_roll_link")}
-            for b in range(m.nbody):                   # bodies come after their parents
-                if int(m.body_parentid[b]) in rb:
-                    rb.add(b)
+            rb = geom.body_subtree(m, ("right_wrist_roll_link",))
             home["park_max_x"] = float(d.xpos[sorted(rb), 0].max())
             assert home["park_max_x"] < -g1.TABLE["half_x"] - 0.01, f"the parked right hand reaches the table: {home}"
         qlo, qhi = np.full(m.nq, -np.inf, np.float32), np.full(m.nq, np.inf, np.float32)
@@ -248,35 +264,17 @@ class G1Play(HandPlay):
         self._c = dict(L=L, site0=np.zeros(3, np.float32), clear=None, palm_normal=palm_R0[0], palm_R0=palm_R0, lo=lo,
                        hi=hi, dscale=dscale, fabs=fabs, arm_v=arm_v, arm_w=None, fing_v=fing_v, pose0=pose0, qlo=qlo,
                        qhi=qhi, fingers=fingers, arm_noise_q=arm_noise_q, kp=kp, tips=np.zeros((1, 10), np.float32),
-                       rest_z=None, home=home, read=L["read"], pair_tip=None, sizes=None, models=None, pool=pool,
-                       socket=None)
+                       rest_z=None, home=home, home_z_grid=home_z_grid, home_q_grid=home_q_grid,
+                       home_q_poses=home_q_poses, read=L["read"],
+                       pair_tip=None, sizes=None, models=None, pool=pool, socket=None)
         return self._c
-
-    def pair_tip(self, env):
-        """(npair + 1, 10): 1 where the pair joins fingertip k (left hand's five, then the right's) and the object."""
-        c = self.consts(env)
-        if c["pair_tip"] is None:
-            from nablaengine.envs.dmc import _pair_bodies
-            b1, b2 = _pair_bodies(env)
-            ob, tb = c["L"]["obj_body"], c["L"]["tip_bodies"]
-            T = np.zeros((len(b1), len(tb)), np.float32)
-            for k, t in enumerate(tb):
-                T[:, k] = ((b1 == t) & (b2 == ob)) | ((b2 == t) & (b1 == ob))
-            T[-1] = 0
-            c["pair_tip"] = T
-        return c["pair_tip"]
-
-    def tips(self, env, F):
-        """(B, 10, 3) the fingertip pads: the left hand's five, then the right's."""
-        L = self.consts(env)["L"]
-        off = L["tip_offsets"]
-        return jnp.stack([F.xpos[:, b] + mv(F.xmat[:, b], jnp.asarray(off[k])) for k, b in enumerate(L["tip_bodies"])], 1)
 
     def tool_in_palm(self, env, F, s):
         raise NotImplementedError("task.robot=g1: no single palm")
 
     def _out(self, p):
-        return ((jnp.abs(p[:, 0]) > OUT_X) | (jnp.abs(p[:, 1]) > OUT_Y) | (p[:, 2] > OUT_Z) | (p[:, 2] < -OUT_FALL))
+        out_y = max(OUT_Y, float(self.cfg.g1_table_half_y) + 0.25)
+        return ((jnp.abs(p[:, 0]) > OUT_X) | (jnp.abs(p[:, 1]) > out_y) | (p[:, 2] > OUT_Z) | (p[:, 2] < -OUT_FALL))
 
     # ------------------------------------------------------------------ starts and goals: the bank
     def _chain_index(self, gseed, xp=jnp):
@@ -305,21 +303,79 @@ class G1Play(HandPlay):
         q = jnp.asarray(b["start_quat"])[oid, j].astype(F32)
         return p, q / norm(q)[:, None]
 
+    def _bank_zone(self, a, k):
+        b = self.goal_bank
+        oid = jax.lax.stop_gradient(a["oid"]).astype(jnp.int32)
+        j = self._chain_index(jax.lax.stop_gradient(a["gseed"]))
+        k = jnp.clip(jnp.asarray(k).astype(jnp.int32), 0, b["zone"].shape[2] - 1)
+        return jnp.asarray(b["zone"])[oid, j, k].astype(F32)
+
     def _goal_fields(self, a):
-        gpos, Rg = self._bank(a, jnp.zeros_like(a["gseed"]))
+        z0 = jnp.zeros_like(a["gseed"])
+        gpos, Rg = self._bank(a, z0)
         kp = jnp.asarray(self.consts_cached()["kp"])
         gkp = gpos[:, None, :] + mv(Rg[:, None], kp[None])
         B = gpos.shape[0]
-        return {"goal_pos": gpos, "goal_R": Rg.reshape(B, 9), "goal_kp": gkp.reshape(B, 12)}
+        out = {"goal_pos": gpos, "goal_R": Rg.reshape(B, 9), "goal_kp": gkp.reshape(B, 12)}
+        if self.cfg.g1_handover_reach == "zone" or self.cfg.w_ho_reach > 0:
+            out["goal_zone"] = self._bank_zone(a, z0)
+        return out
 
     def consts_cached(self):
         assert self._c is not None, "consts() first"
         return self._c
 
+    @staticmethod
+    def _arm_pose_for_z(c, zh, pose_idx=None):
+        """(B, 14) arm joint targets linearly interpolated from consts' IK height grid (z in [0.15, 0.30])."""
+        zg = jnp.asarray(c["home_z_grid"])
+        z = jnp.clip(zh, zg[0], zg[-1])
+        t = (z - zg[0]) / (zg[1] - zg[0])
+        i0 = jnp.clip(jnp.floor(t).astype(jnp.int32), 0, len(c["home_z_grid"]) - 2)
+        f = (t - i0)[:, None]
+        if pose_idx is not None and c.get("home_q_poses") is not None:
+            qp = jnp.asarray(c["home_q_poses"])
+            return (1.0 - f) * qp[pose_idx, i0] + f * qp[pose_idx, i0 + 1]
+        qg = jnp.asarray(c["home_q_grid"])
+        return (1.0 - f) * qg[i0] + f * qg[i0 + 1]
+
+    def _reset_home_z(self, c, rnd, oid, B):
+        """(B,) per-world palm start height from cfg.g1_home_z ('tool:lo[,hi]' or 'auto:clear[,hi]')."""
+        mode, _, spec = self.cfg.g1_home_z.partition(":")
+        vals = [float(x) for x in spec.split(",") if x]
+        if mode == "tool":
+            is_tool = jnp.asarray(c["pool"]["P"]["kind"] == tho.KINDS.index("tool"))[oid]
+            lo_t = vals[0]
+            hi_t = vals[1] if len(vals) > 1 else lo_t
+            zt = rnd.uniform((B,), lo_t, hi_t) if hi_t > lo_t else jnp.full((B,), lo_t, F32)
+            return jnp.where(is_tool, zt, 0.30)
+        if mode == "auto":
+            clear = vals[0]
+            rz = jnp.asarray(c["pool"]["rest_z"])[oid]
+            z_lo = jnp.clip(2.0 * rz + clear, 0.15, 0.30)
+            if len(vals) > 1 and vals[1] > 0.15:
+                z_hi = jnp.maximum(z_lo, jnp.full((B,), vals[1], F32))
+                return z_lo + rnd.uniform((B,), 0.0, 1.0) * (z_hi - z_lo)
+            return z_lo
+        raise ValueError(f"task.g1_home_z={self.cfg.g1_home_z!r}: expected 'tool:...' or 'auto:...'")
+
     def reset(self, env, rnd, B):
         c, cfg = self.consts(env), self.cfg
         L = c["L"]
+        N = len(c["pool"]["rest_z"])
+        oid = (jnp.arange(B) + jnp.floor(rnd.uniform((), 0.0, N)).astype(jnp.int32)) % N
         q = jnp.broadcast_to(jnp.asarray(c["pose0"]), (B, env.nq))
+        if cfg.g1_home_z or cfg.g1_home_pose:
+            zh = self._reset_home_z(c, rnd, oid, B) if cfg.g1_home_z else jnp.full((B,), 0.30, F32)
+            pidx = None
+            if cfg.g1_home_pose == "varieties":
+                n_p = c["home_q_poses"].shape[0]
+                rz = jnp.asarray(c["pool"]["rest_z"])[oid]
+                # Geometric guard: thin objects on table (rest_z < 6 cm) use palm_down/palm_in (0..1);
+                # taller objects (rest_z >= 6 cm) use all 5 varieties (including cupped-up & asymmetric)
+                n_use = jnp.where(rz >= 0.06, float(n_p), 2.0)
+                pidx = jnp.floor(rnd.uniform((B,), 0.0, 1.0) * n_use).astype(jnp.int32)
+            q = q.at[:, jnp.asarray(L["base_q"])].set(self._arm_pose_for_z(c, zh, pose_idx=pidx))
         fm, am = np.zeros(env.nq, np.float32), np.zeros(env.nq, np.float32)
         fm[c["fingers"]] = 1.0
         am[c["arm_noise_q"]] = 1.0
@@ -327,8 +383,6 @@ class G1Play(HandPlay):
         q = jnp.clip(q + noise * jnp.asarray(fm), jnp.asarray(c["qlo"]), jnp.asarray(c["qhi"]))
         an = rnd.uniform((B, env.nq), -cfg.reset_arm_noise, cfg.reset_arm_noise)
         q = jnp.clip(q + an * jnp.asarray(am), jnp.asarray(c["qlo"]), jnp.asarray(c["qhi"]))
-        N = len(c["pool"]["rest_z"])
-        oid = (jnp.arange(B) + jnp.floor(rnd.uniform((), 0.0, N)).astype(jnp.int32)) % N
         zero = jnp.zeros((B,), F32)
         extra = {"oid": oid.astype(F32), "since": zero, "goals": zero, "near": zero, "tol": zero - 1.0, "gema": zero - 1.0,
                  "clk": zero, "gseed": rnd.uniform((B,), 0.0, 2.0 ** 24)}
@@ -345,15 +399,22 @@ class G1Play(HandPlay):
         """The evaluator's start: the object at the start of the chain its seed (a["gseed"] < 0) picks, and its first
         goal (s: the env state after reset; env: the engine task)."""
         ts = s.ts
-        o = self.consts(env)["L"]["obj_q"]
+        c = self.consts(env)
+        L = c["L"]
+        o = L["obj_q"]
         p0, q0 = self._start(a)
         qpos = ts.qpos.at[:, o:o + 3].set(p0).at[:, o + 3:o + 7].set(q0)
-        ts2 = ts._replace(qpos=qpos, aux={**a, **self._goal_fields(a)})
+        aux = {**a, **self._goal_fields(a)}
+        if self.cfg.g1_eval_z > 0:
+            zh = jnp.full((qpos.shape[0],), float(self.cfg.g1_eval_z), F32)
+            qpos = qpos.at[:, jnp.asarray(L["base_q"])].set(self._arm_pose_for_z(c, zh))
+            aux["tgt"] = jnp.clip(qpos @ jnp.asarray(c["read"]).T, jnp.asarray(c["lo"]), jnp.asarray(c["hi"]))
+        ts2 = ts._replace(qpos=qpos, aux=aux)
         return s._replace(ts=env._attach(ts2))
 
     def eval_rows(self, m):
-        """The evaluator's G1 rows: goals per episode by object kind, handover goals reached per episode (a goal in
-        one hand's own zone after one in the other's), from its records m (goals, oid, gseed)."""
+        """The evaluator's G1 rows: goals and lifted share per episode by object kind, handover goals reached per episode
+        (a goal in one hand's own zone after one in the other's), from its records m (goals, lifted, oid, gseed)."""
         P, g = self.pool, m["goals"]
         oid = m["oid"].astype(int)
         out = {}
@@ -361,6 +422,8 @@ class G1Play(HandPlay):
             s = P["kind"][oid] == i
             if s.any():
                 out[f"goals_{name}"] = float(np.mean(g[s]))
+                if "lifted" in m:
+                    out[f"lifted_{name}"] = float(np.mean(m["lifted"][s] > 0))
         j = np.asarray(self._chain_index(np.asarray(m["gseed"]), np))
         k = np.clip(g.astype(int), 0, self.hand_cum.shape[2] - 1)
         h = self.hand_cum[oid, j, k]
@@ -368,17 +431,14 @@ class G1Play(HandPlay):
         tool = P["kind"][oid] == tho.KINDS.index("tool")
         if tool.any():
             out["handovers_per_tool_episode"] = float(np.mean(h[tool]))
+        if "real_ho" in m:
+            rh = m["real_ho"]
+            out["real_handovers_per_episode"] = float(np.mean(rh))
+            if tool.any():
+                out["real_handovers_per_tool_episode"] = float(np.mean(rh[tool]))
         return out
 
     # ------------------------------------------------------------------ observation and reward
-    def _palm_quat_ref(self, R, ref):
-        """The palm's quaternion (w x y z); quat_sign = continuous: on the side of the hand's start orientation."""
-        q = mat2quat(R)
-        if self.cfg.quat_sign == "positive":
-            return q
-        r = mat2quat(jnp.asarray(ref, F32).reshape(1, 3, 3))
-        return q * jnp.where(jnp.sum(q * r, -1, keepdims=True) < 0, -1.0, 1.0)
-
     def obs(self, env, s, F, seen=None):
         """Play2Perfect's actor list (HandPlay.obs, obs_set = p2p) with palm pose, fingertips and keypoints per hand
         (left, then right), and the object's kind (one-hot over two_hand_objects.KINDS)."""
@@ -399,7 +459,7 @@ class G1Play(HandPlay):
         ov = L["obj_v"]
         d = {"joint_pos": s.qpos[:, jnp.asarray(L["hand_q"])], "joint_vel": s.qvel[:, jnp.asarray(L["hand_v"])],
              "prev_action_targets": s.aux["tgt"], "palm_pos": jnp.concatenate(palms, -1),
-             "palm_rot": jnp.concatenate([self._palm_quat_ref(F.site_xmat(si), c["palm_R0"][h])[:, [1, 2, 3, 0]]
+             "palm_rot": jnp.concatenate([self._palm_quat(c, F.site_xmat(si), c["palm_R0"][h])[:, [1, 2, 3, 0]]
                                           for h, si in enumerate(L["palm_sites"])], -1),
              "object_rot": self._obj_quat(L, s, oR)[:, [1, 2, 3, 0]],
              "fingertip_pos_rel_palm": jnp.concatenate([(tips[:, 5 * h:5 * h + 5] - p[:, None]).reshape(B, 15)
@@ -415,32 +475,67 @@ class G1Play(HandPlay):
             d = dict(zip(d, jax.lax.optimization_barrier(tuple(d.values()))))
         return d
 
-    def tip_gaps(self, env, s, F):
-        """(B, 10) gap (m) between each fingertip's collision capsule and the object's surface (HandPlay.tip_gaps)."""
+    def _hand_reach_dists(self, env, s2, F, op):
+        """(B, 2) per-hand mean reach distance (m) for (left, right) across five fingertips and palm."""
         c = self.consts(env)
-        off, rad = self.tip_caps(env)
-        b = np.asarray(c["L"]["tip_bodies"])
-        pts = F.xpos[:, b][:, :, None, :] + jnp.einsum("bkij,kpj->bkpi", F.xmat[:, b], jnp.asarray(off))
-        n = len(b)
-        d = self.surface_dist(env, s, F, pts.reshape(pts.shape[0], 3 * n, 3), jnp.repeat(jnp.asarray(rad), 3))
-        return jnp.min(d.reshape(-1, n, 3), -1)
-
-    def _reach_dist(self, env, s2, F, op):
-        """The closer hand's reach distance (m): per hand the mean over its five fingertips and palm (task.reach_to),
-        the smaller of the two (only the left with g1_hands=left). Nothing pays for bringing the second hand."""
-        L = self.consts(env)["L"]
+        L = c["L"]
         palms = jnp.stack([F.site_xpos(si) for si in L["palm_sites"]], 1)           # (B, 2, 3)
         B = op.shape[0]
-        if self.cfg.reach_to == "surface":
-            dt = self.tip_gaps(env, s2, F).reshape(B, 2, 5)
-            dp = self.surface_dist(env, s2, F, palms)
-        else:
-            dt = norm(self.tips(env, F) - op[:, None, :]).reshape(B, 2, 5)
-            dp = norm(palms - op[:, None, :])
-        d = (jnp.sum(dt, -1) + dp) / 6.0
-        return d[:, 0] if self.cfg.g1_hands == "left" else jnp.min(d, -1)
+        rt = self.cfg.reach_to
+        if rt in ("surface", "inset"):
+            ins = self.cfg.reach_inset if rt == "inset" else 0.0
+            dt = self.tip_gaps(env, s2, F, inset=ins).reshape(B, 2, 5)
+            dp = self.surface_dist(env, s2, F, palms, inset=ins)
+            return (jnp.sum(dt, -1) + dp) / 6.0
+        if rt == "kind":
+            dts = self.tip_gaps(env, s2, F).reshape(B, 2, 5)
+            dps = self.surface_dist(env, s2, F, palms)
+            ds = (jnp.sum(dts, -1) + dps) / 6.0
+            dtc = norm(self.tips(env, F) - op[:, None, :]).reshape(B, 2, 5)
+            dpc = norm(palms - op[:, None, :])
+            dc = (jnp.sum(dtc, -1) + dpc) / 6.0
+            is_tool = jnp.asarray(c["pool"]["P"]["kind"] == tho.KINDS.index("tool"))[
+                jax.lax.stop_gradient(s2.aux["oid"]).astype(jnp.int32)]
+            return jnp.where(is_tool[:, None], dc, ds)
+        dt = norm(self.tips(env, F) - op[:, None, :]).reshape(B, 2, 5)
+        dp = norm(palms - op[:, None, :])
+        return (jnp.sum(dt, -1) + dp) / 6.0
+
+    def _reach_dist(self, env, s2, F, op, lift=None, sg_aux=None):
+        """The closer hand's reach distance (m): per hand the mean over its five fingertips and palm (task.reach_to),
+        the smaller of the two (only the left with g1_hands=left). With g1_handover_reach, while lifted blends 0.5*min +
+        0.5*d_target toward the receiving hand for exclusive-zone goals."""
+        d = self._hand_reach_dists(env, s2, F, op)
+        if self.cfg.g1_hands == "left":
+            return d[:, 0]
+        d_min = jnp.min(d, -1)
+        hr = self.cfg.g1_handover_reach
+        if hr and lift is not None and sg_aux is not None:
+            if hr == "zone":
+                gz = sg_aux["goal_zone"]
+                d_tgt = jnp.where(gz == 1.0, d[:, 0], jnp.where(gz == 2.0, d[:, 1], d_min))
+            else:
+                gy = sg_aux["goal_pos"][:, 1]
+                d_tgt = jnp.where(gy > 0.15, d[:, 0], jnp.where(gy < -0.15, d[:, 1], d_min))
+            w = 0.5 * jax.lax.stop_gradient(lift)
+            return (1.0 - w) * d_min + w * d_tgt
+        return d_min
+
+    def _ho_reach_term(self, env, s2, F, op, gate, sg_aux):
+        """Standalone lifted receiving-hand reach reward: pulls the receiving hand onto the object for exclusive-zone
+        goals (goal_zone 1=left, 2=right) independent of reach_hold. Blends tight (ho_reach_scale) + wide (0.40 m)
+        tanh so an idle hand 40-50 cm away still receives a strong approach gradient."""
+        if self.cfg.g1_hands == "left" or sg_aux is None or "goal_zone" not in sg_aux:
+            return None
+        d = self._hand_reach_dists(env, s2, F, op)
+        gz = sg_aux["goal_zone"]
+        is_excl = ((gz == 1.0) | (gz == 2.0)).astype(F32)
+        d_recv = jnp.where(gz == 1.0, d[:, 0], d[:, 1])
+        s = 0.5 * (1.0 - jnp.tanh(d_recv / self.cfg.ho_reach_scale)) + 0.5 * (1.0 - jnp.tanh(d_recv / 0.40))
+        return self.cfg.w_ho_reach * gate * is_excl * s
 
     def _kp_radius(self, env, s, p):
         """The object's own radius (two_hand_objects r_reward): a ball's radius, a box's largest half extent, half a
-        tool's handle."""
-        return jnp.asarray(self.consts(env)["pool"]["r_reward"])[jax.lax.stop_gradient(s.aux["oid"]).astype(jnp.int32)]
+        tool's handle (clamped below by task.g1_kp_r_min when > 0 so short tools keep strong rotational gradient)."""
+        r = jnp.asarray(self.consts(env)["pool"]["r_reward"])[jax.lax.stop_gradient(s.aux["oid"]).astype(jnp.int32)]
+        return jnp.maximum(r, self.cfg.g1_kp_r_min) if self.cfg.g1_kp_r_min > 0 else r

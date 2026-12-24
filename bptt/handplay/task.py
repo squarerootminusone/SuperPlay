@@ -50,6 +50,33 @@ class HandplayConfig(BenchConfig):
     g1_rim: float = opt(0.02, "robot=g1: height (m) of the 1 cm rim round the table, 0 for none (rounds 1 and 2: "
                         "0.02; without it a ball let go on the table rolls off, the engine having no rolling friction)",
                         bitwise=True)
+    g1_home_z: str = opt("", "robot=g1: start palm height (m) by object ('': fixed g1.HOME z=0.30; 'tool:0.15' or "
+                         "'tool:0.15,0.25' for tools at fixed or uniform height and others at 0.30; 'auto:0.11' or "
+                         "'auto:0.11,0.30' for general height-matched start clip(2*rest_z + clearance, 0.15, 0.30))",
+                         bitwise=True)
+    g1_eval_z: float = opt(0.0, "robot=g1: if > 0, bank_start (evaluator) resets palms to this height (m, in [0.15, 0.30])",
+                           min=0.0, bitwise=True)
+    g1_handover_reach: str = opt("", "robot=g1: while lifted, blend reach distance 0.5*min(d_L,d_R) + 0.5*d_target toward "
+                                 "the receiving hand (zone: bank's exclusive goal_zone 1/2; yside: |goal_pos.y| > 0.15)",
+                                 choices=("", "zone", "yside"), bitwise=True)
+    w_ho_reach: float = opt(0.0, "robot=g1: standalone lifted receiving-hand reach weight: when goal_zone is 1 (left_only) "
+                            "or 2 (right_only) and object is lifted, pays w_ho_reach * gate * (1 - tanh(d_recv / ho_reach_scale)) "
+                            "independent of reach_hold so the receiving hand is pulled directly onto the tool for handover",
+                            min=0.0, bitwise=True)
+    ho_reach_scale: float = opt(0.12, "w_ho_reach: length scale (m) of receiving-hand reach shaping", min=1e-3, bitwise=True)
+    g1_kp_r_min: float = opt(0.0, "robot=g1: > 0 floors the reward sphere12 keypoint radius r_reward (m, e.g. 0.06) "
+                             "so short tools keep strong rotational reward slope; 0: object's own r_reward",
+                             min=0.0, bitwise=True)
+    g1_mount_roll: float = opt(0.0, "robot=g1: Sharpa wrist mount rotation about forearm +x (rad, left hand; right "
+                               "mirrored). 0 = palm-down neutral (wrist_roll=0), -1.5708 (-pi/2) = thumbs-up neutral "
+                               "so both palm-down and palm-up lie within wrist_roll +-1.97 rad", bitwise=True)
+    g1_home_pose: str = opt("", "robot=g1: training start hand pose variety ('': palm_down only; 'varieties': uniform "
+                            "mix of palm_down, palms-inward, cupped-up, and asymmetric support+top poses; eval stays "
+                            "palm_down)", choices=("", "varieties"), bitwise=True)
+    g1_table_half_y: float = opt(0.50, "robot=g1: table half-width in y (m); 0.62 enables unreachable opposite-hand "
+                                 "exclusive zones |y|>=0.44m that physically force real handovers", min=0.3, bitwise=True)
+    g1_torso_col: bool = opt(False, "robot=g1: enable forearm/wrist/hand collision with torso/pelvis/head so arms "
+                             "cannot clip through the chest to cheat cross-table handovers", bitwise=True)
     objects: str = opt("", "p2p: Play2Perfect's procedural handle-and-head objects in place of the cube, one per world "
                        "(world i gets pool object (i + offset) % N; needs cone=pyramidal; reward and success on "
                        "Play2Perfect's fixed-size keypoints; the policy sees its object scale and scaled keypoints)",
@@ -122,11 +149,6 @@ class HandplayConfig(BenchConfig):
                       "Play2Perfect's (empty: Play2Perfect's)", bitwise=True)
     arm_kd: str = opt("", "the same for the seven dampings, N m s/rad (not with arm_damping_ratio)", bitwise=True)
     arm_effort: str = opt("", "the same for the seven torque limits, N m (empty: 300)", bitwise=True)
-    arm_d: str = opt("", "the arm's target change per step at action 1 for each joint, rad, in place of d_arm", bitwise=True)
-    arm_ff: float = opt(0.0, "velocity feed-forward: the servo's damping acts on (joint speed - this x the target's "
-                        "speed) in place of the joint speed, by shifting the command the servo gets by this x "
-                        "damping / gain x target speed. 1 removes the lag of a steadily moving target (0: off)",
-                        min=0.0, bitwise=True)
     arm_modal: float = opt(0.0, "> 0: the damping of arm joints 1-4 follows the pose and the held tool so that each "
                            "mode has this damping ratio (double diagonalisation of the mass matrix and the gains; "
                            "through the command, once per control step)", min=0.0, bitwise=True)
@@ -270,6 +292,8 @@ class HandplayConfig(BenchConfig):
     p2p_rot_tol: float = opt(0.0, "goals=p2p: a goal also needs the object's orientation within this angle of it, deg, at "
                              "every step that counts towards reaching it and for w_near (0: no limit of its own; the "
                              "keypoints alone allow 16 deg of tilt and 59 deg of roll at 2 cm)", min=0.0, bitwise=True)
+    p2p_rot_tol1: float = opt(0.0, "goals=p2p: > 0 tightens rotation tolerance from p2p_rot_tol (at p2p_tol0) down to "
+                              "p2p_rot_tol1 (at p2p_tol1) in lockstep with tol (e.g. 2cm/20deg -> 1cm/10deg)", min=0.0, bitwise=True)
     p2p_tol0: float = opt(0.02, "goals=p2p: the tolerance at the start of the curriculum, m", bitwise=True)
     p2p_tol1: float = opt(0.01, "goals=p2p: the curriculum's floor, m", bitwise=True)
     p2p_cur_goals: float = opt(3.0, "goals=p2p: goals per finished episode that tighten the tolerance", bitwise=True)
@@ -284,10 +308,30 @@ class HandplayConfig(BenchConfig):
     w_lift: float = opt(1.0, "reward weight: cube height up to the goal height", bitwise=True)
     lift_low: bool = opt(False, "reward=levels: the lift term from the object's lowest point (its contact shapes' support, the table top at z = 0) in place of its centre, so that tilting a tool up with one end on the table pays nothing (21 Dec: G1 tools policies levered the handle's far end for the centre's lift)", bitwise=True)
     w_goal: float = opt(2.0, "reward weight: keypoint distance to the goal", bitwise=True)
-    w_bonus: float = opt(1.5, "reward weight: keypoints within about 2 cm of the goal", bitwise=True)
+    w_bonus: float = opt(1.5, "reward weight: keypoints within about bonus_scale of the goal", bitwise=True)
+    bonus_scale: float = opt(0.02, "reward=levels: Gaussian width (m) of w_bonus = exp(-(d_r/bonus_scale)^2); tighten "
+                             "to 0.012 for 1 cm / 8 deg precision", min=1e-3, bitwise=True)
     w_far: float = opt(0.0, "reward weight, per m: w_far x max(0.6 - mean keypoint distance, 0), a slope that does not "
                        "fade far from the goal (Play2Perfect's keypoint reward pays 200 per m of progress everywhere)",
                        min=0.0, bitwise=True)
+    w_goal_wide: float = opt(0.0, "reward=levels: lift-gated broad goal weight, w_goal_wide * lift * (1 - tanh(d_r / goal_wide))",
+                             min=0.0, bitwise=True)
+    goal_wide: float = opt(0.50, "w_goal_wide: length scale (m) of the lift-gated broad goal term", min=1e-3, bitwise=True)
+    reach_wide: float = opt(0.0, "reward=levels (rew_kernel=tanh): if > 0, blends 0.5*(1-tanh(d/0.08)) + 0.5*(1-tanh(d/reach_wide))",
+                            min=0.0, bitwise=True)
+    rew_kernel: str = opt("tanh", "reward=levels: shaping kernel for reach (s=0.08) and goal (s=0.10): tanh (1-tanh(d/s)) "
+                          "or rational (1/(1+d/s), heavy-tailed without flat far tail)", choices=("tanh", "rational"),
+                          bitwise=True)
+    goal_lift_gate: bool = opt(False, "reward=levels: multiply the goal shaping term by lift so table sliding pays zero",
+                               bitwise=True)
+    goal_gate_h: float = opt(0.0, "goal_lift_gate=true: if > 0, gate goal by clip(up / goal_gate_h, 0, 1) (m, e.g. 0.04 = "
+                             "full goal once 4 cm off the table) instead of full lift up / (gz - rest)", min=0.0, bitwise=True)
+    cur_mode: str = opt("batch", "goals=p2p: tolerance and grip_ramp curriculum scope: batch (shared across batch), "
+                        "kind (independent per object kind), or episode (stateless within-episode progressive tightening "
+                        "tol=max(tol0*0.9^goals, tol1) and grip_ramp from the world's own goals)",
+                        choices=("batch", "kind", "episode"), bitwise=True)
+    row_group_mode: str = opt("kind", "learner.window.group_stats: row grouping: kind (per object kind) or progress "
+                              "(2 general groups: goals==0 vs goals>=1)", choices=("kind", "progress"), bitwise=True)
     w_near: float = opt(0.0, "goals=p2p: reward of each step that counts towards a goal (keypoints within 1.5 x the "
                         "tolerance; hold_steps of them reach it). Play2Perfect: 100, half a metre of its progress reward",
                         min=0.0, bitwise=True)
@@ -310,6 +354,10 @@ class HandplayConfig(BenchConfig):
                           "exp(-((angle - p2p_rot_tol) / near_rot)^2) beyond it while the farthest keypoint is in the zone, else 0; "
                           "deg. Closing the angle towards the limit pays up to w_near in all, holding still pays nothing",
                           min=0.0, bitwise=True)
+    w_stall: float = opt(0.0, "reward=levels: penalty for barely moving/rotating the object after picking it up (up > 4 cm) "
+                         "while NOT yet inside the goal (~near): -w_stall * exp(-(spd / stall_v)^2)", min=0.0, bitwise=True)
+    stall_v: float = opt(0.03, "w_stall: object motion scale (m/s, combining |v| and 0.05*|omega|) below which hovering "
+                         "outside the goal is penalized", min=1e-4, bitwise=True)
     reward_kp: str = opt("goal", "reward=levels: the keypoints of the goal, bonus and far terms. goal: the goal test's own. sphere6: "
                          "+-r on the tool's three axes, r half the handle's length; sphere12: those and the same at r / 2. "
                          "The goal test, the near payment and the observations keep the goal test's keypoints",
@@ -356,8 +404,11 @@ class HandplayConfig(BenchConfig):
     reach_to: str = opt("centre", "reward=levels: what the reach term measures the fingertips' and palm's distance to. "
                         "centre: the tool's body origin (the handle's centre). surface: the gap between each fingertip's "
                         "collision capsule (and the palm point) and the tool's surface (handle cuboid, cylinder or capsule, "
-                        "head cuboid; pool objects), 0 touching, so pressing deeper earns nothing",
-                        choices=("centre", "surface"), bitwise=True)
+                        "head cuboid; pool objects), 0 touching, so pressing deeper earns nothing. kind: centre for tools "
+                        "and surface for other kinds (G1). inset: surface shrunk inward by reach_inset (general across shapes)",
+                        choices=("centre", "surface", "kind", "inset"), bitwise=True)
+    reach_inset: float = opt(0.015, "reach_to=inset: inward shrink (m) of object half-extents/radius for surface_dist",
+                             min=0.0, bitwise=True)
     reach_tip_r: float = opt(0.0125, "unused since 19 Dec (reach_to=surface now measures from the fingertips' collision "
                              "capsules); kept so that older runs' configs still load", min=0.0, bitwise=True)
     w_ftrack: float = opt(0.0, "reward=levels: target-force tracking (Closing the Reality Gap, arXiv 2601.02778): while the "
@@ -769,8 +820,11 @@ class HandEnv(BenchEnv):
         if "tol" in a:                                 # the batch's goal tolerance (m; the curriculum's, -1 until known)
             t = jax.lax.stop_gradient(a["tol"])
             known = t > 0
-            tb = jnp.where(jnp.any(known), jnp.min(jnp.where(known, t, 1.0)), -1.0)
-            info["p2p_tol"] = tb * jnp.ones_like(t) * mr
+            if c.cur_mode == "batch":
+                tb = jnp.where(jnp.any(known), jnp.min(jnp.where(known, t, 1.0)), -1.0)
+                info["p2p_tol"] = tb * jnp.ones_like(t) * mr
+            else:
+                info["p2p_tol"] = jnp.where(known, t, -1.0) * mr
         return r, info
 
     def wm_ctx(self, state):
@@ -820,16 +874,19 @@ class HandEnv(BenchEnv):
 
     @property
     def row_groups(self):
-        """learner.window.group_stats: one row group per object kind of a pool with kinds (the G1 two-hand pool,
-        two_hand_objects.KINDS), so each kind gets its own gradient-clip median and step size; 0 (no groups) for pools
-        without kinds."""
+        """learner.window.group_stats: row groups for independent gradient-clip median and step size (kind: per object
+        kind; progress: 2 general groups goals==0 vs goals>=1)."""
+        if self.cfg.row_group_mode == "progress":
+            return 2 if self.cfg.goals == "p2p" else 0
         pool = getattr(self.task.spec, "pool", None)
         return int(np.max(pool["kind"])) + 1 if isinstance(pool, dict) and "kind" in pool else 0
 
     def row_group(self, state):
-        """One world's row group: its object's kind (learner.window.group_stats, called per world under vmap)."""
+        """One world's row group (learner.window.group_stats, called per world under vmap)."""
         import jax
         import jax.numpy as jnp
+        if self.cfg.row_group_mode == "progress":
+            return (jax.lax.stop_gradient(state.ts.aux["goals"]) >= 1.0).astype(jnp.int32)
         kind = jnp.asarray(np.asarray(self.task.spec.pool["kind"], np.int32))
         return kind[jax.lax.stop_gradient(state.ts.aux["oid"]).astype(jnp.int32)]
 
@@ -981,24 +1038,9 @@ FORCE_BIN, FORCE_NBIN = 0.25, 1200                 # the evaluators' contact-for
 
 
 def _hand_tool_pairs(tk, roots=None):
-    """(npair + 1,) 1 for the contact pairs between the object and the hand (the palm body and every body below it;
-    the hands of the spec's hand_roots, or of roots), 0 for the rest and the empty slot; None when the model has no
-    such body (no force statistics)."""
-    from nablaengine.envs.dmc import _pair_bodies
-    m = tk.original
-    names = [m.body(i).name for i in range(m.nbody)]
-    roots = tk.spec.hand_roots() if roots is None else roots
-    if any(r not in names for r in roots):
-        return None
-    hand = {names.index(r) for r in roots}
-    for b in range(m.nbody):                           # bodies come after their parents
-        if int(m.body_parentid[b]) in hand:
-            hand.add(b)
-    ob = tk.spec.consts(tk)["L"]["obj_body"]
-    b1, b2 = (np.asarray(x) for x in _pair_bodies(tk))
-    HP = np.zeros(len(b1) + 1, np.float32)
-    HP[:len(b1)] = [((x in hand) and y == ob) or ((y in hand) and x == ob) for x, y in zip(b1, b2)]
-    return HP
+    """(npair + 1,) 1 for the contact pairs between the object and the hand (delegates to geom.hand_obj_pairs)."""
+    from . import geom
+    return geom.hand_obj_pairs(tk, roots)
 
 
 class _ForceTap:
@@ -1172,7 +1214,7 @@ class MujocoEvaluator:
         for _ in range(env.time_limit):
             a, tgt, u = self.policy(actor, s)
             u = np.asarray(u, np.float64)
-            tipc = np.zeros((n, 5), np.float32)
+            tipc = np.zeros((n, len(tips)), np.float32)
             for i, d in enumerate(datas):
                 d.ctrl[:] = u[i]
                 mujoco.mj_step(ms[i], d, tk.n_sub)
@@ -1245,7 +1287,7 @@ class ChainEvaluator:
         import math
         import jax
         import jax.numpy as jnp
-        from .env import mm, mv, norm, rodrigues
+        from .env import mm, mv, norm, quat_mat, rodrigues
         self.env, self.n = env, int(protocol.get("envs", 256))
         self.key = jax.random.PRNGKey(int(protocol.get("seed", 1)))
         self.names = ["handplay-p2pchain"]
@@ -1261,13 +1303,6 @@ class ChainEvaluator:
         lo = jnp.asarray([-0.2, -0.35, 0.07], jnp.float32)
         hi = jnp.asarray([0.2, 0.35, 0.42], jnp.float32)
         dd, drot = 0.1, math.radians(90.0)
-
-        def quat_mat(q):                               # unit quaternions (w x y z) to rotation matrices
-            q = q / norm(q)[:, None]
-            w, x, y, z = q[:, 0], q[:, 1], q[:, 2], q[:, 3]
-            return jnp.stack([jnp.stack([1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)], -1),
-                              jnp.stack([2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)], -1),
-                              jnp.stack([2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)], -1)], -2)
 
         def with_goal(a, gpos, Rg):
             ko = sp.kp_world(tk, a["oid"]) if "oid" in a else None
@@ -1305,31 +1340,38 @@ class ChainEvaluator:
                                          quat_mat(jax.random.normal(k2, (n, 4)))))
             z = jnp.zeros(n)
             c0 = (s, key, z, z, z, jnp.zeros(n, bool), z - 1.0, z, jnp.int32(0), jnp.zeros(FORCE_NBIN), jnp.zeros(na + 2),
-                  jnp.zeros(3))
+                  jnp.zeros(3), jnp.zeros(n, jnp.int32), z)
 
             def cond(c):
                 return (c[8] < cap) & ~jnp.all(c[5])
 
             def body(c):
-                s, key, goals, near, timer, done, t1, length, i, hist, mot, touch = c
+                s, key, goals, near, timer, done, t1, length, i, hist, mot, touch, last_sole, real_ho = c
                 o, g = env.policy_obs(s)
                 s2 = env.batch_step(s, act(actor, o, g))
                 live = ~done
                 hist = tap.add(hist, live)
                 v, lf = jnp.abs(s2.ts.qvel), live.astype(jnp.float32)
                 mot = mot + jnp.concatenate([lf @ v[:, arm_d], (lf @ jnp.mean(v[:, hand_d], 1))[None], jnp.sum(lf)[None]])
+                sole = jnp.zeros(n, jnp.int32)
                 if HS is not None:                     # the object touched by the left hand only, the right only, both
                     on = tap.side_forces(jnp.asarray(HS)) > 0                      # (B, 2)
                     touch = touch + jnp.stack([lf @ (on[:, 0] & ~on[:, 1]), lf @ (on[:, 1] & ~on[:, 0]),
                                                lf @ (on[:, 0] & on[:, 1])])
+                    sole = jnp.where(on[:, 0] & ~on[:, 1], 1, jnp.where(on[:, 1] & ~on[:, 0], 2, 0))
                 if chained:
                     a = s2.ts.aux
                     goals = jnp.where(live, a["goals"], goals)
                     hit = live & (a["since"] == 0)
+                    # True contact-based handover: a goal is HIT while strictly held by the OTHER hand alone
+                    ho_step = hit & (((last_sole == 1) & (sole == 2)) | ((last_sole == 2) & (sole == 1)))
+                    real_ho = real_ho + ho_step.astype(jnp.float32)
+                    last_sole = jnp.where(hit & (sole > 0), sole, last_sole)
                     t1 = jnp.where((t1 < 0) & hit, (i + 1) * dt, t1)
                     end = live & (env.terminated(s2) | (a["since"] >= T) | (goals >= K))
                     length = jnp.where(live, (i + 1) * dt, length)
-                    return (s2, key, goals, near, a["since"], done | end, t1, length, i + 1, hist, mot, touch)
+                    return (s2, key, goals, near, a["since"], done | end, t1, length, i + 1, hist, mot, touch,
+                            last_sole, real_ho)
                 F = tk.frames(s2.ts)
                 _, dmax, _, _ = sp.errors(tk, s2.ts, F)
                 near = near + (dmax <= tol)
@@ -1348,14 +1390,15 @@ class ChainEvaluator:
                                            jnp.where(hit[:, None, None], nR, Rp)))
                 end = live & (env.terminated(s2) | (timer >= T) | (goals >= K))
                 length = jnp.where(live, (i + 1) * dt, length)
-                return (s2, key, goals, near, timer, done | end, t1, length, i + 1, hist, mot, touch)
+                return (s2, key, goals, near, timer, done | end, t1, length, i + 1, hist, mot, touch,
+                        last_sole, real_ho)
 
             with tap:
-                s, _, goals, _, _, done, t1, length, i, hist, mot, touch = jax.lax.while_loop(cond, body, c0)
+                s, _, goals, _, _, done, t1, length, i, hist, mot, touch, _, real_ho = jax.lax.while_loop(cond, body, c0)
             a = s.ts.aux
             return dict(goals=goals, ended=done.astype(jnp.float32), t_first=t1, length=length,
                         lifted=a["lifted"], steps=i, force_hist=hist, motion=mot, **({"oid": a["oid"]} if "oid" in a else {}),
-                        **({"touch": touch, "gseed": a["gseed"]} if HS is not None else {}))
+                        **({"touch": touch, "gseed": a["gseed"], "real_ho": real_ho} if HS is not None else {}))
         self.fn = run
 
     def evaluate(self, actor):

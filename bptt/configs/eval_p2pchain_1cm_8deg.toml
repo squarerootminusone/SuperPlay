@@ -1,0 +1,7 @@
+name = "p2pchain_1cm_8deg"
+help = "Tightened Play2Perfect play protocol: chained goals, 10 s timer per goal, up to 50; tolerance pinned at 1 cm (dmax <= 1.5 cm) paired with task.p2p_rot_tol = 8 deg"
+family = "handplay"
+physics = "engine"
+scenario = "p2p_chain:0.01"
+envs = 256
+seed = 1

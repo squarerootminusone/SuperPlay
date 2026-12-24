@@ -47,10 +47,12 @@ def ball(rs, n):
             for i in range(n)]
 
 
-def _box(kind, rs, n):
+def _box(kind, rs, n, half_lim=None, mass_lim=None):
     R = RANGES[kind]
-    h = np.stack([rs.uniform(*lim, size=n) for lim in R["half"]], 1)
-    m = rs.uniform(*R["mass"], size=n)
+    hl = ((half_lim,) * 3 if (half_lim is not None and len(half_lim) == 2 and not isinstance(half_lim[0], (list, tuple))) else half_lim) or R["half"]
+    ml = mass_lim or R["mass"]
+    h = np.stack([rs.uniform(*lim, size=n) for lim in hl], 1)
+    m = rs.uniform(*ml, size=n)
     out = []
     for i in range(n):
         lx, ly, lz = 2 * h[i]
@@ -79,7 +81,7 @@ def tools(n, per_type=100):
 DEFAULT_COUNTS = dict(ball=150, bigbox=150, bar=0, tool=150)
 
 
-def pool(counts=None, seed=SEED):
+def pool(counts=None, seed=SEED, box_half=None, box_mass=None):
     """The pool: counts {kind: n} (default DEFAULT_COUNTS), kinds in KINDS order, then shuffled with the seed so that
     the worlds of a batch (world i gets object (i + offset) % N) mix the kinds."""
     counts = dict(DEFAULT_COUNTS, **(counts or {}))
@@ -89,7 +91,8 @@ def pool(counts=None, seed=SEED):
         n = int(counts.get(k, 0))
         if n <= 0:
             continue
-        r = ball(rs, n) if k == "ball" else tools(n) if k == "tool" else _box(k, rs, n)
+        r = (ball(rs, n) if k == "ball" else tools(n) if k == "tool"
+             else _box(k, rs, n, box_half if k == "bigbox" else None, box_mass if k == "bigbox" else None))
         recs += r
         kind += [KINDS.index(k)] * n
     idx = rs.permutation(len(recs))

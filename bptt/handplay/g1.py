@@ -25,13 +25,14 @@ Contacts (contype / conaffinity bits):
   box can be held against the chest; the arms pass through them.
 No gravity compensation: the arm servos hold arms, hands and object within the G1's torque limits (G1_GAINS)."""
 import copy
+import functools
 import json
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import numpy as np
 
-from handplay import bimanual, scene
+from handplay import bimanual, geom, scene
 
 SIDES = ("left", "right")
 ARM = ("shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow", "wrist_roll", "wrist_pitch", "wrist_yaw")
@@ -167,8 +168,8 @@ def _side(name):
     return "left" if name.startswith("left_") else "right" if name.startswith("right_") else None
 
 
-def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT_Z, cross="tips", arm_kp=5.0,
-          mount_roll=0.0, lean=LEAN, rim=RIM, visual=False):
+def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT_Z, cross="tips", arm_kp=bimanual.ARM_KP,
+          mount_roll=0.0, lean=LEAN, rim=RIM, visual=False, torso_col=False):
     """MJCF text of the G1 with two Sharpa hands at the table with one object.
 
     obj_body: the object's MJCF <body name="obj"> (text or element), placed by the caller's state (here on the table at
@@ -199,11 +200,12 @@ def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT
             g.set("rgba", "0.55 0.6 0.65 1")
             g.set("friction", f"{mu} 0.005 0.0001")
             if side is None:
-                g.set("contype", "0")
+                g.set("contype", "64" if torso_col else "0")
                 g.set("conaffinity", "2")
             else:
                 g.set("contype", "1")
-                g.set("conaffinity", "0")
+                arm_hit = torso_col and any(k in name for k in ("elbow", "wrist", "hand_C_MC"))
+                g.set("conaffinity", "64" if arm_hit else "0")
     # the hands
     roll = np.array([np.cos(mount_roll / 2), np.sin(mount_roll / 2), 0, 0])
     to_x = np.array([np.cos(np.pi / 4), 0, np.sin(np.pi / 4), 0])     # the hand's z onto the forearm's x
@@ -244,7 +246,10 @@ def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT
             if g.get("contype") in (None, "0") and g.get("conaffinity") in (None, "0"):
                 continue                                    # shapes only in explicit pairs (or drawing)
             g.set("contype", str(int(g.get("contype") or 0) | ct))
-            g.set("conaffinity", str(int(g.get("conaffinity") or 0) | ca))
+            ca_cur = int(g.get("conaffinity") or 0) | ca
+            if torso_col and any(k in b.get("name") for k in ("elbow", "wrist", "hand_C_MC", "_DP")):
+                ca_cur |= 64
+            g.set("conaffinity", str(ca_cur))
     # the arm servos (after the hands' in the actuator list)
     for side in SIDES:
         for n in arm_joints(side):
@@ -284,39 +289,12 @@ def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT
 G1_MESH_DIR = bimanual.G1_XML.parent / "assets"  # Menagerie's unitree_g1/assets STL files (not in git; drawing only)
 
 
-def add_visuals(xml, hand_vis_xml, mesh_dir=G1_MESH_DIR, mount=False):
-    """For drawing only: the scene's MJCF (build's text) with the visual meshes of the G1 (Menagerie's, from mesh_dir;
-    not its rubber hands) and of both Sharpa hands (hand_vis_xml: scene.compose(hand="sharpa", visual=True); the right
-    hand's meshes reflected through its y = 0 like its bodies, mesh scale y -1, pos (x, -y, z), quat qref), and the
-    robot's contact shapes in group 3 (hidden). The bodies, joints and state layout stay the scene's. mount: the
-    Sharpa's KUKA mount plate too (off: it pokes into the G1's wrist)."""
-    root = ET.fromstring(xml)
-    bodies = {b.get("name"): b for b in root.iter("body")}
-    pelvis = bodies["pelvis"]
-    for b in pelvis.iter("body"):                      # the contact shapes: hidden
-        for g in b.findall("geom"):
-            g.set("group", "3")
+def add_sharpa_visuals(root, bodies, hand_vis_xml, mount=False):
+    """Attach both Sharpa hands' visual meshes (reflected on the right) to the XML tree `root` / `bodies`."""
     asset = root.find("asset")
     if asset is None:
         asset = ET.Element("asset")
         root.insert(2, asset)
-    g1x = ET.parse(bimanual.G1_XML).getroot()
-    mat = {m.get("name"): m.get("rgba") for m in g1x.find("asset").findall("material")}
-    files = {m.get("name"): m.get("file") for m in g1x.find("asset").findall("mesh")}
-    used = set()
-    for b in g1x.iter("body"):
-        tgt = bodies.get(b.get("name"))
-        if tgt is None or tgt.get("name").startswith(("left_hand_", "right_hand_")):
-            continue
-        for g in b.findall("geom"):
-            if g.get("class") != "visual" or "rubber_hand" in g.get("mesh", ""):
-                continue
-            used.add(g.get("mesh"))
-            ET.SubElement(tgt, "geom", type="mesh", mesh="g1v_" + g.get("mesh"), pos=g.get("pos", "0 0 0"),
-                          quat=g.get("quat", "1 0 0 0"), rgba=mat.get(g.get("material", "silver"), "0.7 0.7 0.7 1"),
-                          contype="0", conaffinity="0", group="2", density="0")
-    for n in sorted(used):
-        ET.SubElement(asset, "mesh", name="g1v_" + n, file=str(Path(mesh_dir) / files[n]))
     hv = ET.fromstring(hand_vis_xml)
     vis_default = next(d for d in hv.iter("default") if d.get("class") == "sharpa_visual").find("geom").attrib
     hfiles = {m.get("name"): m for m in hv.find("asset").findall("mesh") if m.get("file")}
@@ -343,6 +321,51 @@ def add_visuals(xml, hand_vis_xml, mesh_dir=G1_MESH_DIR, mount=False):
         for side in SIDES:
             ET.SubElement(asset, "mesh", name=f"shv_{side}_{n}", file=m.get("file"),
                           scale=" ".join(f"{x:.9g}" for x in (sc if side == "left" else sc * bimanual.S)))
+
+
+def add_visuals(xml, hand_vis_xml, mesh_dir=G1_MESH_DIR, mount=False, g1_meshes=True):
+    """For drawing only: the scene's MJCF (build's text) with the visual meshes of the G1 (Menagerie's, from mesh_dir;
+    not its rubber hands; skipped if g1_meshes=False) and of both Sharpa hands (hand_vis_xml:
+    scene.compose(hand="sharpa", visual=True); the right hand's meshes reflected through its y = 0 like its bodies,
+    mesh scale y -1, pos (x, -y, z), quat qref), and the robot's contact shapes in group 3 (hidden). The bodies,
+    joints and state layout stay the scene's. mount: the Sharpa's KUKA mount plate too (off: it pokes into the G1's
+    wrist)."""
+    root = ET.fromstring(xml)
+    bodies = {b.get("name"): b for b in root.iter("body")}
+    pelvis = bodies["pelvis"]
+    if g1_meshes:
+        for b in pelvis.iter("body"):                  # hide all robot contact shapes when G1 meshes are present
+            for g in b.findall("geom"):
+                g.set("group", "3")
+        asset = root.find("asset")
+        if asset is None:
+            asset = ET.Element("asset")
+            root.insert(2, asset)
+        g1x = ET.parse(bimanual.G1_XML).getroot()
+        mat = {m.get("name"): m.get("rgba") for m in g1x.find("asset").findall("material")}
+        files = {m.get("name"): m.get("file") for m in g1x.find("asset").findall("mesh")}
+        used = set()
+        for b in g1x.iter("body"):
+            tgt = bodies.get(b.get("name"))
+            if tgt is None or tgt.get("name").startswith(("left_hand_", "right_hand_")):
+                continue
+            for g in b.findall("geom"):
+                if g.get("class") != "visual" or "rubber_hand" in g.get("mesh", ""):
+                    continue
+                used.add(g.get("mesh"))
+                ET.SubElement(tgt, "geom", type="mesh", mesh="g1v_" + g.get("mesh"), pos=g.get("pos", "0 0 0"),
+                              quat=g.get("quat", "1 0 0 0"), rgba=mat.get(g.get("material", "silver"), "0.7 0.7 0.7 1"),
+                              contype="0", conaffinity="0", group="2", density="0")
+        for n in sorted(used):
+            ET.SubElement(asset, "mesh", name="g1v_" + n, file=str(Path(mesh_dir) / files[n]))
+    else:                                              # keep G1 capsule limbs visible, hide only Sharpa hand contacts
+        for side in SIDES:
+            hroot = bodies.get(hand_root(side))
+            if hroot is not None:
+                for b in hroot.iter("body"):
+                    for g in b.findall("geom"):
+                        g.set("group", "3")
+    add_sharpa_visuals(root, bodies, hand_vis_xml, mount=mount)
     return ET.tostring(root, encoding="unicode")
 
 
@@ -372,12 +395,24 @@ def home(m, d, palm_pos, palm_R=None, iters=80):
     mujoco.mj_forward(m, d)
 
 
-def palm_down(side):
-    """The palm site's orientation with the palm facing down and the fingers pointing away from the robot (+x), from
-    the floating Sharpa scene at rest; the right hand's is its mirror image."""
+@functools.lru_cache(maxsize=2)
+def _palm_down_cached(side):
     import mujoco
     mf = mujoco.MjModel.from_xml_string(scene.compose(hand="sharpa"))
     df = mujoco.MjData(mf)
     mujoco.mj_forward(mf, df)
     R = df.site_xmat[mujoco.mj_name2id(mf, mujoco.mjtObj.mjOBJ_SITE, "grasp_site")].reshape(3, 3).copy()
     return R if side == "left" else np.diag(bimanual.S) @ R @ np.diag(bimanual.S)
+
+
+def palm_down(side):
+    """The palm site's orientation with the palm facing down and the fingers pointing away from the robot (+x), from
+    the floating Sharpa scene at rest; the right hand's is its mirror image."""
+    return _palm_down_cached(side).copy()
+
+
+def palm_orient(side, roll_in_rad=0.0):
+    """Palm orientation rotated inward around the forearm (+x) from palm_down by roll_in_rad:
+    0 = palm down, pi/2 = palm facing inward (thumbs up), 3*pi/4 = cupped 45 deg upward, pi = palm up."""
+    ang = -float(roll_in_rad) if side == "left" else float(roll_in_rad)
+    return geom.rotx(ang) @ palm_down(side)

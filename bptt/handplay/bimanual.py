@@ -22,7 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
-from handplay import scene
+from handplay import geom, scene
 
 S = np.array([1.0, -1.0, 1.0])
 G1_XML = Path(__file__).parent / "assets" / "g1" / "g1_mjlab.xml"
@@ -49,10 +49,7 @@ def qref(q):
 
 
 def qmul(a, b):
-    w1, x1, y1, z1 = a
-    w2, x2, y2, z2 = b
-    return np.array([w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2, w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
-                     w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2, w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2])
+    return geom.quat_mul(a, b)
 
 
 def mirror_bodies(sp, bodies):
@@ -355,8 +352,7 @@ def ik(m, d, dofs, site, pos, R, w_rot=0.3, iters=8, damp=0.05, q0=None):
         mujoco.mj_jacSite(m, d2, jp, jr, site)
         e_p = pos - d2.site_xpos[site]
         Rs = d2.site_xmat[site].reshape(3, 3)
-        E = R @ Rs.T
-        e_r = 0.5 * np.array([E[2, 1] - E[1, 2], E[0, 2] - E[2, 0], E[1, 0] - E[0, 1]])
+        e_r = geom.rotvec(R @ Rs.T)
         J = np.vstack([jp[:, dofs], w_rot * jr[:, dofs]])
         e = np.concatenate([e_p, w_rot * e_r])
         dq = J.T @ np.linalg.solve(J @ J.T + damp ** 2 * np.eye(6), e)
@@ -366,8 +362,7 @@ def ik(m, d, dofs, site, pos, R, w_rot=0.3, iters=8, damp=0.05, q0=None):
 
 
 def rotz(a):
-    c, s = np.cos(a), np.sin(a)
-    return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1.0]])
+    return geom.rotz(a)
 
 
 def script_grasp(m, d, hands, seconds, rate=0.06, lift=0.10, rec_at=None, rec=None):

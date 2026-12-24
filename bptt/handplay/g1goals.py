@@ -24,7 +24,8 @@ CROSS_YAW_DEG), and tilted by up to CROSS_TILT_DEG: these goals already break th
 the tool."""
 import numpy as np
 
-from handplay import two_hand_objects as tho
+from handplay import g1, geom, two_hand_objects as tho
+from handplay.geom import rodrigues
 
 DEX = 4
 FACE_DEG = 35.0
@@ -150,15 +151,6 @@ def sizes(P):
     return np.where((P["kind"] == tho.KINDS.index("tool"))[:, None], tool, out)
 
 
-def rodrigues(axis, ang):
-    axis = axis / np.linalg.norm(axis, axis=-1, keepdims=True)
-    K = np.zeros(axis.shape[:-1] + (3, 3))
-    K[..., 0, 1], K[..., 0, 2], K[..., 1, 2] = -axis[..., 2], axis[..., 1], -axis[..., 0]
-    K = K - np.swapaxes(K, -1, -2)
-    s, c = np.sin(ang)[..., None, None], np.cos(ang)[..., None, None]
-    return np.eye(3) + s * K + (1 - c) * (K @ K)
-
-
 def shape(P, k, capsule=True):
     """Object k's collision shape for drop(): handle (a capsule or cylinder along x, or a box), head box and centre."""
     return dict(cyl=bool(P["cyl"][k]), r=float(P["cyl_size"][k][0]), hl=float(P["cyl_size"][k][1]),
@@ -167,21 +159,52 @@ def shape(P, k, capsule=True):
 
 
 def drop(g, R):
-    """(...,) how far below its centre an object of shape g (shape()) reaches, turned by R (..., 3, 3) (as
-    handplay.env.HandPlay.clear_table)."""
-    up = R[..., 2, :]                                   # the world's vertical in the object's axes
-    along = np.abs(up[..., 0])
-    if g["cyl"]:
-        d = along * g["hl"] + g["r"] * (1.0 if g["capsule"] else np.sqrt(np.maximum(1.0 - along ** 2, 0.0)))
-    else:
-        d = np.sum(np.abs(up) * g["box"], -1)
-    if g["head_on"]:
-        d = np.maximum(d, np.sum(np.abs(up) * g["head"], -1) - up[..., 0] * g["head_x"])
-    return d
+    """(...,) how far below its centre an object of shape g (shape()) reaches, turned by R (..., 3, 3) (delegates to
+    geom.obj_drop)."""
+    P1 = dict(cyl=np.array([g["cyl"]]), cyl_size=np.array([[g["r"], g["hl"]]]), box=np.array([g["box"]]),
+              head=np.array([g["head"]]), head_x=np.array([g["head_x"]]), head_on=np.array([g["head_on"]]))
+    return geom.obj_drop(P1, np.zeros(R.shape[:-2], np.int32), np.asarray(R)[..., 2, :], g["capsule"], xp=np)
+
+
+def start(reach, P, k, kind, rng, tries=400, table_half_y=None):
+    """A start pose on the table for object k: (pos (3,), R (3, 3), ok bool)."""
+    sz = sizes(P)[k]
+    down = np.array([0.0, 0.0, -1.0])
+    best = None
+    half = np.array([P["box"][k][0] if not P["cyl"][k] else P["cyl_size"][k][1] + P["cyl_size"][k][0],
+                     P["box"][k][1] if not P["cyl"][k] else P["cyl_size"][k][0]])
+    reach_x = float(P["head_x"][k] + P["head"][k][0]) if P["head_on"][k] else 0.0
+    half[0] = max(half[0], reach_x)
+    hy = g1.TABLE["half_y"] if table_half_y is None else float(table_half_y)
+    room = np.array([g1.TABLE["half_x"], hy]) - 0.015
+    for _ in range(tries):
+        yaw = rng.uniform(-np.pi, np.pi)
+        R = geom.rotz(yaw)
+        ext = np.abs(R[:2, :2]) @ half
+        if (ext >= room).any():
+            continue
+        xy = rng.uniform(-(room - ext), room - ext)
+        p = np.array([xy[0], xy[1], float(P["rest_z"][k])])
+        if kind == tho.KINDS.index("tool"):
+            grip = p - GRIP * sz[0] * sz[1] * R[:, 0]
+            q = grip + np.array([0, 0, 0.03])
+            lf = bool(reach.ok("left", q[None], down[None])[0])
+            rt = bool(reach.ok("right", q[None], down[None])[0])
+            side = "left" if lf else "right"
+            good = lf != rt and bool(handle_ok(side, grip[None], R[None], sz[1:2])[0])
+        else:
+            good = bool(holdable(reach, np.array([kind]), p[None], R[None], sz[None])[0])
+        if good:
+            return p, R, True
+        best = best or (p, R)
+    if best is None:
+        return np.array([0.0, 0.0, float(P["rest_z"][k])]), geom.rotz(0.0), False
+    return best[0], best[1], False
 
 
 def chain(reach, kind, size, start_pos, start_R, n, rng, p_cross=0.0, delta_m=0.1, delta_deg=90.0, draws=GOAL_DRAWS,
-          zone_w=None, table=None, clear=0.005, free=None, redraws=8):
+          zone_w=None, table=None, clear=0.005, free=None, redraws=8, cross_from=0, via_overlap=False,
+          g0_z=None, z_min=None, vol_y=None, excl_y=0.0, force_cross_at=-1):
     """One chain of n goals (numpy, one object): positions (n, 3), rotations (n, 3, 3), each goal's zone (n,), whether
     it was a cross-zone draw (n,), whether the hands can hold it (n,; False where no candidate could be held and the
     first candidate was kept). table: the object's shape() for goals that clear the table top by `clear` (m) (None: no
@@ -190,25 +213,56 @@ def chain(reach, kind, size, start_pos, start_R, n, rng, p_cross=0.0, delta_m=0.
     and the table test (held False), then the first candidate."""
     pos, R = np.asarray(start_pos, float), np.asarray(start_R, float)
     lo, hi = np.array(VOL_LO), np.array(VOL_HI)
+    if vol_y is not None and vol_y > 0:
+        lo[1], hi[1] = -float(vol_y), float(vol_y)
+    if z_min is not None:
+        lo[2] = max(lo[2], float(z_min))
     name = tho.KINDS[kind]
     zw = np.asarray(ZONE_W.get(name, (1.0, 1.0, 1.0, 1.0)) if zone_w is None else zone_w, float)
     out_p, out_R, zones, cross, held = [], [], [], [], []
-    for _ in range(n):
+    pending_want = 0                                    # via_overlap: target exclusive zone (1 or 2) after a zone-3 midpoint
+    last_excl = 1 if pos[1] > 0 else 2                  # track current exclusive side for tools
+    for i in range(n):
+        want_mid = False
+        want_excl = 0
+        if pending_want:
+            want_excl = pending_want
+            pending_want = 0
+        elif (p_cross > 0) and ((i == force_cross_at) or ((i >= cross_from) and bool(rng.uniform() < p_cross))):
+            z = int(reach.zone(pos[None])[0])
+            cur = z if z in (1, 2) else last_excl
+            nxt = 2 if cur == 1 else 1
+            if via_overlap and z != 3 and (i + 1 < n):
+                want_mid = True
+                pending_want = nxt
+            else:
+                want_excl = nxt
+        cz = bool(want_excl)
         for _ in range(redraws):
-            cz = bool(rng.uniform() < p_cross)
-            if cz:                                      # a candidate in the other hand's own zone
-                z = int(reach.zone(pos[None])[0])
-                want = 2 if z == 1 else 1 if z == 2 else int(rng.choice([1, 2]))
+            if want_mid:                                # central overlap (zone 3) midpoint reachable by both hands
                 cand = rng.uniform(lo, hi, size=(draws * 8, 3))
-                cand = cand[reach.zone(cand) == want][:draws]
+                cand = cand[reach.zone(cand) == 3][:draws]
+                if len(cand) == 0:
+                    cand = rng.uniform(lo, hi, size=(draws, 3))
+                dp = cand - pos
+            elif cz:                                    # candidate in the receiving hand's exclusive zone
+                want = want_excl
+                cand = rng.uniform(lo, hi, size=(draws * 16, 3))
+                mask = reach.zone(cand) == want
+                if excl_y > 0:
+                    mask = mask & ((cand[:, 1] >= excl_y) if want == 1 else (cand[:, 1] <= -excl_y))
+                cand = cand[mask][:draws]
                 if len(cand) == 0:
                     cand = rng.uniform(lo, hi, size=(draws, 3))
                 dp = cand - pos
             else:
                 dp = rng.uniform(-delta_m, delta_m, size=(draws, 3))
             cp = np.clip(pos + dp, lo, hi)
-            if cz and name == "tool":                   # turned so that the handle points to the receiving hand
-                side = "left" if want == 1 else "right"
+            if i == 0 and g0_z is not None and not cz and not want_mid:
+                cp[:, 2] = rng.uniform(float(g0_z[0]), float(g0_z[1]), size=len(cp))
+            if (cz or want_mid) and name == "tool":     # point handle toward receiving hand (cz) or current holder (mid)
+                side_id = want if cz else last_excl
+                side = "left" if side_id == 1 else "right"
                 h = -R[:, 0]
                 u = np.asarray(SHOULDER[side][:2]) - cp[:, :2]
                 yaw = (np.arctan2(u[:, 1], u[:, 0]) - np.arctan2(h[1], h[0])
@@ -233,6 +287,9 @@ def chain(reach, kind, size, start_pos, start_R, n, rng, p_cross=0.0, delta_m=0.
         else:                                           # none the hands can hold: one clear of table and robot
             j = int(rng.choice(np.flatnonzero(ok_t))) if ok_t.any() else 0
         pos, R = cp[j], cR[j]
-        out_p.append(pos); out_R.append(R); zones.append(int(reach.zone(pos[None])[0])); cross.append(cz)
+        z_new = int(reach.zone(pos[None])[0])
+        if z_new in (1, 2):
+            last_excl = z_new
+        out_p.append(pos); out_R.append(R); zones.append(z_new); cross.append(cz)
         held.append(bool(ok[j]))
     return np.array(out_p), np.array(out_R), np.array(zones), np.array(cross), np.array(held)

@@ -801,17 +801,11 @@ def layout(m):
     """Index tables of the compiled scene (a mujoco.MjModel): joints, actuators, bodies, and for each actuator the
     joints its servo reads (the J0 servos read a tendon, the sum of two joints)."""
     import mujoco
+    from . import geom
     jid = lambda n: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n)
     bid = lambda n: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, n)
     names = [mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_ACTUATOR, i) for i in range(m.nu)]
-    read = np.zeros((m.nu, m.nq), np.float32)          # ctrl that holds a pose: read @ qpos
-    for i, n in enumerate(names):
-        if int(m.actuator_trntype[i]) == int(mujoco.mjtTrn.mjTRN_TENDON):
-            t = int(m.actuator_trnid[i, 0])
-            for w in range(m.tendon_adr[t], m.tendon_adr[t] + m.tendon_num[t]):
-                read[i, m.jnt_qposadr[m.wrap_objid[w]]] = m.wrap_prm[w]
-        else:
-            read[i, m.jnt_qposadr[m.actuator_trnid[i, 0]]] = 1.0
+    read = geom.act_read_matrix(m)
     oj = jid("obj")
     pad = {j for j in range(m.njnt) if (mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_JOINT, j) or "").startswith("pad")}
     hand_q = np.array([m.jnt_qposadr[j] for j in range(m.njnt) if j != oj and j not in pad], np.int32)
@@ -840,20 +834,8 @@ def rest(m, L):
 
 def pose0(m, L):
     """The start pose before noise: qpos0 with the four fingers bent a little and the thumb opposed."""
-    q = np.array(m.qpos0, np.float32)
-    for j in range(m.njnt):
-        a, name = int(m.jnt_qposadr[j]), L["joint_names"][j]
-        if L["hand"] == "shadow":
-            if name.endswith("J3") and name[3:5] in ("FF", "MF", "RF", "LF"):
-                q[a] = 0.3
-            if name == "rh_THJ4":
-                q[a] = 1.0
-        else:
-            if name.endswith("_MCP_FE") and "thumb" not in name:
-                q[a] = 0.3
-            if name == "left_1_thumb_CMC_FE":
-                q[a] = 0.6
-    return q
+    from . import geom
+    return geom.finger_pose0(m, L["joint_names"], L["hand"])
 
 
 def arm_home(m, L, q0, pos, mat, pose=None):
