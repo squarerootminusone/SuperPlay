@@ -8,6 +8,7 @@ against the box or the plane (the engine's exact routines, no convex iteration):
 - the forearm, the wrist and the knuckle hubs (a mesh and cylinders) do not collide;
 - hand parts do not collide with each other unless self_collide is set.
 """
+import dataclasses
 import json
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -242,38 +243,74 @@ def p2p_table(xml):
     return ET.tostring(root, encoding="unicode")
 
 
-def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_collide=False, kp_lin=20000.0,
-            kv_lin=800.0, kp_rot=400.0, kv_rot=20.0, lin_range=(0.35, 0.35, 0.5), rot_range=(0.8, 0.8, 1.6),
-            obj_first=False, shape="box", half_y=0.0, half_z=0.0, arm="", arm_x=-1.1, arm_z=0.0, cone="elliptic",
-            obj_solimp="", hand="shadow", arm_table=False, visual=False, p2p=None, nativeccd=False, self_pairs="",
-            self_margin=0.0, hand_shapes="fit", hand_contact="", self_contact="", hand_margin=0.0, hand_pad=0.0, lpeg=None):
-    """MJCF text of the scene. shape="lpeg" with lpeg=dict(la, w, lb, h): the L-peg (lpeg_body). self_pairs (Sharpa only): explicit hand-hand contact pairs (sharpa_self_pairs). nativeccd: MuJoCo's native CCD on (box-box and the cylinder pairs by GJK/EPA in both
-    simulators); off (default): box-box by the separating-axis routine, but MuJoCo C then collides cylinder pairs
-    with libccd while the engine always uses native CCD for them. shape="p2p" with p2p=p2p_bounds(pool): Play2Perfect's handle-and-head object body
-    (p2p_body) at the pool's largest sizes, whose per-world sizes the engine sets. The base joints are named base_<x|y|z|rx|ry|rz>, their servos base_a<...>, the object
-    body, joint and geom `obj`, the palm site `grasp_site` (from the published model). With arm="iiwa14" the hand
-    sits on the flange of a KUKA iiwa 14 (joints joint1..7, servos actuator1..7) in place of the servo base.
-    hand: "shadow" (Menagerie's right Shadow hand) or "sharpa" (Play2Perfect's left Sharpa hand). visual: the same
-    scene with the visual meshes of the Sharpa and the arm and their collision shapes hidden (for drawing; the
-    state layout is the same)."""
-    assert hand in HANDS, hand
-    if hand == "sharpa":
-        return _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, kv_lin, kp_rot, kv_rot,
-                               lin_range, rot_range, obj_first, shape, half_y, half_z, arm, arm_x, arm_z, cone,
-                               obj_solimp, arm_table, visual, p2p, nativeccd, self_pairs, self_margin, hand_shapes,
-                               hand_contact, self_contact, hand_margin, hand_pad, lpeg)
-    assert not self_pairs and hand_shapes == "fit" and not hand_contact and not self_contact and not hand_margin and not hand_pad, \
+@dataclasses.dataclass(frozen=True)
+class SceneSpec:
+    """Typed specification for scene.compose (replaces 34-arg plumbing across compose / _compose_sharpa / _finish)."""
+    half: float = 0.03
+    mass: float = 0.1
+    mu: float = 1.0
+    timestep: float = 0.002
+    iterations: int = 50
+    self_collide: bool = False
+    kp_lin: float = 20000.0
+    kv_lin: float = 800.0
+    kp_rot: float = 400.0
+    kv_rot: float = 20.0
+    lin_range: tuple = (0.35, 0.35, 0.5)
+    rot_range: tuple = (0.8, 0.8, 1.6)
+    obj_first: bool = False
+    shape: str = "box"
+    half_y: float = 0.0
+    half_z: float = 0.0
+    arm: str = ""
+    arm_x: float = -1.1
+    arm_z: float = 0.0
+    cone: str = "elliptic"
+    obj_solimp: str = ""
+    hand: str = "shadow"
+    arm_table: bool = False
+    visual: bool = False
+    p2p: object = None
+    nativeccd: bool = False
+    self_pairs: str = ""
+    self_margin: float = 0.0
+    hand_shapes: str = "fit"
+    hand_contact: str = ""
+    self_contact: str = ""
+    hand_margin: float = 0.0
+    hand_pad: float = 0.0
+    lpeg: object = None
+
+
+def compose(spec=None, **kw):
+    """MJCF text of the scene. Accepts a SceneSpec or keyword overrides (all SceneSpec fields).
+
+    shape="lpeg" with lpeg=dict(la, w, lb, h): the L-peg (lpeg_body). self_pairs (Sharpa only): explicit hand-hand
+    contact pairs (sharpa_self_pairs). nativeccd: MuJoCo's native CCD on (box-box and the cylinder pairs by GJK/EPA
+    in both simulators); off (default): box-box by the separating-axis routine, but MuJoCo C then collides cylinder
+    pairs with libccd while the engine always uses native CCD for them. shape="p2p" with p2p=p2p_bounds(pool):
+    Play2Perfect's handle-and-head object body (p2p_body) at the pool's largest sizes, whose per-world sizes the
+    engine sets. The base joints are named base_<x|y|z|rx|ry|rz>, their servos base_a<...>, the object body, joint
+    and geom `obj`, the palm site `grasp_site` (from the published model). With arm="iiwa14" the hand sits on the
+    flange of a KUKA iiwa 14 (joints joint1..7, servos actuator1..7) in place of the servo base. hand: "shadow"
+    (Menagerie's right Shadow hand) or "sharpa" (Play2Perfect's left Sharpa hand). visual: the same scene with the
+    visual meshes of the Sharpa and the arm and their collision shapes hidden (for drawing; state layout unchanged)."""
+    s = SceneSpec(**kw) if spec is None else (dataclasses.replace(spec, **kw) if kw else spec)
+    assert s.hand in HANDS, s.hand
+    if s.hand == "sharpa":
+        return _compose_sharpa(s)
+    assert not s.self_pairs and s.hand_shapes == "fit" and not s.hand_contact and not s.self_contact and not s.hand_margin and not s.hand_pad, \
         "self_pairs, hand_shapes, hand_contact, self_contact: the Sharpa hand only"
     root = ET.parse(HAND_XML).getroot()
     comp = root.find("compiler")
     comp.attrib.pop("meshdir", None)
     opt = root.find("option")
-    opt.set("timestep", str(timestep))
+    opt.set("timestep", str(s.timestep))
     opt.set("integrator", "implicitfast")
-    opt.set("iterations", str(iterations))
-    opt.set("cone", cone)                             # the published hand: elliptic (with impratio 10)
+    opt.set("iterations", str(s.iterations))
+    opt.set("cone", s.cone)                             # the published hand: elliptic (with impratio 10)
     opt.set("ls_iterations", "20")
-    if not nativeccd:   # box-box through the separating-axis routine in both simulators
+    if not s.nativeccd:   # box-box through the separating-axis routine in both simulators
         ET.SubElement(opt, "flag", nativeccd="disable")
     for el in root.findall("asset"):
         root.remove(el)
@@ -304,22 +341,18 @@ def compose(half=0.03, mass=0.1, mu=1.0, timestep=0.002, iterations=50, self_col
                 g.set("conaffinity", "0")
             else:                                     # hand: collides with the object and the table
                 g.set("contype", "1")
-                g.set("conaffinity", "1" if self_collide else "0")
+                g.set("conaffinity", "1" if s.self_collide else "0")
             g.set("rgba", "0.85 0.6 0.35 1")
             g.set("group", "0")
     wb.remove(hand)
-    return _finish(root, wb, hand, (FLANGE, "1 0 0 0"), MOUNT_QUAT, mu, kp_lin, kv_lin, kp_rot, kv_rot, lin_range,
-                   rot_range, obj_first, shape, half, half_y, half_z, mass, arm, arm_x, arm_z, obj_solimp, arm_table,
-                   visual, p2p, lpeg)
+    return _finish(root, wb, hand, (FLANGE, "1 0 0 0"), MOUNT_QUAT, s)
 
 
-
-def _finish(root, wb, hand, mount, floating_quat, mu, kp_lin, kv_lin, kp_rot, kv_rot, lin_range, rot_range, obj_first,
-            shape, half, half_y, half_z, mass, arm, arm_x, arm_z, obj_solimp, arm_table, visual, p2p=None, lpeg=None):
+def _finish(root, wb, hand, mount, floating_quat, s):
     """The parts both hands share: the arm or the servo base, the table, the object and the base servos."""
-    if arm:
-        assert arm == "iiwa14", arm
-        top = add_arm(root, hand, arm_x, arm_z, mount, arm_table, visual)
+    if s.arm:
+        assert s.arm == "iiwa14", s.arm
+        top = add_arm(root, hand, s.arm_x, s.arm_z, mount, s.arm_table, s.visual)
     else:
         hand.set("pos", "0 0 0")
         hand.set("quat", floating_quat)
@@ -337,34 +370,34 @@ def _finish(root, wb, hand, mount, floating_quat, mu, kp_lin, kv_lin, kp_rot, kv
             cur = b
         cur.append(hand)
     wb.append(ET.fromstring('<light pos="0.3 -0.4 1.5" dir="-0.2 0.3 -1" diffuse="0.6 0.6 0.6"/>'))
-    wb.append(ET.fromstring(f'<geom name="table" type="plane" size="1 1 0.05" friction="{mu} 0.005 0.0001" '
-                            f'contype="0" conaffinity="{7 if arm_table else 3}" rgba="0.75 0.77 0.8 1"/>'))
+    wb.append(ET.fromstring(f'<geom name="table" type="plane" size="1 1 0.05" friction="{s.mu} 0.005 0.0001" '
+                            f'contype="0" conaffinity="{7 if s.arm_table else 3}" rgba="0.75 0.77 0.8 1"/>'))
     wb.append(top)
     # obj_first: the cube's free joint leads the state (qpos 0:7), as NablaPO's world model requires
-    if shape == "p2p":
-        assert p2p is not None and not obj_first, "shape p2p: needs p2p bounds, not with obj_first"
-        wb.append(ET.fromstring(p2p_body(p2p, mu, obj_solimp)))
-        return _actuators(root, arm, kp_lin, kv_lin, kp_rot, kv_rot, lin_range, rot_range)
-    if shape == "lpeg":
-        assert lpeg is not None and not obj_first, "shape lpeg: needs the peg's sizes, not with obj_first"
-        wb.append(ET.fromstring(lpeg_body(lpeg, mass, mu, obj_solimp)))
-        return _actuators(root, arm, kp_lin, kv_lin, kp_rot, kv_rot, lin_range, rot_range)
-    geom, rest_z = obj_geom(shape, half, half_y, half_z)
-    (wb.append if not obj_first else (lambda el: wb.insert(0, el)))(ET.fromstring(
+    if s.shape == "p2p":
+        assert s.p2p is not None and not s.obj_first, "shape p2p: needs p2p bounds, not with obj_first"
+        wb.append(ET.fromstring(p2p_body(s.p2p, s.mu, s.obj_solimp)))
+        return _actuators(root, s)
+    if s.shape == "lpeg":
+        assert s.lpeg is not None and not s.obj_first, "shape lpeg: needs the peg's sizes, not with obj_first"
+        wb.append(ET.fromstring(lpeg_body(s.lpeg, s.mass, s.mu, s.obj_solimp)))
+        return _actuators(root, s)
+    geom, rest_z = obj_geom(s.shape, s.half, s.half_y, s.half_z)
+    (wb.append if not s.obj_first else (lambda el: wb.insert(0, el)))(ET.fromstring(
         f'<body name="obj" pos="0 0 {rest_z}"><freejoint name="obj"/><geom name="obj" {geom} '
-        f'mass="{mass}" condim="3" friction="{mu} 0.005 0.0001" contype="2" '
+        f'mass="{s.mass}" condim="3" friction="{s.mu} 0.005 0.0001" contype="2" '
         f'conaffinity="1" rgba="0.2 0.5 0.85 1"'
-        + obj_contact(obj_solimp) + '/></body>'))
-    return _actuators(root, arm, kp_lin, kv_lin, kp_rot, kv_rot, lin_range, rot_range)
+        + obj_contact(s.obj_solimp) + '/></body>'))
+    return _actuators(root, s)
 
 
-def _actuators(root, arm, kp_lin, kv_lin, kp_rot, kv_rot, lin_range, rot_range):
+def _actuators(root, s):
     act = root.find("actuator")
-    for (n, typ, _), r in zip(() if arm else BASE, tuple(lin_range) + tuple(rot_range)):
+    for (n, typ, _), r in zip(() if s.arm else BASE, tuple(s.lin_range) + tuple(s.rot_range)):
         lin = typ == "slide"
         lo = 0.0 if n == "z" else -r                  # the base origin stays above the table
-        ET.SubElement(act, "position", name=f"base_a{n}", joint=f"base_{n}", kp=str(kp_lin if lin else kp_rot),
-                      kv=str(kv_lin if lin else kv_rot), ctrlrange=f"{lo} {r}",
+        ET.SubElement(act, "position", name=f"base_a{n}", joint=f"base_{n}", kp=str(s.kp_lin if lin else s.kp_rot),
+                      kv=str(s.kv_lin if lin else s.kv_rot), ctrlrange=f"{lo} {r}",
                       forcerange="-10000 10000")
     return ET.tostring(root, encoding="unicode")
 

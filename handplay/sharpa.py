@@ -90,29 +90,26 @@ def sharpa_self_pairs(mode):
     return out
 
 
-def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, kv_lin, kp_rot, kv_rot, lin_range,
-                    rot_range, obj_first, shape, half_y, half_z, arm, arm_x, arm_z, cone, obj_solimp, arm_table, visual,
-                    p2p=None, nativeccd=False, self_pairs="", self_margin=0.0, hand_shapes="fit", hand_contact="",
-                    self_contact="", hand_margin=0.0, hand_pad=0.0, lpeg=None):
+def _compose_sharpa(s):
     meta = json.loads(SHARPA_META.read_text())
     root = ET.parse(SHARPA_XML).getroot()
     _sharpa_mod(root)
     comp = root.find("compiler")
     comp.attrib.pop("meshdir", None)
     opt = root.find("option")
-    opt.set("timestep", str(timestep))
+    opt.set("timestep", str(s.timestep))
     import os
     opt.set("integrator", "Euler" if "euler" in os.environ.get("HP_SHARPA_MOD", "").split(",") else "implicitfast")
-    opt.set("iterations", str(iterations))
-    opt.set("cone", cone)
+    opt.set("iterations", str(s.iterations))
+    opt.set("cone", s.cone)
     opt.set("ls_iterations", "20")
-    if not nativeccd:
+    if not s.nativeccd:
         ET.SubElement(opt, "flag", nativeccd="disable")
     asset = root.find("asset")
     for el in asset.findall("mesh"):
         if el.get("file") is None:                     # a convex hull given by its points (<body>_hull): kept
             continue
-        if visual:
+        if s.visual:
             el.set("file", str(MESH_DIR / el.get("file")))
         else:                                          # the visual meshes: drawing only
             asset.remove(el)
@@ -124,27 +121,23 @@ def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, 
     for body in hand.iter("body"):
         for g in list(body.findall("geom")):
             if g.get("class") == "sharpa_visual":
-                if not visual:
+                if not s.visual:
                     body.remove(g)
                 continue
             if g.get("class") in ("sharpa_enclose", "sharpa_self"):   # in no contact (but the explicit pairs) unless
                 continue                                               # hand_shapes=enclose (below: the enclosing ones)
             g.set("contype", "1")                     # hand: collides with the object and the table
-            g.set("conaffinity", "1" if self_collide else "0")
+            g.set("conaffinity", "1" if s.self_collide else "0")
             g.set("rgba", "0.85 0.6 0.35 1")
-            g.set("group", "3" if visual else "0")
-    assert hand_shapes in ("fit", "enclose"), f"hand_shapes={hand_shapes!r}: 'fit' or 'enclose'"
-    # shapes that enclose each link's visual meshes (<body>_e, class sharpa_enclose: in no contact). Unused (no env
-    # pairs, hand_shapes=fit), they and their class leave the model, so it stays the model without them. hand_shapes=
-    # enclose: they are the hand's contact shapes with the object and the table (the fitted <body>_c then touch nothing
-    # but the explicit side-by-side pairs); fit: they serve only the self pairs
-    enc = hand_shapes == "enclose"
-    if self_pairs == "env" or enc:
+            g.set("group", "3" if s.visual else "0")
+    assert s.hand_shapes in ("fit", "enclose"), f"hand_shapes={s.hand_shapes!r}: 'fit' or 'enclose'"
+    enc = s.hand_shapes == "enclose"
+    if s.self_pairs == "env" or enc:
         for body in hand.iter("body"):
             for g in body.findall("geom"):
                 if g.get("class") == "sharpa_enclose" and enc:
-                    g.attrib.update({"contype": "1", "conaffinity": "1" if self_collide else "0",
-                                     "group": "3" if visual else "0", "rgba": "0.85 0.6 0.35 1"})
+                    g.attrib.update({"contype": "1", "conaffinity": "1" if s.self_collide else "0",
+                                     "group": "3" if s.visual else "0", "rgba": "0.85 0.6 0.35 1"})
                 elif g.get("name") == f"{body.get('name')}_c" and enc:
                     g.attrib.update(contype="0", conaffinity="0", group="4")
     else:
@@ -156,7 +149,7 @@ def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, 
             for k in list(d):
                 if k.tag == "default" and k.get("class") == "sharpa_enclose":
                     d.remove(k)
-    if self_pairs != "env":     # the side slabs (<body>_s, class sharpa_self) serve only the env pairs
+    if s.self_pairs != "env":     # the side slabs (<body>_s, class sharpa_self) serve only the env pairs
         for body in hand.iter("body"):
             for g in body.findall("geom"):
                 if g.get("class") == "sharpa_self":
@@ -165,7 +158,7 @@ def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, 
             for k in list(d):
                 if k.tag == "default" and k.get("class") == "sharpa_self":
                     d.remove(k)
-    if hand_pad > 0:            # the hand's contacts with the object and the table by copies of the enclosing shapes
+    if s.hand_pad > 0:            # the hand's contacts with the object and the table by copies of the enclosing shapes
         assert enc, "hand_pad needs hand_shapes=enclose"    # hand_pad (m) larger all round (<body>_w); the explicit self
         for body in hand.iter("body"):                      # pairs keep <body>_e, which then touch nothing else
             for g in list(body.findall("geom")):
@@ -175,32 +168,32 @@ def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, 
                 w.set("name", g.get("name")[:-2] + "_w")
                 sz = [float(x) for x in g.get("size").split()]
                 if g.get("type") == "box":
-                    sz = [x + hand_pad for x in sz]
+                    sz = [x + s.hand_pad for x in sz]
                 else:
                     assert g.get("type") in ("capsule", "sphere"), g.get("type")
-                    sz[0] += hand_pad
+                    sz[0] += s.hand_pad
                 w.set("size", " ".join(f"{x:.6g}" for x in sz))
                 g.attrib.update(contype="0", conaffinity="0", group="4")
                 body.insert(list(body).index(g) + 1, w)
-    if hand_margin > 0:         # the hand's contacts with the object and the table start hand_margin (m) before touch: the
-        for g in hand.iter("geom"):     # soft contact's give happens in that gap, not in the shapes (that enclose the meshes)
+    if s.hand_margin > 0:         # the hand's contacts with the object and the table start hand_margin (m) before touch
+        for g in hand.iter("geom"):
             if g.get("contype") == "1":
-                g.set("margin", f"{hand_margin:g}")
-    if hand_contact:            # every contact of the hand (with the object and the table) takes the hand's solimp/solref
-        si, _, sr = hand_contact.partition(";")
+                g.set("margin", f"{s.hand_margin:g}")
+    if s.hand_contact:            # every contact of the hand (with the object and the table) takes the hand's solimp/solref
+        si, _, sr = s.hand_contact.partition(";")
         for g in hand.iter("geom"):
             g.set("priority", "2")
             if si:
                 g.set("solimp", si.replace(",", " "))
             if sr:
                 g.set("solref", sr.replace(",", " "))
-    if self_pairs:
+    if s.self_pairs:
         con = root.find("contact")
         if con is None:
             con = ET.SubElement(root, "contact")
-        for g1, g2 in sharpa_self_pairs(self_pairs):
-            at = SELF_PAIR_ATTR | dict(margin=f"{self_margin:g}")
-            si, _, sr = self_contact.partition(";")
+        for g1, g2 in sharpa_self_pairs(s.self_pairs):
+            at = SELF_PAIR_ATTR | dict(margin=f"{s.self_margin:g}")
+            si, _, sr = s.self_contact.partition(";")
             at.update({k: v.replace(",", " ") for k, v in (("solimp", si), ("solref", sr)) if v})
             ET.SubElement(con, "pair", geom1=g1, geom2=g2, **at)
     # The engine reads its tendon-actuator table without checking that there is one: with no tendon actuator (the
@@ -215,12 +208,10 @@ def _compose_sharpa(half, mass, mu, timestep, iterations, self_collide, kp_lin, 
     wb.remove(hand)
     # Inert slide joints (no shape, no force, gravity compensated) bring the model to 36 DoF, as every Shadow scene
     # (the size tested to run). The first carries that tendon. layout() leaves them out of the policy's inputs.
-    nv = 22 + (7 if arm else 6) + 6
+    nv = 22 + (7 if s.arm else 6) + 6
     for k in range(max(1, 36 - nv)):
         b = ET.SubElement(wb, "body", name=f"pad{k}", pos=f"0 0 {-0.5 - 0.1 * k}", gravcomp="1")
         ET.SubElement(b, "joint", name=f"pad{k}", type="slide", axis="0 0 1", damping="1", armature="0.01")
         ET.SubElement(b, "inertial", pos="0 0 0", mass="0.01", diaginertia="1e-5 1e-5 1e-5")
     from .scene import _finish
-    return _finish(root, wb, hand, (meta["mount_pos"], meta["mount_quat"]), meta["floating_quat"], mu, kp_lin, kv_lin,
-                   kp_rot, kv_rot, lin_range, rot_range, obj_first, shape, half, half_y, half_z, mass, arm, arm_x,
-                   arm_z, obj_solimp, arm_table, visual, p2p, lpeg)
+    return _finish(root, wb, hand, (meta["mount_pos"], meta["mount_quat"]), meta["floating_quat"], s)
