@@ -12,7 +12,7 @@ MINS=${MINS:-20}
 TRAIN=${TRAIN:-1}
 mkdir -p "$RUN"
 UE="uenv --repo /capstor/scratch/cscs/paulmist/ne-implicit/.uenv run pytorch/v2.9.1:v2 --view=default --"
-XLA_CBW="--xla_gpu_enable_command_buffer=+WHILE,+CONDITIONAL,+DYNAMIC_SLICE_FUSION,+CUSTOM_CALL,+CUBLAS,+CUBLASLT --xla_gpu_graph_min_graph_size=1"
+XLA_CBW="--xla_gpu_enable_command_buffer=+WHILE,+CONDITIONAL,+DYNAMIC_SLICE_FUSION,+CUSTOM_CALL,+CUBLAS,+CUBLASLT --xla_gpu_graph_min_graph_size=1 --xla_gpu_command_buffer_scheduling_mode=CONCURRENT"
 echo "job $SLURM_JOB_ID $(hostname) $(date +%T) mins=$MINS train=$TRAIN run=$RUN"
 
 # Link G1 visual STLs if present on /capstor so renders use the full G1 meshes

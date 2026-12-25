@@ -100,8 +100,10 @@ class HandEnv(BenchEnv):
 
     def _late_draws(self, aux):
         """This step's lags (B,) of the action, the observation and the object pose, position noise (B, 3), rotation
-        noise as a quaternion (B, 4)."""
+        noise as a quaternion (B, 4); named, so that the backward pass keeps them (HandplayTask.build) instead of
+        hashing again."""
         import jax
+        from jax.ad_checkpoint import checkpoint_name
         c, f32 = self.cfg, jnp.float32
 
         def draw(seed, k):
@@ -112,7 +114,7 @@ class HandEnv(BenchEnv):
             half = 0.5 * np.pi / 180.0 * c.noise_obj_rot * jax.random.uniform(k[5], (), f32, -1.0, 1.0)
             q = jnp.concatenate([jnp.cos(half)[None], jnp.sin(half) * ax / jnp.sqrt(jnp.sum(ax * ax) + 1e-12)])
             return (*lag, c.noise_obj_pos * jax.random.normal(k[3], (3,), f32), q)
-        return jax.vmap(draw)(aux["gseed"], aux["lq_n"])
+        return tuple(checkpoint_name(x, "late_draws") for x in jax.vmap(draw)(aux["gseed"], aux["lq_n"]))
 
     def _late_obs(self, ts, pose_q, draws):
         """The observation of state ts with a pose of the queue pose_q (B, K, 7), late and noisy."""
@@ -306,14 +308,9 @@ class HandEnv(BenchEnv):
                     g0, g1 = (float(x) for x in c.grip_ramp.split(","))
                     w = w * jnp.clip((g - g0) / (g1 - g0), 0.0, 1.0)
                 info["grip_w"] = w * jnp.ones_like(g) * mr
-        if "tol" in a:                                 # the batch's goal tolerance (m; the curriculum's, -1 until known)
+        if "tol" in a:                                 # the goal tolerance (m; the curriculum's, -1 until known)
             t = jax.lax.stop_gradient(a["tol"])
-            known = t > 0
-            if c.cur_mode == "batch":
-                tb = jnp.where(jnp.any(known), jnp.min(jnp.where(known, t, 1.0)), -1.0)
-                info["p2p_tol"] = tb * jnp.ones_like(t) * mr
-            else:
-                info["p2p_tol"] = jnp.where(known, t, -1.0) * mr
+            info["p2p_tol"] = jnp.where(t > 0, t, -1.0) * mr
         return r, info
 
     def smooth_delta(self, prev, state):
@@ -582,9 +579,8 @@ class HandplayTask(BenchTask):
                "iterations": task.iterations, "pairs": int(task.model.npair)}
         pol = None
         if self.cfg.remat_names:
-            import jax
-            from nablaengine.jax_ffi import REMAT_NAMES
-            pol = jax.checkpoint_policies.save_only_these_names(*REMAT_NAMES)
+            from nablaengine.jax_ffi import remat_policy
+            pol = remat_policy("late_draws", "curriculum")
         return Built(env=env, space=SamplerSpace("env", 0), record=rec, batch_sizes=tuple(ctx["batch_sizes"]),
                      remat_policy=pol)
 

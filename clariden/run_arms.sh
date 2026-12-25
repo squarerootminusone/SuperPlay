@@ -31,7 +31,7 @@ xla_preset() {  # named XLA flag sets (a token "%XLA=<name>")
     nocb) echo "--xla_gpu_enable_command_buffer=";;
     lhs) echo "--xla_gpu_enable_latency_hiding_scheduler=true";;
     opt) echo "--xla_gpu_autotune_level=4 --xla_gpu_enable_latency_hiding_scheduler=true --xla_gpu_enable_while_loop_double_buffering=true";;
-    cbw) echo "--xla_gpu_enable_command_buffer=+WHILE,+CONDITIONAL,+DYNAMIC_SLICE_FUSION,+CUSTOM_CALL,+CUBLAS,+CUBLASLT --xla_gpu_graph_min_graph_size=1";;  # CUDA graphs over loops too
+    cbw) echo "--xla_gpu_enable_command_buffer=+WHILE,+CONDITIONAL,+DYNAMIC_SLICE_FUSION,+CUSTOM_CALL,+CUBLAS,+CUBLASLT --xla_gpu_graph_min_graph_size=1 --xla_gpu_command_buffer_scheduling_mode=CONCURRENT";;  # CUDA graphs over loops too, independent kernels side by side
     cbwdump) echo "$(xla_preset cbw) --xla_dump_to=$RUN/xla_dump --xla_dump_hlo_as_text --xla_dump_hlo_module_re=.*actor_step.*";;  # cbw + the actor step's HLO
     *) echo "";;
   esac

@@ -17,7 +17,7 @@ fi
 t0=$SECONDS
 echo "arm $NEW gpu $G start $(date +%T) resume from the warm checkpoint, $HOURS h"
 env CUDA_VISIBLE_DEVICES=$G XLA_PYTHON_CLIENT_PREALLOCATE=false \
-  XLA_FLAGS="--xla_gpu_enable_command_buffer=+WHILE,+CONDITIONAL,+DYNAMIC_SLICE_FUSION,+CUSTOM_CALL,+CUBLAS,+CUBLASLT --xla_gpu_graph_min_graph_size=1" \
+  XLA_FLAGS="--xla_gpu_enable_command_buffer=+WHILE,+CONDITIONAL,+DYNAMIC_SLICE_FUSION,+CUSTOM_CALL,+CUBLAS,+CUBLASLT --xla_gpu_graph_min_graph_size=1 --xla_gpu_command_buffer_scheduling_mode=CONCURRENT" \
   timeout --kill-after=30 $(python -c "print(int($HOURS * 5400 + 900))") \
   nablapo-train --out $RUN/$NEW --resume latest --set run.hours=$HOURS >> $RUN/$NEW.log 2>&1 < /dev/null
 echo "arm $NEW gpu $G rc=$? $((SECONDS - t0)) s $(date +%T) $(grep -m1 'resumed from' $RUN/$NEW.log) $(grep -m1 'compiled the update' $RUN/$NEW.log)"

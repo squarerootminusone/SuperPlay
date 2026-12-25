@@ -11,14 +11,14 @@ Dexterous tool play and assembly with a Sharpa hand on a KUKA arm, built on
 
 Benchmarked on [Play2Perfect](https://arxiv.org/abs/2606.26428) with a 6.67 ms physics step (float32 on GH200; MuJoCo C in float64 on 288 CPU cores). Charts from [NablaEngine](https://github.com/squarerootminusone/NablaEngine).
 
-### Current `m31` + `NablaPO` Training Throughput (`configs/p2p_tools*.toml`)
+### Current Training Throughput (`configs/p2p_tools*.toml`; GH200 with engine `m32`, B200 with `m31`)
 
 | Hardware | Worlds | Sec / update | Throughput | Nsight GPU breakdown (engine / matmul / XLA / other) |
 |---|---:|---:|---:|---|
-| 1× GH200 | 1,024 | **0.115 s** | **285k samples/s** *(279k on 4-slot node)* | 57.7 / 13.3 / 38.4 / 2.2 ms |
-| 1× GH200 | 2,048 | **0.156 s** | **420k samples/s** | 84.1 / 17.7 / 49.3 / 2.5 ms |
-| 4× GH200 (`jax.pmap`) | 4×1,024 | **0.147 s** | **895k samples/s** | — |
-| 4× GH200 (`jax.pmap`) | 4×2,048 | **0.197 s** | **1.33M samples/s** | — |
+| 1× GH200 | 1,024 | **0.097 s** | **339k samples/s** *(4 runs per node)* | 51.4 / 14.6 / 23.4 / 1.7 ms *(overlaps counted once)* |
+| 1× GH200 | 2,048 | **0.138 s** | **476k samples/s** *(4 runs per node)* | — |
+| 4× GH200 (`jax.pmap`) | 4×1,024 | **0.106 s** | **1.24M samples/s** | — |
+| 4× GH200 (`jax.pmap`) | 4×2,048 | **0.147 s** | **1.78M samples/s** | — |
 | 1× B200 | 4,096 | **0.223 s** | **588k samples/s** *(613k @ 16k)* | 133.6 / 17.6 / 60.7 / 3.8 ms |
 
 ## Additions over Play2Perfect

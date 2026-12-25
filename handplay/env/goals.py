@@ -4,11 +4,31 @@ import math
 import jax
 import jax.numpy as jnp
 import numpy as np
+from jax.ad_checkpoint import checkpoint_name
 
 from .. import geom, scene
 from ..so3 import F32, mm, mv, norm, quat_mat, rodrigues
 from .constants import (BANK_EVAL, GOAL_DRAWS, IIWA_SHOULDER_Z, P2P_DELTA_DEG, P2P_DELTA_M, P2P_MAX_GOALS,
                         P2P_VOL_HI, P2P_VOL_LO)
+
+
+def _gpu_max(*xs):
+    """Each scalar's largest value over the GPUs (pmap axis "dp"), as float32, in one collective."""
+    v = jax.lax.pmax(jnp.stack([x.astype(F32) for x in jax.lax.optimization_barrier(xs)]), "dp")
+    return jax.lax.optimization_barrier(tuple(v))
+
+
+def _gpu_sum(*xs):
+    """Each scalar's sum over the GPUs (pmap axis "dp"), all in one collective of one array: XLA then runs a small kernel of
+    its own, where several scalars go through NCCL and hold up every step. Each GPU gets every GPU's values and adds them
+    here, in NCCL's ring order (1, 2, ..., 0): the digits don't depend on who carries them."""
+    v = jnp.stack([x.astype(F32) for x in jax.lax.optimization_barrier(xs)])    # whole numbers are exact to 2^24
+    n = jax.lax.axis_size("dp")
+    v = jax.lax.psum(jnp.zeros((n, len(xs)), F32).at[jax.lax.axis_index("dp")].set(v), "dp")
+    tot = v[1 % n]
+    for k in range(2, n + 1):
+        tot = tot + v[k % n]
+    return jax.lax.optimization_barrier(tuple(s.astype(x.dtype) for s, x in zip(tot, xs)))
 
 
 class GoalsMixin:
@@ -169,17 +189,21 @@ class GoalsMixin:
             tol_ep = jnp.clip(cfg.p2p_tol0 * (0.9 ** a["goals"]), cfg.p2p_tol1, cfg.p2p_tol0)
             tol = jnp.where(pinned, a["tol"], tol_ep)
         else:
-            known = a["tol"] > 0
+            # (barriers here and at any(hit): XLA otherwise computes the per-world work inside these small reductions,
+            # whose kernels run on one block of the GPU)
+            tol_w = jax.lax.optimization_barrier(a["tol"])
+            known = tol_w > 0
             try:
                 jax.lax.axis_index("dp")
                 in_dp = True
             except NameError:
                 in_dp = False
             if in_dp:
-                k_any = jax.lax.pmax(jnp.any(known).astype(jnp.int32), "dp") > 0
-                tol = jnp.where(k_any, jax.lax.pmin(jnp.min(jnp.where(known, a["tol"], 1.0)), "dp"), cfg.p2p_tol0)
+                k_any, neg_min, clk_max = _gpu_max(jnp.any(known), -jnp.min(jnp.where(known, tol_w, 1.0)), jnp.max(a["clk"]))
+                tol = jnp.where(k_any > 0, -neg_min, cfg.p2p_tol0)
             else:
-                tol = jnp.where(jnp.any(known), jnp.min(jnp.where(known, a["tol"], 1.0)), cfg.p2p_tol0)
+                tol = jnp.where(jnp.any(known), jnp.min(jnp.where(known, tol_w, 1.0)), cfg.p2p_tol0)
+            tol = jax.lax.optimization_barrier(tol)
         near = a["near"] + self._near_goal(dmax, rot, tol).astype(F32)
         hit = near >= cfg.hold_steps
         goals = a["goals"] + hit
@@ -222,7 +246,8 @@ class GoalsMixin:
                   else gp[:, None, :] + mv(gR[:, None], jnp.asarray(self.consts(env)["kp"])[None]))
             return gp, gR, gk.reshape(B, 12)
 
-        gpos, Rg, gkp = jax.lax.cond(jnp.any(hit), _draw_next, lambda _: (a["goal_pos"], Rp, a["goal_kp"]), None)
+        any_hit = jax.lax.optimization_barrier(jnp.any(jax.lax.optimization_barrier(hit)))
+        gpos, Rg, gkp = jax.lax.cond(any_hit, _draw_next, lambda _: (a["goal_pos"], Rp, a["goal_kp"]), None)
         # the curriculum: episodes that end now (10 s since the last goal, 50 goals, episode_s limit, or out of workspace)
         p = self.obj_pose(env, env.frames(s2))[0]
         out = self._out(p)
@@ -255,10 +280,7 @@ class GoalsMixin:
             ge_sum = jnp.sum(goals * end)
             try:
                 jax.lax.axis_index("dp")
-                nend = jax.lax.psum(nend, "dp")
-                g_sum = jax.lax.psum(g_sum, "dp")
-                g_cnt = jax.lax.psum(g_cnt, "dp")
-                ge_sum = jax.lax.psum(ge_sum, "dp")
+                nend, g_sum, g_cnt, ge_sum = _gpu_sum(nend, g_sum, g_cnt, ge_sum)
             except NameError:
                 pass
             has_g = g_cnt > 0
@@ -274,13 +296,10 @@ class GoalsMixin:
             g_sum = jnp.sum(jnp.where(g_known, a["gema"], 0.0))
             g_cnt = jnp.sum(g_known)
             ge_sum = jnp.sum(goals * end)
-            clk_max = jnp.max(a["clk"])
             if in_dp:
-                nend = jax.lax.psum(nend, "dp")
-                g_sum = jax.lax.psum(g_sum, "dp")
-                g_cnt = jax.lax.psum(g_cnt, "dp")
-                ge_sum = jax.lax.psum(ge_sum, "dp")
-                clk_max = jax.lax.pmax(clk_max, "dp")
+                nend, g_sum, g_cnt, ge_sum = _gpu_sum(nend, g_sum, g_cnt, ge_sum)
+            else:
+                clk_max = jnp.max(a["clk"])
             has_g = g_cnt > 0
             gema = jnp.where(has_g, g_sum / jnp.maximum(g_cnt, 1), 0.0)
             w = 1.0 - 0.999 ** nend                        # each finished episode moves the mean by about 0.1%
@@ -296,6 +315,9 @@ class GoalsMixin:
             _, up_, kp_, tip_ = self._p2p_records(env, s2, a)
             a = {**a, "rec_lift": up_, "rec_kp": jnp.where(hit, -1.0, kp_), "rec_tip": jnp.where(hit[:, None], -1.0, tip_)}
         extra_zone = ({"goal_zone": jnp.where(hit, self._bank_zone(a, goals), a["goal_zone"])} if "goal_zone" in a else {})
+        # the reward reads these: named, so that the backward pass keeps them (HandplayTask.build) instead of computing the
+        # curriculum a second time, on several GPUs with all its collectives
+        tol_out, gema_out = (checkpoint_name(x, "curriculum") for x in (tol_out, gema_out))
         return {**a, "tgt": tgt, "tipc": tipc, "hold": near, "since": since, "goals": goals.astype(F32), "near": near,
                 "tol": tol_out, "gema": gema_out, "clk": clk_out,
                 "goal_pos": gpos, "goal_R": Rg.reshape(B, 9), "goal_kp": gkp.reshape(B, 12), **extra_zone,

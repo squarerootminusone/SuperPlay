@@ -40,7 +40,9 @@ export XLA_PYTHON_CLIENT_PREALLOCATE=false PYTHONUNBUFFERED=1
 ```
 
 Universal learner / task switches:
-- `learner.window.remat=true`, `task.remat_names=true`, `%XLA=cbw`
+- `learner.window.remat=true`, `task.remat_names=true`, `%XLA=cbw` (CUDA graphs, independent kernels side by side)
+  - If a run stops right after `compiled the update` with the GPU at 0%, first drop
+    `--xla_gpu_command_buffer_scheduling_mode=CONCURRENT`: a test with the window's loop unrolled hung that way at 2,048 worlds.
 - `task.adj_clamp_kv=1` (exact adjoint at saturated actuator torque limits)
 - `task.iterations=10`
 - `task.quat_sign="continuous"`
