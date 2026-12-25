@@ -3,7 +3,7 @@
 
 def pair_names(me):
     """Engine pair index -> (geom_name_1, geom_name_2) in the engine's pair_order."""
-    from nablaengine.forest_engine.step import pair_order
+    from nablaengine.engine.forward.step import pair_order
     out = []
     for pp in range(me.npair):
         g1, g2 = pair_order(me, int(me.pair_geom1[pp]), int(me.pair_geom2[pp]))
