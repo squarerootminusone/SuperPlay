@@ -16,13 +16,12 @@ import dataclasses  # noqa: E402
 
 
 def main():
+    from nablapo.config import resolve
     ap = argparse.ArgumentParser()
     ap.add_argument("config")
     ap.add_argument("--B", type=int, default=64)
     a = ap.parse_args()
-    raw = tomllib.loads(Path(a.config).read_text())
-    tcfg = {k: v for k, v in raw["task"].items() if k in {f.name for f in dataclasses.fields(HandplayConfig)}}
-    cfg = HandplayConfig(**tcfg)
+    cfg = resolve(Path(a.config)).config.task
     t0 = time.perf_counter()
     task = HandplayTask(cfg)
     env = task.make_env()

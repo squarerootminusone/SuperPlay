@@ -74,6 +74,8 @@ class BallPlayMixin:
             "prev_vx": v[:, ov], "dropped_table": zero, "goals": zero, "gseed": rnd.uniform((B,), 0.0, 2.0 ** 24),
             "just_rel": zero, "just_wall": zero, "just_catch": zero, "in_cup": zero, "catch_apex": zero,
         }
+        if cfg.w_band > 0 or cfg.grip_r0 > 0:
+            aux["hforce"] = zero
         return q, v, aux
 
     def _after_ball(self, env, s2, tgt, tipc, hand_in, wall_in, table_in):
@@ -131,7 +133,8 @@ class BallPlayMixin:
             just_rel = rel.astype(F32)
             z_rel = jnp.where(rel, palm_p[:, 2] + 0.05, z_rel)
             apex = jnp.where(rel, jnp.maximum(op[:, 2] - z_rel, 0.0),
-                             jnp.where(p1 | p2, jnp.maximum(apex, op[:, 2] - z_rel), 0.0))
+                             jnp.where(p1 | (p2 & (~in_hand)), jnp.maximum(apex, op[:, 2] - z_rel),
+                                       jnp.where(p2, apex, 0.0)))
             to_p2 = p1 & (v[:, 2] < 0.0)
             phase = jnp.where(rel, 1.0, jnp.where(to_p2, 2.0, phase))
             air = jnp.where(p0, air_p0, air + 1.0)

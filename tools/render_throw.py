@@ -38,12 +38,14 @@ def rollout(a):
             act_out = act(actor, o, g)
             s2 = env.batch_step(s, act_out)
             term = env.terminated(s2)
-            # Freeze qpos once terminated so video shows exact episode stop
+            # Freeze state once terminated so video shows exact episode stop
             q_out = jnp.where(alive[:, None], s2.ts.qpos, s.ts.qpos)
             qv_out = jnp.where(alive[:, None], s2.ts.qvel, jnp.zeros_like(s.ts.qvel))
             ctrl_out = tk.command(s.ts, s2.ts.aux["tgt"], env.applied(act_out))
+            s_next = jax.tree.map(lambda nv, ov: jnp.where(alive.reshape((n,) + (1,) * (nv.ndim - 1)), nv, ov)
+                                  if hasattr(nv, "ndim") and nv.ndim > 0 and nv.shape[0] == n else nv, s2, s)
             alive2 = alive & ~term
-            return (s2, alive2), (q_out, qv_out, ctrl_out, s2.ts.aux["phase"], s2.ts.aux["goals"], alive2)
+            return (s_next, alive2), (q_out, qv_out, ctrl_out, s_next.ts.aux["phase"], s_next.ts.aux["goals"], alive2)
 
         (sf, alive_f), (qs, qvs, ctrls, ph, gls, alives) = jax.lax.scan(
             body, (s, jnp.ones(n, bool)), None, length=env.time_limit

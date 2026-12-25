@@ -1,21 +1,70 @@
-# Two-hand play on the G1 (task.robot=g1, handplay/g1_play.py): the P2P default without Play2Perfect's realism settings
-# (p2p_tools_clean.toml) on the Unitree G1's upper body with a Sharpa hand on each wrist, pelvis fixed and waist locked,
-# at a 0.3 x 1 m table, with objects that need both hands (balls of 18-24 cm, boxes of 20-26 cm) and Play2Perfect's tools,
-# whose goals ask for handovers between the hands. Only the keys the robot needs change; the reward has no term for using
-# both hands.
-# Starts and goal chains come from the bank of tools/build_g1_goal_bank.py (handplay/data/g1_bank_v2.npz, made on Clariden from the
-# reach map out/reach_main.npz of tools/build_g1_reach_map.py; not in git: 20 MB). v2 (20 Dec) keeps every goal 2 cm clear of the
-# robot's pelvis, torso and head; v1 (round 1) put 9% of the ball goals and 15% of the box goals inside them.
+# Two-hand play on the G1 (task.robot=g1, handplay/g1_play.py): clean, zero-hack, general bimanual setup on the
+# Unitree G1's upper body with two Sharpa hands (exact human-neutral mount_roll = -pi/2, hand_pad = 0 FORBIDDEN).
+# Zero per-kind reward terms, zero goal_zone/ho_reach labels, zero rest_z start branching, zero object_kind class obs.
 base = "p2p_tools_clean.toml"
 
 [task]
 robot = "g1"
-g1_bank = "g1_bank_v2.npz"
-g1_rim = 0.0              # since 21 Dec (Paul): no rim round the table; rounds 1 and 2 had a 2 cm one
-arm = ""                 # the G1's own arms: its servos (G1 gains, kp x 5) and torque limits; arm_servo, arm_torque,
-arm_table = false        # arm_x, arm_z, arm_pose and table are the KUKA scene's and unused
-arm_damping_ratio = 0.0  # the KUKA's damping from its inertia; the G1 keeps its servo dampings
-reset_clear = 0.0        # the bank's starts are 3 cm clear of the hands at home
-goal_reach = 0.0         # the bank's goals are ones the hands reach and clear the table
+g1_mount_roll = -1.5707963267948966   # SET IN STONE: exact human neutral (-pi/2 rad; palms inward, thumbs up at wr=0)
+g1_bank = "g1_bank_v11_human.npz"
+g1_table_half_y = 0.62                # wide table enabling physically uncheatable |y| >= 44 cm handovers
+g1_torso_col = true                   # prevents arms clipping through chest
+g1_rim = 0.0                          # no rim round the table
+arm = ""                              # G1's own arms (kp x 5) and torque limits; d_arm & arm_ff still inherited from base
+arm_table = false
+arm_damping_ratio = 0.0
+reset_clear = 0.0
+goal_reach = 0.0
 goal_clear = false
-reach_to = "surface"     # the reach term measures to the object's surface: a 24 cm ball's centre is out of a palm's reach
+
+# General, literature-grounded reward & obs (no per-kind / zone / rest_z hacks):
+# - Diedrichsen (2007) OFC: continuous shoulder-distance biomechanical reach (unifies pickup, bimanual & handover)
+# - Johansson & Flanagan: tactile finger servo effort feedback (obs_effort = true)
+# - Rosenbaum (1990) End-State Comfort: soft arm joint-limit margin (w_jlim = 0.3)
+# - Position-gated rotation (rot_pos_gate = true) + single heavy-tailed rational kernel
+reach_to = "inset"
+reach_inset = 0.015
+g1_reach_mode = "biomech"
+g1_reach_temp = 0.10
+w_reach = 1.2
+reach_hold = 0.1
+rew_kernel = "rational"
+lift_low = true
+goal_lift_gate = true
+goal_gate_h = 0.04
+w_goal = 3.0
+w_rot = 0.8
+rot_scale = 25.0
+rot_pos_gate = true
+w_jlim = 0.3
+jlim_margin = 0.15
+w_grip = 1.0
+grip_ramp = "6,20"
+cur_mode = "episode"
+p2p_tol0 = 0.02
+p2p_tol1 = 0.02
+p2p_rot_tol = 15.0
+g1_home_pose = ""                     # uniform palm_down across all objects
+g1_home_z = "auto:0.11,0.30"          # height-matched start avoiding hand-object overlap on balls & boxes
+g1_eval_z = 0.30
+g1_obs_kind = false                   # pure geometric obs (no discrete object class ID)
+obs_effort = true
+obs_mass = false
+
+[learner.window]
+horizon = 64
+remat = true
+
+[learner.targets]
+steps = 16
+
+[learner.critic]
+loss = "twohot"
+minibatches = 8
+
+[learner.schedule]
+decay_steps = 16000
+decay_to = 0.15
+
+[eval]
+protocol = "configs/eval_p2pchain_2cm_15deg.toml"

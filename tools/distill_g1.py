@@ -50,7 +50,7 @@ def main():
     ap.add_argument("--bigbox", required=True, help="bigbox specialist run dir or actor_*.npz")
     ap.add_argument("--tool", required=True, help="tool specialist run dir or actor_*.npz")
     ap.add_argument("--out", required=True)
-    ap.add_argument("--protocol", default="configs/eval_p2pchain_2cm.toml")
+    ap.add_argument("--protocol", default="configs/eval_p2pchain_2cm_15deg.toml")
     ap.add_argument("--updates", type=int, default=4000)
     ap.add_argument("--minutes", type=float, default=0.0, help=">0: wall-clock training budget in minutes")
     ap.add_argument("--envs", type=int, default=1024)
@@ -271,9 +271,13 @@ def main():
         """Save a NablaPO full checkpoint so nablapo-train --resume latest can fine-tune the distilled policy."""
         L = cfg.learner
         C = L.critic
+        import inspect
         crit_out = C.bins if C.loss == "twohot" else 1
+        ckw = dict(out_dim=crit_out)
+        if "ensemble" in inspect.signature(critic_net.init).parameters:
+            ckw["ensemble"] = getattr(C, "ensemble", 1)
         crit = critic_net.init(jax.random.PRNGKey(a.seed + 99), env.obs.critic_dim, C.hidden, C.init, C.norm, C.out_scale,
-                               out_dim=crit_out)
+                               **ckw)
         from nablapo.core.optim.adam import adam
         from nablapo.core.optim.muon import mup_scale
         from nablapo.core.schedules import critic_floor, lr_schedule
@@ -285,10 +289,12 @@ def main():
         if OP.mup_scale:
             opt_c = optax.chain(opt_c, mup_scale(OP.mup_base, False))
         # Build critic cnorm: first obs_dim dims match student obs_norm; any extra priv dims default to (0, 1)
+        # If c_dim > obs_dim, cap cnorm count so privileged dims adapt smoothly instead of freezing under 6e7 count.
         c_dim = env.obs.critic_dim
         cm = jnp.zeros(c_dim).at[:obs_dim].set(cnorm[0][:min(c_dim, obs_dim)])
         cv = jnp.ones(c_dim).at[:obs_dim].set(cnorm[1][:min(c_dim, obs_dim)])
-        cn_full = (cm, cv, cnorm[2])
+        cnt = jnp.minimum(cnorm[2], jnp.float32(1000.0)) if c_dim > obs_dim else cnorm[2]
+        cn_full = (cm, cv, cnt)
         trees = {
             "actor": student_ema,
             "actor_ema": student_ema,

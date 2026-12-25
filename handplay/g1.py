@@ -43,6 +43,11 @@ TABLE = dict(half_x=0.15, half_y=0.50, half_z=0.38)
 # (tools/build_g1_reach_map.py: 1-4% of the table area unreached at 0.15-0.4 m above it; without the lean 10-30%)
 ROBOT_X, ROBOT_Z, LEAN = -0.30, 0.033, 0.35
 PELVIS_H = 0.793                         # the standing G1's pelvis height (g1_mjlab.xml)
+# SET IN STONE: exact human neutral wrist mount (-pi/2 rad about forearm +x, mirrored on right).
+# In left_wrist_yaw_link at q=0: palm_normal = -y (inward), thumb = +z (up), fingers = +x (forward),
+# matching the real Unitree G1 rubber hand so +-90 deg wrist_roll reaches both palm-down and palm-up
+# cleanly inside G1's +-113 deg wrist_roll range. Do not change.
+MOUNT_ROLL = -np.pi / 2
 RIM, RIM_T = 0.02, 0.01                  # a 2 cm rim, 1 cm thick, round the table (no rolling friction:
                                          # a ball let go anywhere would roll off a bare table)
 HOME = {"left": (-0.08, 0.24, 0.30), "right": (-0.08, -0.24, 0.30)}   # palms at the start: above any object
@@ -164,12 +169,35 @@ def _strip(root, lean=0.0):
     return pelvis
 
 
+def _geom_con_defaults(root):
+    """Map default class name -> effective (contype, conaffinity) inheriting from parent <default> elements."""
+    table = {}
+
+    def walk(el, ct, ca):
+        gd = el.find("geom")
+        if gd is not None:
+            if gd.get("contype") is not None:
+                ct = int(gd.get("contype"))
+            if gd.get("conaffinity") is not None:
+                ca = int(gd.get("conaffinity"))
+        cls = el.get("class")
+        if cls:
+            table[cls] = (ct, ca)
+        for ch in el.findall("default"):
+            walk(ch, ct, ca)
+
+    top = root.find("default")
+    if top is not None:
+        walk(top, 1, 1)
+    return table
+
+
 def _side(name):
     return "left" if name.startswith("left_") else "right" if name.startswith("right_") else None
 
 
 def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT_Z, cross="tips", arm_kp=bimanual.ARM_KP,
-          mount_roll=0.0, lean=LEAN, rim=RIM, visual=False, torso_col=False):
+          mount_roll=MOUNT_ROLL, lean=LEAN, rim=RIM, visual=False, torso_col=False):
     """MJCF text of the G1 with two Sharpa hands at the table with one object.
 
     obj_body: the object's MJCF <body name="obj"> (text or element), placed by the caller's state (here on the table at
@@ -243,22 +271,35 @@ def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT
         act.extend(acts)
         con.extend(pairs)
     # cross-side contacts and torso collision on forearm/wrist/hand bodies
-    for b in pelvis.iter("body"):
-        side = _side(b.get("name"))
-        if side is None:
-            continue
-        do_cross = cross != "none" and (cross != "tips" or any(k in b.get("name") for k in CROSS_BODIES))
-        do_torso = torso_col and any(k in b.get("name") for k in ("elbow", "wrist", "hand_C_MC", "_DP"))
-        if not (do_cross or do_torso):
-            continue
-        ct, ca = (16, 32) if side == "left" else (32, 16)
-        for g in b.findall("geom"):
-            if g.get("contype") in (None, "0") and g.get("conaffinity") in (None, "0"):
-                continue                                    # shapes only in explicit pairs (or drawing)
-            if do_cross:
-                g.set("contype", str(int(g.get("contype") or 0) | ct))
-            ca_cur = int(g.get("conaffinity") or 0) | (ca if do_cross else 0) | (64 if do_torso else 0)
-            g.set("conaffinity", str(ca_cur))
+    # Resolve effective (contype, conaffinity) through <default> classes and MuJoCo's (1, 1) built-in default:
+    # MjSpec.to_xml() omits contype="1" on mirrored right-hand geoms when it matches the default.
+    con_defaults = _geom_con_defaults(root)
+
+    def _walk_cross(body, inherited_cls):
+        cur_cls = body.get("childclass") or inherited_cls
+        side = _side(body.get("name"))
+        if side is not None:
+            do_cross = cross != "none" and (cross != "tips" or any(k in body.get("name") for k in CROSS_BODIES))
+            do_torso = torso_col and any(k in body.get("name") for k in ("elbow", "wrist", "hand_C_MC", "_DP"))
+            if do_cross or do_torso:
+                ct, ca = (16, 32) if side == "left" else (32, 16)
+                for g in body.findall("geom"):
+                    gcls = g.get("class") or cur_cls
+                    dct, dca = con_defaults.get(gcls, (1, 1))
+                    ct0 = int(g.get("contype")) if g.get("contype") is not None else dct
+                    ca0 = int(g.get("conaffinity")) if g.get("conaffinity") is not None else dca
+                    if ct0 == 0 and ca0 == 0:
+                        continue                                    # shapes only in explicit pairs (or drawing)
+                    if do_cross:
+                        g.set("contype", str(ct0 | ct))
+                    else:
+                        g.set("contype", str(ct0))
+                    ca_cur = ca0 | (ca if do_cross else 0) | (64 if do_torso else 0)
+                    g.set("conaffinity", str(ca_cur))
+        for ch in body.findall("body"):
+            _walk_cross(ch, cur_cls)
+
+    _walk_cross(pelvis, None)
     # the arm servos (after the hands' in the actuator list)
     for side in SIDES:
         for n in arm_joints(side):

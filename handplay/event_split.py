@@ -350,14 +350,14 @@ class EventSplitMixin:
                     dd = jnp.where(jnp.abs(gl - gr_) > 1e-12, gl - gr_, 1e-12)
                     th_p = jnp.where(has, jnp.clip(tl + (tr_ - tl) * gl / dd, 0.0, 1.0), th_p)
             theta = jnp.minimum(theta, th_p)                    # the earliest of the started and ended switches
-        split = theta < 1.0 - 1e-4
-        t1 = jnp.clip(theta, 1e-3, 1.0)
+        split = theta < 1.0 - 1e-3
+        t1 = jnp.clip(theta, 1e-3, 1.0 - 1e-3)
         q1, v1, w1 = self._one_hs(q, v, w, ctrl, t1, com)
-        q2, v2, w2 = self._one_hs(q1, v1, w1, ctrl, jnp.clip(1.0 - t1, 1e-3, 1.0), com)
+        q2, v2, w2, T2 = self._one(q1, v1, w1, ctrl, 1.0 - t1, com)
 
         def sel(x, y):
             return jnp.where(split.reshape((B,) + (1,) * (x.ndim - 1)), x, y)
-        return sel(q2, qa), sel(v2, va), sel(w2, wa), Ta
+        return sel(q2, qa), sel(v2, va), sel(w2, wa), jax.tree.map(sel, T2, Ta)
 
     def _step_x(self, state, tgt):
         """The control step one substep per engine call: with adapt the adaptive substeps, with jump the switch-time
@@ -372,6 +372,7 @@ class EventSplitMixin:
         com = jnp.zeros((B, self._com_words), F32)
         one = jnp.ones((B,), F32)
         R, K = int(cfg.adapt), int(cfg.jump)
+        assert K <= 3, f"task.jump={K}: history buffer holds at most 3 substeps"
         keys = ("pair", "pos", "normal", "dist", "force")
         if K:
             ov = self._jconsts()["ov"]

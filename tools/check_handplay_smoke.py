@@ -92,7 +92,13 @@ def main():
         s = env.batch_reset(jax.random.fold_in(key, 1), n)
         A = 0.5 * jax.random.normal(jax.random.fold_in(key, 2), (T, n, tk.nu))
         m = tk.original
-        step = jax.jit(lambda s, u: (env.batch_step(s, u), tk.targets(s.ts, env.applied(u))))
+        def _step_and_ctrl(s, u):
+            s2 = env.batch_step(s, u)
+            app = env.applied(u)
+            if env.late and env.cfg.delay_act > 0:
+                app = s2.ts.aux["lq_act"][:, 0]
+            return s2, tk.command(s.ts, s2.ts.aux["tgt"], app)
+        step = jax.jit(_step_and_ctrl)
         # several sizes: each world against the copy of the model with its box; the differences per size
         oid = np.zeros(n, int) if "oid" not in s.ts.aux else np.asarray(s.ts.aux["oid"]).astype(int)
         if c["pool"] is not None:                      # Play2Perfect's objects: each world's own MuJoCo copy

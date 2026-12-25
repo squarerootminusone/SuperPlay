@@ -21,15 +21,16 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from handplay import g1, scene, two_hand_objects as tho  # noqa: E402
 
-HAND_KW = dict(timestep=1 / 150, self_pairs="env", hand_shapes="enclose", hand_pad=0.002, cone="pyramidal")
+HAND_KW = dict(timestep=1 / 150, self_pairs="env", hand_shapes="enclose", cone="pyramidal")
 MU_REST, MU_TIP = 0.5, 1.0
 
 
-def make(P, cross="tips", table=None, robot_x=g1.ROBOT_X, robot_z=g1.ROBOT_Z, lean=g1.LEAN):
+def make(P, cross="tips", table=None, robot_x=g1.ROBOT_X, robot_z=g1.ROBOT_Z, lean=g1.LEAN,
+         mount_roll=g1.MOUNT_ROLL, torso_col=False):
     b = dict(scene.p2p_bounds(P), capsule=True)
     hand = scene.set_friction(scene.compose(hand="sharpa", **HAND_KW), MU_REST, MU_TIP)
     xml = g1.build(scene.p2p_body(b, MU_REST), hand, mu=MU_REST, cross=cross, table=table, robot_x=robot_x,
-                   robot_z=robot_z, lean=lean)
+                   robot_z=robot_z, lean=lean, mount_roll=mount_roll, torso_col=torso_col)
     return xml, mujoco.MjModel.from_xml_string(xml)
 
 

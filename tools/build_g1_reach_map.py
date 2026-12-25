@@ -30,7 +30,7 @@ DIRS /= np.linalg.norm(DIRS, axis=1, keepdims=True)
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
-    ap.add_argument("--n", type=int, default=300000)
+    ap.add_argument("--n", type=int, default=2000000)
     ap.add_argument("--dex", type=int, default=4)
     ap.add_argument("--vox", type=float, default=0.02)
     ap.add_argument("--seed", type=int, default=0)
@@ -39,14 +39,20 @@ def main():
     ap.add_argument("--half_x", type=float, default=g1.TABLE["half_x"])
     ap.add_argument("--half_y", type=float, default=g1.TABLE["half_y"])
     ap.add_argument("--lean", type=float, default=g1.LEAN)
+    ap.add_argument("--mount_roll", type=float, default=g1.MOUNT_ROLL)
     ap.add_argument("--nocol", action="store_true", help="no collision filter (diagnosis)")
-    ap.add_argument("--fingers", default="", help="finger pose at home: open (all 0) or empty (qpos0)")
+    ap.add_argument("--fingers", default="curled", choices=("curled", "open"),
+                    help="finger pose during reach sampling: curled (geom.finger_pose0, matches G1Play) or open (all 0)")
+    ap.add_argument("--nosym", action="store_true", help="disable exact L<->R mirror symmetrization of reach maps")
     a = ap.parse_args()
     table = dict(g1.TABLE, half_x=a.half_x, half_y=a.half_y)
-    place = dict(table=table, robot_x=a.robot_x, robot_z=a.robot_z, lean=a.lean)
+    place = dict(table=table, robot_x=a.robot_x, robot_z=a.robot_z, lean=a.lean, mount_roll=a.mount_roll)
     P = tho.pool(dict(ball=1, bigbox=1, bar=1, tool=1))
     _, m = g1check.make(P, **place)
     d = mujoco.MjData(m)
+    if a.fingers == "curled":
+        from handplay import geom
+        d.qpos[:] = geom.finger_pose0(m, [m.joint(j).name for j in range(m.njnt)], "sharpa")
     g1check.put_obj(m, d, [0.0, 3.0, -2.0])              # out of the way
     g1.home(m, d, {"left": [a.robot_x + 0.30, 0.15, 0.15], "right": [a.robot_x + 0.30, -0.15, 0.15]})
     q_home = d.qpos.copy()
@@ -82,7 +88,7 @@ def main():
     hi = np.array([0.40, 0.80, 0.60])
     shape = np.ceil((hi - lo) / a.vox).astype(int)
     rs = np.random.RandomState(a.seed)
-    dex, bits, kept = {}, {}, {}
+    occs, dex, bits, kept = {}, {}, {}, {}
     for side in g1.SIDES:
         jid = [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n) for n in g1.arm_joints(side)]
         qa = np.array([m.jnt_qposadr[j] for j in jid])
@@ -114,13 +120,22 @@ def main():
             nk += 1
             normal = sgn[side] * dc.site_xmat[site].reshape(3, 3)[:, k_normal[side]]     # the way the palm faces
             occ[v[0], v[1], v[2], int(np.argmax(DIRS @ normal))] = True
+        occs[side] = occ
+        kept[side] = nk
+    if not a.nosym:
+        # Exact bilateral y-reflection symmetrization (doubles effective density and removes L/R Monte Carlo holes)
+        dir_mir = np.array([int(np.argmax(DIRS @ (d_ * np.array([1.0, -1.0, 1.0])))) for d_ in DIRS])
+        sym_l = occs["left"] | occs["right"][:, ::-1, :, :][..., dir_mir]
+        occs["left"] = sym_l
+        occs["right"] = sym_l[:, ::-1, :, :][..., dir_mir]
+    for side in g1.SIDES:
+        occ = occs[side]
         dex[side] = occ.sum(-1).astype(np.int16)
         bits[side] = (occ.astype(np.int64) << np.arange(len(DIRS))).sum(-1).astype(np.int32)   # bit k: DIRS[k]
-        kept[side] = nk
-        print(side, "kept", nk, "of", a.n, "voxels reached", int((dex[side] >= a.dex).sum()), flush=True)
+        print(side, "kept", kept[side], "of", a.n, "voxels reached", int((dex[side] >= a.dex).sum()), flush=True)
     np.savez_compressed(a.out + ".npz", left=dex["left"], right=dex["right"], bits_left=bits["left"],
                         bits_right=bits["right"], dirs=DIRS, lo=lo, hi=hi, vox=a.vox, robot_x=a.robot_x,
-                        robot_z=a.robot_z, lean=a.lean, half_x=table["half_x"], half_y=table["half_y"])
+                        robot_z=a.robot_z, lean=a.lean, mount_roll=a.mount_roll, half_x=table["half_x"], half_y=table["half_y"])
     # zones over the table area per z level
     xs = lo[0] + a.vox * (np.arange(shape[0]) + 0.5)
     ys = lo[1] + a.vox * (np.arange(shape[1]) + 0.5)
@@ -135,7 +150,7 @@ def main():
         levels.append(dict(z=round(float(z), 3), **{k: round(float(((zz == c) & on_table).sum()) / n, 3)
                                                      for c, k in ((1, "left_only"), (2, "right_only"), (3, "both"), (0, "none"))}))
     out = dict(lo=lo.tolist(), hi=hi.tolist(), vox=a.vox, shape=shape.tolist(), dex_min=a.dex, n=a.n, kept=kept,
-               table=table, robot_x=a.robot_x, robot_z=a.robot_z, lean=a.lean, levels=levels, zone=zone.tolist(),
+               table=table, robot_x=a.robot_x, robot_z=a.robot_z, lean=a.lean, mount_roll=a.mount_roll, levels=levels, zone=zone.tolist(),
                dex_left=dex["left"].tolist(), dex_right=dex["right"].tolist())
     Path(a.out + ".json").write_text(json.dumps(out))
     for lv in levels:

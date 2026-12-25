@@ -27,8 +27,12 @@ class HandPlay(ContactsMixin, GoalsMixin, RewardsMixin, BallPlayMixin, Spec):
         if cfg.goals in BALL_GOALS:
             self.max_reward = max(float(cfg.w_reach + cfg.w_launch + cfg.w_calm + cfg.w_wrap + cfg.w_up), 1.0)
         else:
-            self.max_reward = (float(cfg.w_reach + cfg.w_lift + cfg.w_goal + cfg.w_bonus + cfg.w_goal_wide) if cfg.reward == "levels"
-                               else max(float(cfg.w_near), 1.0))
+            self.max_reward = (
+                float(cfg.w_reach + cfg.w_lift + cfg.w_goal * (1.0 + 1.5 * cfg.goal_lin) + cfg.w_bonus
+                      + cfg.w_goal_wide + cfg.w_rot + cfg.w_ho_reach + 0.6 * cfg.w_far + cfg.w_ftrack
+                      + (cfg.w_stage if cfg.goals == "socket" else 0.0))
+                if cfg.reward == "levels" else max(float(cfg.w_near), 1.0)
+            )
         # cfg.sizes: several boxes in one build, each world with its own (the engine's per-world object size and
         # inertia). The scene then has a cube of the largest half extent, which bounds every world's box.
         self.sizes = scene.parse_sizes(cfg.sizes) if cfg.sizes else None

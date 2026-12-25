@@ -90,6 +90,8 @@ def g1_rollout_scan(env, actor, act_fn, proto, steps, record_terms=False):
         s = set_aux(s, {**s.ts.aux, "tol": jnp.full((n,), tol), "clk": jnp.full((n,), -1e9)})
         aux = {**s.ts.aux, "gseed": -1.0 - jnp.arange(n, dtype=jnp.float32) % 512}
         s = sp.bank_start(tk, s, aux)
+        if env.late:
+            s = env._late_reset(s)
         z = jnp.zeros(n)
 
         def body(c, _):
@@ -122,8 +124,8 @@ def g1_rollout_scan(env, actor, act_fn, proto, steps, record_terms=False):
     return {k: np.asarray(v) for k, v in tr.items()}, {k: np.asarray(v) for k, v in last.items()}, list(names)
 
 
-def visual_model(sp, fallback_g1_capsules=True):
-    """Compile G1Play visual model; if Menagerie G1 STL meshes aren't present, fall back to Sharpa meshes on G1 capsules."""
+def visual_model(sp, fallback_g1_capsules=False):
+    """Compile G1Play visual model with actual Unitree G1 + Sharpa meshes (raise if Menagerie G1 STL meshes are missing)."""
     import mujoco
     try:
         return mujoco.MjModel.from_xml_string(sp.visual_xml(g1_meshes=True))

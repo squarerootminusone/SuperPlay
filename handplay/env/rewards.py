@@ -5,6 +5,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from .. import geom
 from ..ball_play import BALL_GOALS
 from ..so3 import F32, mv, norm
 from .constants import P2P_MAX_GOALS
@@ -36,6 +37,23 @@ class RewardsMixin:
     def _grip_effort(self, env, c, s2):
         """Mean over the finger actuators of (kp (target - angle) / force limit)^2: how hard the finger servos push."""
         e = self._finger_load(env, c, s2)
+        return jnp.mean(e * e, -1)
+
+    def _arm_torque_effort(self, env, c, s2):
+        """Mean over active arm actuators of (kp (target - angle) / force limit)^2: steady-state arm gravity/load torque."""
+        if c.get("_arm_tq") is None:
+            m = env.original
+            # Filter to active (dscale > 0) and force-limited arm actuators so parked arms (g1_hands='left')
+            # and un-limited servos (arm_servo='menagerie') aren't spuriously penalized or saturated.
+            am = (np.asarray(c["dscale"]) > 0) & np.isin(np.arange(m.nu), c["L"]["base_act"])
+            idx = np.nonzero(am)[0]
+            assert len(idx) > 0, "task.w_arm_torque: no active arm actuators"
+            assert bool(np.all(m.actuator_forcelimited[idx])), "task.w_arm_torque: requires force-limited arm servos"
+            lim = np.abs(m.actuator_forcerange[idx]).max(-1)
+            c["_arm_tq"] = (idx, (m.actuator_gainprm[idx, 0] / lim).astype(np.float32))
+        idx, k = c["_arm_tq"]
+        q = s2.qpos @ jnp.asarray(c["read"]).T
+        e = jnp.clip((s2.aux["tgt"] - q)[:, jnp.asarray(idx)] * jnp.asarray(k), -2.0, 2.0)
         return jnp.mean(e * e, -1)
 
     def _finger_load(self, env, c, s2):
@@ -173,37 +191,54 @@ class RewardsMixin:
             sg_ = s2._replace(aux={**s2.aux, **{k: s.aux[k] for k in ("goal_pos", "goal_R", "goal_kp")
                                                 if k in s.aux},
                                    **({"goal_zone": s.aux["goal_zone"]} if "goal_zone" in s.aux else {})})
-        d_kp, d_max, _, rot = self.errors(env, sg_, F)
+        d_kp, d_max, d_pos, rot = self.errors(env, sg_, F)
         d_r = d_kp if cfg.reward_kp == "goal" else self._sphere_dist(env, sg_, F)   # the reward's own keypoints
         gz, rest = sg_.aux["goal_pos"][:, 2], s2.aux["rest_z"]
         if cfg.goals == "socket":                      # lifted to the first stage's height; full once past that stage
             up_ = op[:, 2] - rest
             lift = jnp.where(s.aux["stage"] > 0.5, 1.0, jnp.clip(up_ / cfg.socket_pre, 0.0, 1.0)) \
                 if cfg.socket_pre > 0 else jnp.ones_like(rest)
+            gate = lift
         else:
-            up_ = self.low_point(env, s2, F) if cfg.lift_low else op[:, 2] - rest
-            lift = jnp.clip(up_ / jnp.maximum(gz - rest, 0.02), 0.0, 1.0)
-        d_reach = self._reach_dist(env, s2, F, op, lift=lift, sg_aux=sg_.aux)
-        reach_w = cfg.w_reach * (1.0 - (1.0 - cfg.reach_hold) * jax.lax.stop_gradient(lift))
-        if cfg.rew_kernel == "rational":
-            reach_s = 1.0 / (1.0 + d_reach / 0.08)
-            goal_s = 1.0 / (1.0 + d_r / 0.10)
+            if cfg.lift_low:
+                # Normalize both lift and goal_lift_gate against the goal pose's actual lowest-point clearance
+                # so matching a low tilted/upright goal (e.g. 5-20 mm clear) achieves lift = gate = 1.0.
+                up_ = self.low_point(env, s2, F)
+                Rg_ = sg_.aux["goal_R"].reshape(-1, 3, 3)
+                goal_clear = gz - geom.obj_drop(c["pool"]["P"], jax.lax.stop_gradient(s2.aux["oid"]),
+                                                Rg_[:, 2, :], cfg.obj_capsule, xp=jnp)
+                lift = jnp.clip(up_ / jnp.maximum(goal_clear, 0.005), 0.0, 1.0)
+                gate_h = jnp.minimum(cfg.goal_gate_h, jnp.maximum(goal_clear, 0.005)) if cfg.goal_gate_h > 0 else jnp.maximum(goal_clear, 0.005)
+                gate = jnp.clip(up_ / gate_h, 0.0, 1.0)
+            else:
+                up_ = op[:, 2] - rest
+                lift = jnp.clip(up_ / jnp.maximum(gz - rest, 0.02), 0.0, 1.0)
+                gate = jnp.clip(up_ / cfg.goal_gate_h, 0.0, 1.0) if cfg.goal_gate_h > 0 else lift
+        if getattr(cfg, "g1_reach_mode", "") == "biomech" and hasattr(self, "_biomech_reach_term"):
+            reach_term = self._biomech_reach_term(env, s2, F, op, lift, gate, sg_.aux)
         else:
-            reach_s = (0.5 * (1.0 - jnp.tanh(d_reach / 0.08)) + 0.5 * (1.0 - jnp.tanh(d_reach / cfg.reach_wide))
-                       if cfg.reach_wide > 0 else 1.0 - jnp.tanh(d_reach / 0.08))
-            goal_s = 1.0 - jnp.tanh(d_r / 0.10)
+            d_reach = self._reach_dist(env, s2, F, op, lift=lift, sg_aux=sg_.aux)
+            reach_w = cfg.w_reach * (1.0 - (1.0 - cfg.reach_hold) * jax.lax.stop_gradient(lift))
+            if cfg.rew_kernel == "rational":
+                reach_s = 1.0 / (1.0 + d_reach / 0.08)
+            else:
+                reach_s = (0.5 * (1.0 - jnp.tanh(d_reach / 0.08)) + 0.5 * (1.0 - jnp.tanh(d_reach / cfg.reach_wide))
+                           if cfg.reach_wide > 0 else 1.0 - jnp.tanh(d_reach / 0.08))
+            reach_term = reach_w * reach_s
+        gs = float(cfg.goal_scale)
+        goal_s = 1.0 / (1.0 + d_r / gs) if cfg.rew_kernel == "rational" else 1.0 - jnp.tanh(d_r / gs)
+        if cfg.goal_lin > 0:
+            goal_s = goal_s + cfg.goal_lin * jnp.maximum(1.5 - d_r, 0.0)
         if cfg.goal_lift_gate:
-            gate = jnp.clip(up_ / cfg.goal_gate_h, 0.0, 1.0) if (cfg.goal_gate_h > 0 and cfg.goals != "socket") else lift
             goal_s = gate * goal_s
-        terms = {"reach": reach_w * reach_s, "lift": cfg.w_lift * lift,
+        terms = {"reach": reach_term, "lift": cfg.w_lift * lift,
                  "goal": cfg.w_goal * goal_s,
                  "bonus": cfg.w_bonus * jnp.exp(-(d_r / cfg.bonus_scale) ** 2),
                  "act": -cfg.w_act * self._act_cost(c, action) - self._speed_cost(c, s2)}
         if cfg.w_goal_wide > 0:
             terms["goal_wide"] = cfg.w_goal_wide * lift * (1.0 - jnp.tanh(d_r / cfg.goal_wide))
         if cfg.w_ho_reach > 0:
-            ho_gate = jnp.clip(up_ / cfg.goal_gate_h, 0.0, 1.0) if (cfg.goal_gate_h > 0 and cfg.goals != "socket") else lift
-            ho_t = self._ho_reach_term(env, s2, F, op, jax.lax.stop_gradient(ho_gate), sg_.aux)
+            ho_t = self._ho_reach_term(env, s2, F, op, jax.lax.stop_gradient(gate), sg_.aux)
             if ho_t is not None:
                 terms["ho_reach"] = ho_t
         if cfg.w_far > 0:
@@ -271,8 +306,10 @@ class RewardsMixin:
             R, Rg = self.obj_pose(env, F)[1], sg_.aux["goal_R"].reshape(-1, 3, 3)
             sh = jnp.sqrt(jnp.maximum((3.0 - jnp.sum(R * Rg, (1, 2))) / 4.0, 0.0) + 1e-6)
             rot_s = 1.0 - jnp.tanh(sh / math.sin(math.radians(cfg.rot_scale) / 2))
-            if cfg.goal_lift_gate:
-                gate = jnp.clip(up_ / cfg.goal_gate_h, 0.0, 1.0) if (cfg.goal_gate_h > 0 and cfg.goals != "socket") else lift
+            if cfg.rot_pos_gate:
+                pos_gate = 1.0 / (1.0 + d_pos / 0.15)
+                rot_s = (gate if cfg.goal_lift_gate else 1.0) * pos_gate * rot_s
+            elif cfg.goal_lift_gate:
                 rot_s = gate * rot_s
             terms["rot"] = cfg.w_rot * rot_s
         near = None
@@ -303,6 +340,22 @@ class RewardsMixin:
                         if cfg.goals == "p2p" else jax.lax.stop_gradient(d_max < cfg.tol))
             out_goal = jax.lax.stop_gradient((~near).astype(F32))
             terms["stall"] = -cfg.w_stall * lifted_ok * out_goal * still
+        if cfg.w_jlim > 0 and c["L"].get("base_q") is not None:
+            bq = jnp.asarray(c["L"]["base_q"])
+            qlo = jnp.asarray(c["qlo"])[bq]
+            qhi = jnp.asarray(c["qhi"])[bq]
+            finite = jnp.isfinite(qlo) & jnp.isfinite(qhi) & ((qhi - qlo) > 1e-3)
+            q_arm = s2.qpos[:, bq]
+            span = jnp.where(finite, qhi - qlo, 1.0)
+            qlo_s = jnp.where(finite, qlo, 0.0)
+            u_norm = jnp.where(finite, (q_arm - qlo_s) / span, 0.5)
+            m_ = float(cfg.jlim_margin)
+            pen = jnp.maximum(m_ - u_norm, 0.0) / m_ + jnp.maximum(u_norm - (1.0 - m_), 0.0) / m_
+            pen = jnp.where(finite, pen, 0.0)
+            n_fin = jnp.maximum(jnp.sum(finite.astype(F32)), 1.0)
+            terms["jlim"] = -cfg.w_jlim * (jnp.sum(pen * pen, -1) / n_fin)
+        if cfg.w_arm_torque > 0 and c["L"].get("base_act") is not None:
+            terms["arm_tq"] = -cfg.w_arm_torque * self._arm_torque_effort(env, c, s2)
         return sum(terms.values()), terms
 
     def terminated(self, env, s, F):

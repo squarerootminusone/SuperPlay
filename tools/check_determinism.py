@@ -29,8 +29,13 @@ def compare(a, b):
         x, y = A[k], B[k]
         same = x.shape == y.shape and x.dtype == y.dtype and x.tobytes() == y.tobytes()
         ok &= same
-        d = "" if same else f"  max |diff| {float(np.nanmax(np.abs(x.astype(np.float64) - y.astype(np.float64)))):.3e}" \
-            f"  differing {int((x != y).sum())}/{x.size}"
+        if same:
+            d = ""
+        elif x.shape != y.shape:
+            d = f"  shape mismatch ({x.shape} vs {y.shape})"
+        else:
+            d = (f"  max |diff| {float(np.nanmax(np.abs(x.astype(np.float64) - y.astype(np.float64)))):.3e}"
+                 f"  differing {int((x != y).sum())}/{x.size}")
         print(f"{k:12s} {'bitwise equal' if same else 'DIFFERENT'} {x.shape}{d}")
     print("ALL BITWISE EQUAL" if ok else "NOT EQUAL")
     return ok
@@ -60,8 +65,9 @@ def main():
     tk = env.task
     key = jax.random.PRNGKey(0)
     s = env.batch_reset(jax.random.fold_in(key, 3), a.n)
-    Aw = 0.5 * jax.random.normal(jax.random.fold_in(key, 4), (a.warm, a.n, tk.nu))
-    Ah = 0.3 * jax.random.normal(jax.random.fold_in(key, 5), (a.horizon, a.n, tk.nu))
+    act_w = env.action_dim + env.mem_dim
+    Aw = 0.5 * jax.random.normal(jax.random.fold_in(key, 4), (a.warm, a.n, act_w))
+    Ah = 0.3 * jax.random.normal(jax.random.fold_in(key, 5), (a.horizon, a.n, act_w))
 
     def fwd(s, A):
         def body(s, u):
