@@ -407,7 +407,8 @@ class ChainEvaluator:
         roots = sp.hand_roots()                        # two hands: live steps with the left only, the right only, both on
         HS = (np.stack([_hand_tool_pairs(tk, (r,)) for r in roots]) if len(roots) == 2 else None)   # the object
         self.two = HS is not None
-        self.rot_tol = float(protocol.get("rot_tol", 0.0))
+        sc_parts = str(protocol.get("scenario", "")).split(":")
+        self.rot_tol = float(sc_parts[2]) if len(sc_parts) > 2 else 0.0
 
         @jax.jit
         def run(actor, key):
