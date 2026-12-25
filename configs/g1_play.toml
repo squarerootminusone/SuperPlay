@@ -6,7 +6,7 @@ base = "p2p_tools_clean.toml"
 [task]
 robot = "g1"
 g1_mount_roll = -1.5707963267948966   # SET IN STONE: exact human neutral (-pi/2 rad; palms inward, thumbs up at wr=0)
-g1_bank = "g1_bank_v10_human.npz"
+g1_bank = "g1_bank_v11_human.npz"
 g1_table_half_y = 0.62                # wide table enabling physically uncheatable |y| >= 44 cm handovers
 g1_torso_col = true                   # prevents arms clipping through chest
 g1_rim = 0.0                          # no rim round the table
