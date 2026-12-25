@@ -12,7 +12,9 @@
 #         mode nsys   = stage timers + an nsys report over updates PROF_START..+PROF_N-1 (the run ends there)
 #              nsysq  = the nsys report without stage timers (no waits between stages: the true host/GPU overlap)
 #              timers = stage timers only; plain = neither (the true update time, no waits between stages)
-#   BIND_NUMA=1 runs each arm on the CPU cores and memory of its GPU's Grace (numactl, NUMA node = GPU index)
+#   BIND_NUMA=1   runs each arm on the CPU cores and memory of its GPU's Grace (numactl, NUMA node = GPU index)
+#   MPS_PER_GPU=N opt-in CUDA MPS sharing: run up to N arms per GPU concurrently (1 = off, default; 2-3 for sweeps)
+#   STALL_SEC=S   log-stall watchdog timeout after compile (default 300 s; 0 disables; MAX_RESTARTS=2 resumes latest)
 set -uo pipefail
 mkdir -p $RUN
 TASK="task.arm=iiwa14 task.hand=sharpa task.arm_x=-0.9 task.arm_table=true task.goal_angle_min=180 task.goal_angle_max=180"
@@ -37,6 +39,61 @@ xla_preset() {  # named XLA flag sets (a token "%XLA=<name>")
   esac
 }
 PROF_START=${PROF_START:-60}; PROF_N=${PROF_N:-4}
+MPS_PER_GPU=${MPS_PER_GPU:-1}
+STALL_SEC=${STALL_SEC:-300}; STALL_COMPILE_SEC=${STALL_COMPILE_SEC:-900}
+MAX_RESTARTS=${MAX_RESTARTS:-2}; WATCH_POLL=${WATCH_POLL:-15}
+MPS_BASE=${MPS_BASE:-/tmp/p2p-mps-$$}
+MPS_GPUS=()
+
+cleanup_mps() {
+  local g
+  for g in ${MPS_GPUS[@]+"${MPS_GPUS[@]}"}; do
+    echo quit | CUDA_MPS_PIPE_DIRECTORY="$MPS_BASE-$g" nvidia-cuda-mps-control > /dev/null 2>&1 || true
+  done
+  [ ${#MPS_GPUS[@]} -gt 0 ] && rm -rf "$MPS_BASE"-* 2>/dev/null || true
+}
+trap cleanup_mps EXIT INT TERM
+
+_log_bytes() {  # total bytes of stdout log + log.jsonl (tracks progress even if stdout is buffered)
+  local logf=$1 out=$2 a=0 b=0
+  [ -f "$logf" ] && a=$(wc -c < "$logf" 2>/dev/null || echo 0)
+  [ -f "$out/log.jsonl" ] && b=$(wc -c < "$out/log.jsonl" 2>/dev/null || echo 0)
+  echo $((a + b))
+}
+
+_run_monitored() {  # _run_monitored GPU NAME OUT LOGF MODE CMD...  -> returns 199 on stall
+  local g=$1 nm=$2 out=$3 logf=$4 mode=$5; shift 5
+  if [ "$STALL_SEC" -le 0 ] || [[ "$mode" == nsys* ]] || [[ "$mode" == ncu_* ]]; then
+    "$@" >> "$logf" 2>&1 < /dev/null
+    return $?
+  fi
+  "$@" >> "$logf" 2>&1 < /dev/null &
+  local pid=$! last_sz=$(_log_bytes "$logf" "$out") last_t=$SECONDS cur_sz lim
+  while kill -0 "$pid" 2>/dev/null; do
+    sleep "$WATCH_POLL"
+    kill -0 "$pid" 2>/dev/null || break
+    cur_sz=$(_log_bytes "$logf" "$out")
+    if [ "$cur_sz" != "$last_sz" ]; then
+      last_sz=$cur_sz; last_t=$SECONDS
+      continue
+    fi
+    if [ -f "$out/DONE" ] || [ -f "$out/HALTED" ] || [ -f "$out/DIVERGED" ]; then
+      continue
+    fi
+    if grep -q "compiled the update" "$logf" 2>/dev/null; then lim=$STALL_SEC; else lim=$STALL_COMPILE_SEC; fi
+    if [ $((SECONDS - last_t)) -ge "$lim" ]; then
+      echo "WATCHDOG: arm $nm gpu $g stalled for $((SECONDS - last_t)) s (limit ${lim} s, $(date +%T)); killing pid $pid"
+      pkill -TERM -P "$pid" 2>/dev/null || true
+      kill -TERM "$pid" 2>/dev/null || true
+      sleep 5
+      pkill -KILL -P "$pid" 2>/dev/null || true
+      kill -KILL "$pid" 2>/dev/null || true
+      wait "$pid" 2>/dev/null || true
+      return 199
+    fi
+  done
+  wait "$pid"
+}
 
 arm() {  # arm GPU NAME LEARNER CHANGES MODE MIN
   local g=$1 nm=$2 lr=$3 ch=$4 mode=$5 min=$6
@@ -70,23 +127,42 @@ arm() {  # arm GPU NAME LEARNER CHANGES MODE MIN
     timers) envs+=(NABLAPO_STAGE_TIMERS=1);;
     plain) case $lr in *nm) sets+=(eval.every=50);; *) sets+=(eval.every=200);; esac;;  # success curve (eval time is
   esac                                                                                   # not training time)
-  local out=$RUN/$nm t0=$SECONDS bind=()
+  local out=$RUN/$nm t0=$SECONDS bind=() dev_envs=()
   [ "${BIND_NUMA:-0}" = 1 ] && bind=(numactl --cpunodebind=$g --membind=$g)
-  if [ "${RESUME:-0}" = 1 ] && ls $out/ckpt/full_*.npz > /dev/null 2>&1; then  # RESUME=1: from the newest full checkpoint,
-    echo "arm $nm gpu $g resume $(date +%T) from $(ls $out/ckpt/full_*.npz | tail -1)"  # same budget (wall clock carries over)
-    "${bind[@]}" env "${unsets[@]}" CUDA_VISIBLE_DEVICES=$g "${envs[@]}" timeout --kill-after=30 $(python -c "print(int($min * 90 + 900))") \
-      nablapo-train --out $out --resume latest --set run.hours=$(python -c "print($min / 60)") >> $out.log 2>&1 < /dev/null
-    echo "arm $nm gpu $g rc=$? $((SECONDS - t0)) s $(date +%T) (resumed)"
-    grep -m2 -E "Traceback|Error|error:" $out.log | cut -c1-300
-    return
+  if [ -n "${MPS_PIPE:-}" ]; then
+    dev_envs=(CUDA_VISIBLE_DEVICES=0 CUDA_MPS_PIPE_DIRECTORY="$MPS_PIPE" CUDA_MPS_LOG_DIRECTORY="$MPS_LOG")
+  else
+    dev_envs=(CUDA_VISIBLE_DEVICES=$g)
   fi
-  rm -rf $out
-  echo "arm $nm gpu $g start $(date +%T) learner=$lr changes=[$ch] mode=$mode min=$min"
-  "${bind[@]}" env "${unsets[@]}" CUDA_VISIBLE_DEVICES=$g "${envs[@]}" timeout --kill-after=30 $(python -c "print(int($min * 90 + 900))") \
-    "${pre[@]}" nablapo-train ${CONFIG:-configs/bptt.toml} --out $out \
-    --set run.hours=$(python -c "print($min / 60)") $TASK $COMMON "${sets[@]}" > $out.log 2>&1 < /dev/null
-  echo "arm $nm gpu $g rc=$? $((SECONDS - t0)) s $(date +%T) $(grep -m1 'compiled the update' $out.log)"
-  grep -m2 -E "Traceback|Error|error:" $out.log | cut -c1-300
+  local to_s=$(python -c "print(int($min * 90 + 900))") hrs=$(python -c "print($min / 60)")
+  local attempt=0 rc=0
+  while true; do
+    if { [ "$attempt" -gt 0 ] || [ "${RESUME:-0}" = 1 ]; } && ls "$out"/ckpt/full_*.npz > /dev/null 2>&1; then
+      echo "arm $nm gpu $g resume (attempt $attempt) $(date +%T) from $(ls "$out"/ckpt/full_*.npz | tail -1)"
+      _run_monitored "$g" "$nm" "$out" "$out.log" "$mode" \
+        ${bind[@]+"${bind[@]}"} env ${unsets[@]+"${unsets[@]}"} "${dev_envs[@]}" ${envs[@]+"${envs[@]}"} \
+        timeout --kill-after=30 "$to_s" \
+        nablapo-train --out "$out" --resume latest --set run.hours="$hrs"
+      rc=$?
+    else
+      rm -rf "$out"; : > "$out.log"
+      echo "arm $nm gpu $g start (attempt $attempt) $(date +%T) learner=$lr changes=[$ch] mode=$mode min=$min${MPS_PIPE:+ mps=1}"
+      _run_monitored "$g" "$nm" "$out" "$out.log" "$mode" \
+        ${bind[@]+"${bind[@]}"} env ${unsets[@]+"${unsets[@]}"} "${dev_envs[@]}" ${envs[@]+"${envs[@]}"} \
+        timeout --kill-after=30 "$to_s" \
+        ${pre[@]+"${pre[@]}"} nablapo-train ${CONFIG:-configs/bptt.toml} --out "$out" \
+        --set run.hours="$hrs" $TASK $COMMON ${sets[@]+"${sets[@]}"}
+      rc=$?
+    fi
+    if [ "$rc" -eq 199 ] && [ "$attempt" -lt "$MAX_RESTARTS" ]; then
+      attempt=$((attempt + 1))
+      echo "arm $nm gpu $g restarting after stall ($attempt/$MAX_RESTARTS) $(date +%T)"
+      continue
+    fi
+    break
+  done
+  echo "arm $nm gpu $g rc=$rc $((SECONDS - t0)) s $(date +%T) $(grep -m1 'compiled the update' "$out.log")"
+  grep -m2 -E "Traceback|Error|error:" "$out.log" | cut -c1-300
 }
 
 if [ "${PREBUILD_SCENES:-sharpa}" != "none" ]; then
@@ -98,7 +174,25 @@ for sc in ${PREBUILD_SCENES:-sharpa}; do  # build the engine's CUDA library per 
 done
 fi
 for g in $(awk '!/^#/ && NF {print $1}' <<< "$ARMS" | sort -u); do
-  ( awk -v g=$g '!/^#/ && NF && $1 == g' <<< "$ARMS" | while read -r gg nm lr ch mode min; do arm $gg $nm $lr "$ch" $mode $min; done ) &
+  n_g=$(awk -v g="$g" '!/^#/ && NF && $1 == g {c++} END {print c+0}' <<< "$ARMS")
+  slots=$MPS_PER_GPU; [ "$slots" -gt "$n_g" ] && slots=$n_g
+  if [ "$slots" -gt 1 ]; then
+    mkdir -p "$MPS_BASE-$g" "$MPS_BASE-log-$g"
+    if CUDA_VISIBLE_DEVICES=$g CUDA_MPS_PIPE_DIRECTORY="$MPS_BASE-$g" CUDA_MPS_LOG_DIRECTORY="$MPS_BASE-log-$g" \
+        nvidia-cuda-mps-control -d; then
+      MPS_GPUS+=("$g")
+      echo "MPS started on gpu $g ($slots concurrent slots, $n_g arms)"
+      for ((s=0; s<slots; s++)); do
+        ( MPS_PIPE="$MPS_BASE-$g" MPS_LOG="$MPS_BASE-log-$g"
+          awk -v g="$g" -v k="$slots" -v s="$s" '!/^#/ && NF && $1 == g { if ((i++ % k) == s) print }' <<< "$ARMS" \
+            | while read -r gg nm lr ch mode min; do arm "$gg" "$nm" "$lr" "$ch" "$mode" "$min"; done ) &
+      done
+      continue
+    else
+      echo "WARNING: failed to start MPS on gpu $g; falling back to serial queue"
+    fi
+  fi
+  ( awk -v g="$g" '!/^#/ && NF && $1 == g' <<< "$ARMS" | while read -r gg nm lr ch mode min; do arm "$gg" "$nm" "$lr" "$ch" "$mode" "$min"; done ) &
 done
 wait
 echo "NABLA_RUNS_DONE $(date +%T)"

@@ -43,6 +43,9 @@ Universal learner / task switches:
 - `learner.window.remat=true`, `task.remat_names=true`, `%XLA=cbw` (CUDA graphs, independent kernels side by side)
   - If a run stops right after `compiled the update` with the GPU at 0%, first drop
     `--xla_gpu_command_buffer_scheduling_mode=CONCURRENT`: a test with the window's loop unrolled hung that way at 2,048 worlds.
+  - `clariden/run_arms.sh` monitors log growth (`STALL_SEC=300`, `MAX_RESTARTS=2`) and kills/resumes stalled arms automatically (`STALL_SEC=0` disables).
+  - For sweeps/seeds, opt-in CUDA MPS (`MPS_PER_GPU=2` or `3` in `clariden/run_arms.sh`, default `1` = off) packs 2–3 trainings per GH200 (`+23–31%` aggregate work/GPU, bit-identical).
+  - `learner.window.unroll` (default `1`): leave at `1` with `--xla_gpu_command_buffer_scheduling_mode=CONCURRENT`; `unroll=2 + CONCURRENT` deadlocks even on `JAX 0.12.2` (`m33` from scratch, 3/3 runs hung within 17 s), and dropping `CONCURRENT` costs `+8 ms/update`.
 - `task.adj_clamp_kv=1` (exact adjoint at saturated actuator torque limits)
 - `task.iterations=10`
 - `task.quat_sign="continuous"`

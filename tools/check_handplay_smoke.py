@@ -1,6 +1,6 @@
 """Checks of the handplay task before any training. Prints one JSON line per check and writes them to --out.
 
-  python tools/check_handplay_smoke.py configs/bptt.toml --out DIR [--checks geom,mujoco,speed,script,grad] [--set task.x=v ...]
+  python tools/check_handplay_smoke.py configs/bptt.toml --out DIR [--checks geom,mujoco,speed,script,grad,guards] [--set task.x=v ...]
 
 geom    the scene at reset: palm direction, heights, contacts
 mujoco  the engine against MuJoCo C on the same model: random actions from the same starts, state differences
@@ -8,6 +8,7 @@ speed   control steps per second forward (several batch sizes) and one backward 
 script  an open-loop grasp (lower, close, lift): how many cubes leave the table; its states feed the gradient check
 grad    the exact gradient of a window's return with respect to the actions against central differences along random
         directions, at free-space states and at grasp states
+guards  JAX safety checks: transfer_guard_device_to_host="disallow" during rollout+grad and debug_key_reuse=True
 """
 import argparse
 import json
@@ -22,7 +23,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("config")
     ap.add_argument("--out", required=True)
-    ap.add_argument("--checks", default="geom,mujoco,speed,script,grad")
+    ap.add_argument("--checks", default="geom,mujoco,speed,script,grad,guards")
     ap.add_argument("--set", nargs="+", default=[])
     ap.add_argument("--envs", type=int, nargs="+", default=[1024, 4096], help="batch sizes of the forward speed check")
     a = ap.parse_args()
@@ -206,6 +207,34 @@ def main():
             emit("grad", states=label, horizon=H, finite=bool(np.isfinite(gn).all()),
                  grad_norm_median=float(np.median(gn)), grad_norm_p99=float(np.percentile(gn, 99)),
                  grad_norm_max=float(gn.max()), rows=rows)
+
+    if "guards" in checks:
+        n, H = 64, 4
+        s_g = env.batch_reset(jax.random.fold_in(key, 11), n)
+        A_g = 0.2 * jax.random.normal(jax.random.fold_in(key, 12), (H, n, tk.nu))
+        g_fn = jax.jit(jax.value_and_grad(lambda A, s: rollout(s, A)[1][0].sum()))
+        val_w, grad_w = g_fn(A_g, s_g)  # compile outside the transfer guard
+        jax.block_until_ready((val_w, grad_w))
+        raised_tg = False
+        with jax.transfer_guard_device_to_host("disallow"):
+            val_g, grad_g = g_fn(A_g, s_g)
+            try:
+                float(val_g)
+            except Exception:
+                raised_tg = True
+        assert raised_tg, "transfer_guard_device_to_host('disallow') did not fire on float()"
+        raised_kr = False
+        with jax.debug_key_reuse(True):
+            tk_key = jax.random.key(99)
+            _ = jax.random.normal(tk_key)
+            try:
+                _ = jax.random.normal(tk_key)
+            except Exception:
+                raised_kr = True
+            s_kr = env.batch_reset(jax.random.key(100), n)
+            jax.block_until_ready(g_fn(A_g, s_kr))
+        assert raised_kr, "debug_key_reuse(True) did not fire on duplicate key use"
+        emit("guards", transfer_guard="ok", debug_key_reuse="ok", grad_finite=bool(jnp.isfinite(grad_g).all()))
     emit("done")
     return 0
 
