@@ -158,23 +158,11 @@ def _compose_sharpa(s):
             for k in list(d):
                 if k.tag == "default" and k.get("class") == "sharpa_self":
                     d.remove(k)
-    if s.hand_pad > 0:            # the hand's contacts with the object and the table by copies of the enclosing shapes
-        assert enc, "hand_pad needs hand_shapes=enclose"    # hand_pad (m) larger all round (<body>_w); the explicit self
-        for body in hand.iter("body"):                      # pairs keep <body>_e, which then touch nothing else
-            for g in list(body.findall("geom")):
-                if g.get("class") != "sharpa_enclose":
-                    continue
-                w = ET.Element("geom", dict(g.attrib))
-                w.set("name", g.get("name")[:-2] + "_w")
-                sz = [float(x) for x in g.get("size").split()]
-                if g.get("type") == "box":
-                    sz = [x + s.hand_pad for x in sz]
-                else:
-                    assert g.get("type") in ("capsule", "sphere"), g.get("type")
-                    sz[0] += s.hand_pad
-                w.set("size", " ".join(f"{x:.6g}" for x in sz))
-                g.attrib.update(contype="0", conaffinity="0", group="4")
-                body.insert(list(body).index(g) + 1, w)
+    if s.hand_pad > 0:
+        raise ValueError(
+            f"hand_pad={s.hand_pad} is FORBIDDEN — seriously consider what you're even doing before inflating "
+            "hand collision shapes larger than the actual visual model."
+        )
     if s.hand_margin > 0:         # the hand's contacts with the object and the table start hand_margin (m) before touch
         for g in hand.iter("geom"):
             if g.get("contype") == "1":

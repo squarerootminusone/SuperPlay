@@ -1,5 +1,6 @@
 """Evaluators and force/speed/summary diagnostics for HandplayTask (Engine, MuJoCo C, and ChainEvaluator)."""
 import dataclasses
+import math
 
 import jax.numpy as jnp
 import numpy as np
@@ -302,15 +303,18 @@ class MujocoEvaluator:
                         table_in[i] = 1.0
                     if wall_g >= 0 and og == wall_g:
                         wall_in[i] = 1.0
-            s2, r, term = self.after(s, jnp.asarray(q, jnp.float32), jnp.asarray(v, jnp.float32), tgt,
+            fin = np.all(np.isfinite(q), axis=-1) & np.all(np.isfinite(v), axis=-1)
+            keep = alive & fin
+            s2, r, term = self.after(s, jnp.asarray(np.where(fin[:, None], q, np.asarray(s.ts.qpos)), jnp.float32),
+                                     jnp.asarray(np.where(fin[:, None], v, np.asarray(s.ts.qvel)), jnp.float32), tgt,
                                      jnp.asarray(tipc), a, jnp.asarray(hforce), jnp.asarray(wall_in),
                                      jnp.asarray(table_in), jnp.asarray(side_in))
-            alive_j = jnp.asarray(alive)
-            s = jax.tree.map(lambda nv, ov: jnp.where(alive_j.reshape((n,) + (1,) * (nv.ndim - 1)), nv, ov)
+            keep_j = jnp.asarray(keep)
+            s = jax.tree.map(lambda nv, ov: jnp.where(keep_j.reshape((n,) + (1,) * (nv.ndim - 1)), nv, ov)
                              if hasattr(nv, "ndim") and nv.ndim > 0 and nv.shape[0] == n else nv, s2, s)
-            ret += np.where(alive, np.nan_to_num(np.asarray(r)), 0.0)
-            tsum += np.where(alive, tipc.sum(-1), 0.0)
-            alive &= ~np.asarray(term)
+            ret += np.where(keep, np.nan_to_num(np.asarray(r)), 0.0)
+            tsum += np.where(keep, tipc.sum(-1), 0.0)
+            alive &= fin & ~np.asarray(term)
         kp, pos, rot, z = (np.asarray(x) for x in self.final(s))
         a = {k: np.asarray(x) for k, x in s.ts.aux.items()}
         return summary(dict(succ=a["succ"], lifted=a["lifted"], regrasp=a["regrasp"], kp_end=kp, pos_end=pos,
@@ -403,6 +407,7 @@ class ChainEvaluator:
         roots = sp.hand_roots()                        # two hands: live steps with the left only, the right only, both on
         HS = (np.stack([_hand_tool_pairs(tk, (r,)) for r in roots]) if len(roots) == 2 else None)   # the object
         self.two = HS is not None
+        self.rot_tol = float(protocol.get("rot_tol", 0.0))
 
         @jax.jit
         def run(actor, key):
@@ -423,20 +428,24 @@ class ChainEvaluator:
             if env.late and (not chained or sp.goal_bank is not None):
                 s = env._late_reset(s)
             z = jnp.zeros(n)
+            zi = jnp.zeros(n, jnp.int32)
             c0 = (s, key, z, z, z, jnp.zeros(n, bool), z - 1.0, z, jnp.int32(0), jnp.zeros(FORCE_NBIN), jnp.zeros(na + 2),
-                  jnp.zeros(3), jnp.zeros(n, jnp.int32), z, z)
+                  jnp.zeros(3), zi, zi, z, z)
 
             def cond(c):
                 return (c[8] < cap) & ~jnp.all(c[5])
 
             def body(c):
-                s, key, goals, near, timer, done, t1, length, i, hist, mot, touch, last_sole, real_ho, lifted = c
+                s, key, goals, near, timer, done, t1, length, i, hist, mot, touch, last_sole, cur_sole, real_ho, lifted = c
                 o, g = env.policy_obs(s)
                 s2 = env.batch_step(s, act(actor, o, g))
                 live = ~done
-                lifted = jnp.where(live, s2.ts.aux["lifted"], lifted)
-                hist = tap.add(hist, live)
-                v, lf = jnp.abs(s2.ts.qvel), live.astype(jnp.float32)
+                fin = jnp.all(jnp.isfinite(s2.ts.qpos), -1) & jnp.all(jnp.isfinite(s2.ts.qvel), -1)
+                ok = live & fin
+                lifted = jnp.where(ok, s2.ts.aux["lifted"], lifted)
+                hist = tap.add(hist, ok)
+                v = jnp.where(fin[:, None], jnp.abs(s2.ts.qvel), 0.0)
+                lf = ok.astype(jnp.float32)
                 mot = mot + jnp.concatenate([lf @ v[:, arm_d], (lf @ jnp.mean(v[:, hand_d], 1))[None], jnp.sum(lf)[None]])
                 sole = jnp.zeros(n, jnp.int32)
                 if HS is not None:                     # the object touched by the left hand only, the right only, both
@@ -444,23 +453,35 @@ class ChainEvaluator:
                     touch = touch + jnp.stack([lf @ (on[:, 0] & ~on[:, 1]), lf @ (on[:, 1] & ~on[:, 0]),
                                                lf @ (on[:, 0] & on[:, 1])])
                     sole = jnp.where(on[:, 0] & ~on[:, 1], 1, jnp.where(on[:, 1] & ~on[:, 0], 2, 0))
+                    # Record initial pickup hand once lifted so Goal-0 handovers are counted too
+                    last_sole = jnp.where((last_sole == 0) & ok & (sole > 0) & (lifted > 0.5), sole, last_sole)
                 if chained:
                     a = s2.ts.aux
-                    goals = jnp.where(live, a["goals"], goals)
-                    hit = live & (a["since"] == 0)
-                    # True contact-based handover: a goal is HIT while strictly held by the OTHER hand alone
-                    ho_step = hit & (((last_sole == 1) & (sole == 2)) | ((last_sole == 2) & (sole == 1)))
+                    goals = jnp.where(ok, a["goals"], goals)
+                    hit = ok & (a["since"] == 0)
+                    # Carry sole hand across the hold window so a 1-step graze on the final hold step doesn't drop rHO
+                    eff_sole = jnp.where(sole > 0, sole, cur_sole)
+                    ho_step = hit & (((last_sole == 1) & (eff_sole == 2)) | ((last_sole == 2) & (eff_sole == 1)))
                     real_ho = real_ho + ho_step.astype(jnp.float32)
-                    last_sole = jnp.where(hit & (sole > 0), sole, last_sole)
+                    last_sole = jnp.where(hit & (eff_sole > 0), eff_sole, last_sole)
+                    cur_sole = jnp.where(hit | (a["near"] <= 0.0), jnp.zeros(n, jnp.int32), eff_sole)
                     t1 = jnp.where((t1 < 0) & hit, (i + 1) * dt, t1)
-                    end = live & (env.terminated(s2) | (a["since"] >= T) | (goals >= K))
-                    length = jnp.where(live, (i + 1) * dt, length)
-                    return (s2, key, goals, near, a["since"], done | end, t1, length, i + 1, hist, mot, touch,
-                            last_sole, real_ho, lifted)
+                    end = live & ((~fin) | env.terminated(s2) | (a["since"] >= T) | (goals >= K))
+                    length = jnp.where(ok, (i + 1) * dt, length)
+                    s_next = jax.tree.map(lambda nv, ov: jnp.where(ok.reshape((n,) + (1,) * (nv.ndim - 1)), nv, ov)
+                                          if hasattr(nv, "ndim") and nv.ndim > 0 and nv.shape[0] == n else nv, s2, s)
+                    return (s_next, key, goals, near, a["since"], done | end, t1, length, i + 1, hist, mot, touch,
+                            last_sole, cur_sole, real_ho, lifted)
                 F = tk.frames(s2.ts)
-                _, dmax, _, _ = sp.errors(tk, s2.ts, F)
-                near = near + (dmax <= tol)
-                hit = (near >= need) & live
+                _, dmax, _, rot = sp.errors(tk, s2.ts, F)
+                rot_ok = (rot <= math.radians(self.rot_tol)) if self.rot_tol > 0 else True
+                near = near + ((dmax <= tol) & rot_ok)
+                hit = (near >= need) & ok
+                eff_sole = jnp.where(sole > 0, sole, cur_sole)
+                ho_step = hit & (((last_sole == 1) & (eff_sole == 2)) | ((last_sole == 2) & (eff_sole == 1)))
+                real_ho = real_ho + ho_step.astype(jnp.float32)
+                last_sole = jnp.where(hit & (eff_sole > 0), eff_sole, last_sole)
+                cur_sole = jnp.where(hit | (near <= 0.0), jnp.zeros(n, jnp.int32), eff_sole)
                 goals = goals + hit
                 t1 = jnp.where((t1 < 0) & hit, (i + 1) * dt, t1)
                 timer = jnp.where(hit, 0.0, timer + 1.0)
@@ -473,13 +494,19 @@ class ChainEvaluator:
                 nR = mm(rodrigues(ax / norm(ax)[:, None], jax.random.uniform(kc, (n,), minval=-drot, maxval=drot)), Rp)
                 s2 = set_aux(s2, with_goal(a, jnp.where(hit[:, None], npos, a["goal_pos"]),
                                            jnp.where(hit[:, None, None], nR, Rp)))
-                end = live & (env.terminated(s2) | (timer >= T) | (goals >= K))
-                length = jnp.where(live, (i + 1) * dt, length)
-                return (s2, key, goals, near, timer, done | end, t1, length, i + 1, hist, mot, touch,
-                        last_sole, real_ho, lifted)
+                if env.late:
+                    obs_new = env.task.obs(s2.ts)
+                    s2 = set_aux(s2, {**s2.ts.aux, "lq_obs": s2.ts.aux["lq_obs"].at[:, 0].set(
+                        jnp.where(hit[:, None], obs_new, s2.ts.aux["lq_obs"][:, 0]))})
+                end = live & ((~fin) | env.terminated(s2) | (timer >= T) | (goals >= K))
+                length = jnp.where(ok, (i + 1) * dt, length)
+                s_next = jax.tree.map(lambda nv, ov: jnp.where(ok.reshape((n,) + (1,) * (nv.ndim - 1)), nv, ov)
+                                      if hasattr(nv, "ndim") and nv.ndim > 0 and nv.shape[0] == n else nv, s2, s)
+                return (s_next, key, goals, near, timer, done | end, t1, length, i + 1, hist, mot, touch,
+                        last_sole, cur_sole, real_ho, lifted)
 
             with tap:
-                s, _, goals, _, _, done, t1, length, i, hist, mot, touch, _, real_ho, lifted = jax.lax.while_loop(cond, body, c0)
+                s, _, goals, _, _, done, t1, length, i, hist, mot, touch, _, _, real_ho, lifted = jax.lax.while_loop(cond, body, c0)
             a = s.ts.aux
             return dict(goals=goals, ended=done.astype(jnp.float32), t_first=t1, length=length,
                         lifted=lifted, steps=i, force_hist=hist, motion=mot, **({"oid": a["oid"]} if "oid" in a else {}),
@@ -488,7 +515,14 @@ class ChainEvaluator:
 
     def evaluate(self, actor):
         import jax
-        m = {k: np.asarray(v) for k, v in jax.device_get(self.fn(actor, self.key)).items()}
+        sp = self.env.task.spec
+        orig_cfg = sp.cfg
+        try:
+            if self.rot_tol > 0 and (abs(orig_cfg.p2p_rot_tol - self.rot_tol) > 1e-3 or orig_cfg.p2p_rot_tol1 > 0):
+                sp.cfg = dataclasses.replace(orig_cfg, p2p_rot_tol=self.rot_tol, p2p_rot_tol1=0.0)
+            m = {k: np.asarray(v) for k, v in jax.device_get(self.fn(actor, self.key)).items()}
+        finally:
+            sp.cfg = orig_cfg
         hist = m.pop("force_hist")
         mot = m.pop("motion")
         touch = m.pop("touch", None)
@@ -508,8 +542,7 @@ class ChainEvaluator:
                 if (typ == k).any():
                     out[f"goals_{t}"] = f(g[typ == k])
         if touch is not None:                          # two hands: per object kind, handovers reached, hands on the object
-            sp = self.env.task.spec
             live = max(float(mot[-1]), 1.0)
             out.update(touch_left_only=float(touch[0]) / live, touch_right_only=float(touch[1]) / live,
-                       touch_both=float(touch[2]) / live, **sp.eval_rows(m))
+                       touch_both=float(touch[2]) / live, **(sp.eval_rows(m) if hasattr(sp, "eval_rows") else {}))
         return out

@@ -34,7 +34,7 @@ class HandEnv(BenchEnv):
 
     def __init__(self, task, cfg):
         super().__init__(task, cfg)
-        self.priv_dim = {"none": 0, "objvel": 6, "p2p": 22}[cfg.critic_extra]
+        self.priv_dim = {"none": 0, "objvel": 6, "p2p": 22, "contact": 27}[cfg.critic_extra]
         if self.priv_dim:
             # nablapo's trainer copies the critic's normaliser into the mlp actor ("the mlp actor reads the critic
             # normaliser's statistics"), so a critic input wider than the actor's failed there (job 4197271); the
@@ -44,7 +44,12 @@ class HandEnv(BenchEnv):
                 raise NotImplementedError(f"task.critic_extra={cfg.critic_extra}: requires squarerootminusone/NablaPO "
                                           "(CRITIC_WIDER_OK), whose actor slices the leading prefix of cnorm")
             assert not cfg.memory, "task.critic_extra: not with task.memory"
-            assert cfg.robot != "g1", "task.critic_extra: not with task.robot=g1"
+            from .ball_play import BALL_GOALS
+            if cfg.critic_extra == "contact":
+                assert cfg.robot == "g1" and cfg.goals not in BALL_GOALS, (
+                    "task.critic_extra=contact: requires task.robot=g1 with G1Play (not one-hand or ball goals)")
+            else:
+                assert cfg.robot != "g1", "task.critic_extra: with task.robot=g1 use 'none' or 'contact'"
         self.mem_dim = 2 * cfg.memory
         if cfg.memory:
             self.obs = lstm_obs(self.obs, cfg.memory)
@@ -222,6 +227,28 @@ class HandEnv(BenchEnv):
         objv = [v[:, ov:ov + 3], 0.1 * v[:, ov + 3:ov + 6]]
         if self.cfg.critic_extra == "objvel":
             return jnp.concatenate([o, *objv], -1)
+        if self.cfg.critic_extra == "contact":
+            ts = state.ts
+            tk, sp = self.task, self.task.spec
+            c = sp.consts(tk)
+            F = tk.frames(ts)
+            _, dmax, _, _ = sp.errors(tk, ts, F)
+            op = sp.obj_pose(tk, F)[0]
+            oid = ts.aux["oid"].astype(jnp.int32)
+            mass = jnp.log(jnp.asarray(c["pool"]["inert"])[oid, :1] / 0.1)
+            tipc = ts.aux["tipc"]
+            sf = ts.aux["sforce"]
+            d_lr = sp._hand_reach_dists(tk, ts, F, op)
+            up = ts.aux["lifted"]
+            since = ts.aux["since"] / round(10.0 / self.cfg.control_dt)
+            goals = ts.aux["goals"] / 50.0
+            priv = jnp.concatenate([*objv, mass, tipc, jnp.log1p(jnp.maximum(sf, 0.0)),
+                                    (sf > 0.0).astype(jnp.float32), d_lr,
+                                    up[:, None], since[:, None], goals[:, None], dmax[:, None]], -1)
+            if self.cfg.critic_priv_sg:
+                import jax
+                priv = jax.lax.stop_gradient(priv)
+            return jnp.concatenate([o, priv], -1)
         priv = jnp.concatenate([*self._palm_vel(state.ts), *objv, *self._p2p_priv(state.ts)], -1)
         if self.cfg.critic_priv_sg:
             import jax
@@ -288,6 +315,30 @@ class HandEnv(BenchEnv):
             else:
                 info["p2p_tol"] = jnp.where(known, t, -1.0) * mr
         return r, info
+
+    def smooth_delta(self, prev, state):
+        """(B,) dimensionless state-discontinuity score between adjacent steps (object impulse + contact switches)
+        for smooth state-similarity gradient damping (learner.window.soft_damp)."""
+        import jax
+        import jax.numpy as jnp
+        ov = self.task.spec.consts(self.task)["L"]["obj_v"]
+        dv = state.ts.qvel[:, ov:ov + 3] - prev.ts.qvel[:, ov:ov + 3]
+        dw = state.ts.qvel[:, ov + 3:ov + 6] - prev.ts.qvel[:, ov + 3:ov + 6]
+        dtip = jnp.sum(jnp.abs(state.ts.aux["tipc"] - prev.ts.aux["tipc"]), -1)
+        d = (jnp.linalg.norm(dv, axis=-1) / 0.30
+             + jnp.linalg.norm(dw, axis=-1) / 3.0
+             + dtip / 2.0)
+        return jax.lax.stop_gradient(d)
+
+    def want_stride2(self, prev, state):
+        """(B,) bool: whether this world is in smooth, far-from-goal transport with unchanged contacts so an adaptive
+        window (learner.window.adapt_stride) can safely take a second control step with the same action."""
+        import jax
+        import jax.numpy as jnp
+        dtip = jnp.sum(jnp.abs(state.ts.aux["tipc"] - prev.ts.aux["tipc"]), -1)
+        F = self.task.frames(state.ts)
+        _, _, dpos, _ = self.task.spec.errors(self.task, state.ts, F)
+        return jax.lax.stop_gradient((dtip < 0.5) & (dpos > 0.08))
 
     def wm_ctx(self, state):
         """The cube's horizontal position and the first two columns of its rotation, in the world frame. The
@@ -359,6 +410,147 @@ class HandEnv(BenchEnv):
         import jax.numpy as jnp
         return jnp.any(jnp.abs(nxt.ts.aux["tipc"] - state.ts.aux["tipc"]) > 0.5, -1)
 
+    def mirror(self):
+        """Exact left-right reflection through y=0 (S = diag(1, -1, 1)) for G1 two-hand play (learner.targets.mirror_loss)."""
+        from .ball_play import BALL_GOALS
+        assert self.cfg.robot == "g1" and self.cfg.g1_hands == "both" and not self.extra_dim and self.cfg.goals not in BALL_GOALS, (
+            "mirror_loss: requires task.robot=g1 (G1Play), g1_hands=both, no act_hist/obs_lag")
+        return G1Mirror(self.task, self.cfg)
+
+    def mirror_weight(self, state):
+        import jax.numpy as jnp
+        return jnp.ones_like(state.ep, dtype=jnp.float32)
+
+
+class G1Mirror:
+    """Exact bilateral y=0 mirror transform (hist, goal, action) for G1Play observations and 58-dim actions."""
+
+    def __init__(self, task, cfg):
+        from .so3 import quat_mat
+        self._quat_mat = quat_mat
+        c = task.spec.consts(task)
+        L = c["L"]
+        m = task.original
+
+        def _swap_name(name):
+            if name.startswith("a_left_"):
+                return "right_a_" + name[7:]
+            if name.startswith("right_a_"):
+                return "a_left_" + name[8:]
+            if name.startswith("A_left_"):
+                return "A_right_" + name[7:]
+            if name.startswith("A_right_"):
+                return "A_left_" + name[8:]
+            if name.startswith("left_"):
+                return "right_" + name[5:]
+            if name.startswith("right_"):
+                return "left_" + name[6:]
+            return name
+
+        # Joint-level mirror (qpos / qvel): arm roll & yaw flip sign (-S * axis), pitch/elbow/fingers keep +1
+        q_names = [m.joint(j).name for j in range(m.njnt) if m.jnt_qposadr[j] in set(L["hand_q"].tolist())]
+        q_by_adr = {int(m.jnt_qposadr[j]): m.joint(j).name for j in range(m.njnt)}
+        hq_names = [q_by_adr[int(a)] for a in L["hand_q"]]
+        hq_idx = {n: i for i, n in enumerate(hq_names)}
+        arm_flip = ("shoulder_roll", "shoulder_yaw", "wrist_roll", "wrist_yaw")
+        self.q_perm = jnp.asarray([hq_idx[_swap_name(n)] for n in hq_names], jnp.int32)
+        self.q_sign = jnp.asarray([-1.0 if any(k in n for k in arm_flip) else 1.0 for n in hq_names], jnp.float32)
+
+        # Actuator-level mirror (prev_action_targets & actions)
+        anames = L["names"]
+        a_idx = {n: i for i, n in enumerate(anames)}
+        self.a_perm = jnp.asarray([a_idx[_swap_name(n)] for n in anames], jnp.int32)
+        self.a_sign = jnp.asarray([-1.0 if any(k in n for k in arm_flip) else 1.0 for n in anames], jnp.float32)
+
+        # Finger effort mirror (if obs_effort)
+        self.f_perm = None
+        if cfg.obs_effort:
+            fm = (np.asarray(c["dscale"]) > 0) & ~np.isin(np.arange(m.nu), L["base_act"])
+            f_ids = np.nonzero(fm)[0]
+            f_names = [anames[int(i)] for i in f_ids]
+            f_idx = {n: i for i, n in enumerate(f_names)}
+            self.f_perm = jnp.asarray([f_idx[_swap_name(n)] for n in f_names], jnp.int32)
+
+        # Compute exact observation segment slices matching G1Play.obs()
+        nq, na = len(hq_names), len(anames)
+        off = 0
+        def _take(k):
+            nonlocal off
+            s = slice(off, off + k)
+            off += k
+            return s
+        self.sl = {
+            "joint_pos": _take(nq), "joint_vel": _take(nq), "prev_action_targets": _take(na),
+            "palm_pos": _take(6), "palm_rot": _take(8), "object_rot": _take(4),
+            "tips": _take(30), "kp_palm": _take(24), "kp_goal": _take(12), "scale": _take(3),
+        }
+        if cfg.g1_obs_kind:
+            self.sl["kind"] = _take(c["pool"]["kind"].shape[1])
+        if cfg.obs_objvel:
+            self.sl["obj_vel"] = _take(6)
+        if cfg.obs_effort:
+            self.sl["effort"] = _take(len(self.f_perm))
+        if cfg.obs_mass:
+            self.sl["mass"] = _take(1)
+        self.obs_dim = off
+        self.S = jnp.asarray([1.0, -1.0, 1.0], jnp.float32)
+        self.Q = jnp.asarray([-1.0, 1.0, -1.0, 1.0], jnp.float32)      # xyzw under R -> S R S
+        self.KS = jnp.asarray([-1.0, -1.0, 1.0, 1.0], jnp.float32)     # sign of y in KP_P2P corners
+
+    def hist(self, h):
+        sl, S, Q = self.sl, self.S, self.Q
+        sh = h.shape[:-1]
+        x = h.reshape(-1, self.obs_dim)
+        B = x.shape[0]
+        qp = x[:, sl["joint_pos"]][:, self.q_perm] * self.q_sign
+        qv = x[:, sl["joint_vel"]][:, self.q_perm] * self.q_sign
+        pt = x[:, sl["prev_action_targets"]][:, self.a_perm] * self.a_sign
+        pp = x[:, sl["palm_pos"]].reshape(B, 2, 3)[:, ::-1, :] * S
+        pr = x[:, sl["palm_rot"]].reshape(B, 2, 4)[:, ::-1, :] * Q
+        or_xyzw = x[:, sl["object_rot"]]
+        or_m = or_xyzw * Q
+        tips = x[:, sl["tips"]].reshape(B, 2, 5, 3)[:, ::-1, :, :] * S
+
+        # Exact KP_P2P corner correction: S(ko) != ko because KP_P2P has sign(x) == sign(y)
+        sc = x[:, sl["scale"]]                                          # (B, 3)
+        a = 0.03 * sc[:, 0:1]                                           # 0.75 * 0.04 * scale_x
+        b = 0.03 * sc[:, 1:2]
+        c_ = 0.03 * sc[:, 2:3]
+        # Object y-axis from object_rot (xyzw -> wxyz)
+        R_obj = self._quat_mat(or_xyzw[:, [3, 0, 1, 2]])                # (B, 3, 3)
+        e1_obj = R_obj[:, :, 1]                                         # (B, 3)
+        d_obj = (2.0 * b * (e1_obj * S))[:, None, :] * self.KS[None, :, None]   # (B, 4, 3)
+
+        kp_p = x[:, sl["kp_palm"]].reshape(B, 2, 4, 3)                  # [k_obj - p_L, k_obj - p_R]
+        kp_g = x[:, sl["kp_goal"]].reshape(B, 4, 3)                     # k_obj - k_goal
+        # Recover goal y-axis exactly in closed form from k_goal - p_L = kp_p[:, 0] - kp_g
+        cg = kp_p[:, 0] - kp_g                                          # (B, 4, 3)
+        u_raw = 0.25 * ((cg[:, 0] + cg[:, 1]) - (cg[:, 2] + cg[:, 3]))  # a*e0 + b*e1
+        e2_g = (cg[:, 0] - cg[:, 1]) / (2.0 * c_ + 1e-12)
+        e1_g = (b * u_raw + a * jnp.cross(e2_g, u_raw)) / (a * a + b * b + 1e-12)
+        d_goal = (2.0 * b * (e1_g * S))[:, None, :] * self.KS[None, :, None]    # (B, 4, 3)
+
+        kp_p_m = kp_p[:, ::-1, :, :] * S + d_obj[:, None, :, :]
+        kp_g_m = kp_g * S + d_obj - d_goal
+
+        parts = [qp, qv, pt, pp.reshape(B, 6), pr.reshape(B, 8), or_m,
+                 tips.reshape(B, 30), kp_p_m.reshape(B, 24), kp_g_m.reshape(B, 12), sc]
+        if "kind" in sl:
+            parts.append(x[:, sl["kind"]])
+        if "obj_vel" in sl:
+            parts.append(x[:, sl["obj_vel"]] * jnp.asarray([1.0, -1.0, 1.0, -1.0, 1.0, -1.0], jnp.float32))
+        if "effort" in sl:
+            parts.append(x[:, sl["effort"]][:, self.f_perm])
+        if "mass" in sl:
+            parts.append(x[:, sl["mass"]])
+        return jnp.concatenate(parts, -1).reshape(sh + (self.obs_dim,))
+
+    def goal(self, g):
+        return g
+
+    def action(self, a):
+        return a[..., self.a_perm] * self.a_sign
+
 
 class HandplayTask(BenchTask):
     name = "handplay"
@@ -381,8 +573,7 @@ class HandplayTask(BenchTask):
         return self._task
 
     def build(self, ctx):
-        if self.cfg.value_grad != 1.0:
-            install_value_grad(float(self.cfg.value_grad))
+        install_value_grad(float(self.cfg.value_grad))
         task = self.make_task()
         env = HandEnv(task, self.cfg)
         info = task.info if isinstance(task.info, dict) else {}
@@ -414,8 +605,8 @@ class HandplayTask(BenchTask):
         if str(protocol.get("scenario", "")).startswith("p2p_chain"):
             return ChainEvaluator(self, env, protocol, ctx["actor_spec"])
         if protocol.get("physics", "engine") == "mujoco":
-            assert not self.cfg.memory and not env.late and not env.extra_dim, (
-                "the MuJoCo evaluator carries neither the LSTM's memory, delays nor task.act_hist / obs_lag")
+            assert not self.cfg.memory and not env.late and not env.extra_dim and not self.cfg.push_force and not self.cfg.push_torque, (
+                "the MuJoCo evaluator carries neither LSTM memory, delays, act_hist/obs_lag, nor pushes")
             return MujocoEvaluator(self, env, protocol, ctx["actor_spec"])
         return EngineEvaluator(self, env, protocol, ctx["actor_spec"])
 
@@ -440,6 +631,9 @@ def install_value_grad(w):
     import jax
     from nablapo.core import trainer
     orig = getattr(trainer.make_window, "_orig", trainer.make_window)
+    if w == 1.0:
+        trainer.make_window = orig
+        return
 
     def make_window(env, cfg, gamma, actor_fns, critic_apply, *args, **kw):
         def scaled(critic, x):

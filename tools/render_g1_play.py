@@ -133,6 +133,7 @@ def rollout(a):
     summary = {
         name: dict(
             worlds=int((kind == k_).sum()),
+            truncated=int((~last["done"][kind == k_]).sum()),
             goals_mean=round(float(goals[kind == k_].mean()), 2),
             handovers_mean=round(float(ho[kind == k_].mean()), 3),
         )
@@ -251,7 +252,7 @@ def main():
     p.add_argument("run")
     p.add_argument("out")
     p.add_argument("--ckpt", default="")
-    p.add_argument("--protocol", default="configs/eval_p2pchain_2cm.toml")
+    p.add_argument("--protocol", default="configs/eval_p2pchain_2cm_15deg.toml")
     p.add_argument("--steps", type=int, default=1500)
     p.add_argument("--per-kind", type=int, default=3)
 

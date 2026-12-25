@@ -201,7 +201,7 @@ def main():
     p = sub.add_parser("rollout")
     p.add_argument("run")
     p.add_argument("out")
-    p.add_argument("--protocol", default="configs/eval_p2pchain_2cm.toml")
+    p.add_argument("--protocol", default="configs/eval_p2pchain_2cm_15deg.toml")
     p.add_argument("--steps", type=int, default=3000)
     p.add_argument("--per_kind", type=int, default=8)
     p = sub.add_parser("export")

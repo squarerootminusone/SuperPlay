@@ -89,12 +89,14 @@ arm() {  # arm GPU NAME LEARNER CHANGES MODE MIN
   grep -m2 -E "Traceback|Error|error:" $out.log | cut -c1-300
 }
 
+if [ "${PREBUILD_SCENES:-sharpa}" != "none" ]; then
 for sc in ${PREBUILD_SCENES:-sharpa}; do  # build the engine's CUDA library per scene once, before the parallel chains
   t0=$SECONDS; X=""; [ $sc = shadow ] && X=$SHADOW
   CUDA_VISIBLE_DEVICES=0 python tools/check_handplay_smoke.py configs/bptt.toml --out $RUN/prebuild_$sc --checks geom \
     --set learner.window.remat=false $TASK $X > $RUN/prebuild_$sc.log 2>&1 < /dev/null
   echo "prebuild $sc rc=$? $((SECONDS - t0)) s"; grep -m2 -E "Traceback|Error" $RUN/prebuild_$sc.log | cut -c1-300
 done
+fi
 for g in $(awk '!/^#/ && NF {print $1}' <<< "$ARMS" | sort -u); do
   ( awk -v g=$g '!/^#/ && NF && $1 == g' <<< "$ARMS" | while read -r gg nm lr ch mode min; do arm $gg $nm $lr "$ch" $mode $min; done ) &
 done

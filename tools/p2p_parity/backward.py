@@ -72,7 +72,8 @@ def run_grad(ctx, eng, pnames, grad_states, rng, cli_script):
                 dvec = dvec * ((dscale > 0) == (a.grad_dirs == "acted"))
                 if not np.any(dvec):
                     dvec = ((dscale > 0) == (a.grad_dirs == "acted")).astype(np.float64)
-            dvecs[si, di] = dvec / np.linalg.norm(dvec)
+            nrm = np.linalg.norm(dvec)
+            dvecs[si, di] = dvec / nrm if nrm > 0 else dvec
 
     fd_tight = None
     if a.grad_ref_tight:   # central differences of the tight build (GJK/EPA 1e-12, 200 iterations), own process

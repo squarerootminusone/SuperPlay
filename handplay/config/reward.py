@@ -18,6 +18,11 @@ class RewardConfig:
     w_lift: float = opt(1.0, "reward weight: cube height up to the goal height", bitwise=True)
     lift_low: bool = opt(False, "reward=levels: the lift term from the object's lowest point (its contact shapes' support, the table top at z = 0) in place of its centre, so that tilting a tool up with one end on the table pays nothing (21 Dec: G1 tools policies levered the handle's far end for the centre's lift)", bitwise=True)
     w_goal: float = opt(2.0, "reward weight: keypoint distance to the goal", bitwise=True)
+    goal_scale: float = opt(0.10, "reward=levels: length scale (m) of goal shaping kernel (1/(1+d_r/s) or 1-tanh(d_r/s))",
+                            min=1e-3, bitwise=True)
+    goal_lin: float = opt(0.0, "reward=levels: workspace-wide linear goal slope added inside goal_s: "
+                          "+ goal_lin * max(1.5 - d_r, 0), preserving near-goal precision while keeping non-vanishing "
+                          "gradient across the full 1.24 m table (0: off)", min=0.0, bitwise=True)
     w_bonus: float = opt(1.5, "reward weight: keypoints within about bonus_scale of the goal", bitwise=True)
     bonus_scale: float = opt(0.02, "reward=levels: Gaussian width (m) of w_bonus = exp(-(d_r/bonus_scale)^2); tighten "
                              "to 0.012 for 1 cm / 8 deg precision", min=1e-3, bitwise=True)
@@ -54,6 +59,9 @@ class RewardConfig:
     w_rot: float = opt(0.0, "reward=levels: w_rot x (1 - tanh(sin(angle / 2) / sin(rot_scale / 2))), the angle between the tool's "
                        "and the goal's orientation (about 0.023 per degree near zero with rot_scale 45)", min=0.0, bitwise=True)
     rot_scale: float = opt(45.0, "w_rot's angle scale, deg", min=1.0, bitwise=True)
+    rot_pos_gate: bool = opt(False, "w_rot: multiply rot_s by pure translation gate 1/(1 + d_pos/0.15) so twisting the "
+                             "object far from the goal pays little while rotating near the goal keeps full gradient",
+                             bitwise=True)
     near_rot: float = opt(0.0, "goals=p2p: if > 0, a term rotin = w_near x the step's change of g, g = 1 within p2p_rot_tol and "
                           "exp(-((angle - p2p_rot_tol) / near_rot)^2) beyond it while the farthest keypoint is in the zone, else 0; "
                           "deg. Closing the angle towards the limit pays up to w_near in all, holding still pays nothing",
@@ -62,6 +70,14 @@ class RewardConfig:
                          "while NOT yet inside the goal (~near): -w_stall * exp(-(spd / stall_v)^2)", min=0.0, bitwise=True)
     stall_v: float = opt(0.03, "w_stall: object motion scale (m/s, combining |v| and 0.05*|omega|) below which hovering "
                          "outside the goal is penalized", min=1e-4, bitwise=True)
+    w_jlim: float = opt(0.0, "reward=levels: Rosenbaum End-State Comfort soft margin penalty on arm joints within "
+                        "jlim_margin (fraction of joint range) of their mechanical limits; encourages re-grasping / "
+                        "handovers before hitting wrist stops (0: off)", min=0.0, bitwise=True)
+    jlim_margin: float = opt(0.15, "w_jlim: outer fraction of each arm joint's range penalized quadratically",
+                             min=1e-3, max=0.45, bitwise=True)
+    w_arm_torque: float = opt(0.0, "reward=levels: Diedrichsen OFC steady-state arm torque effort cost: "
+                              "-w_arm_torque * mean((kp*(tgt - q_arm)/tau_max)^2); penalizes awkward cross-chest "
+                              "gravity holding even at qvel=0 (0: off)", min=0.0, bitwise=True)
     reward_kp: str = opt("goal", "reward=levels: the keypoints of the goal, bonus and far terms. goal: the goal test's own. sphere6: "
                          "+-r on the tool's three axes, r half the handle's length; sphere12: those and the same at r / 2. "
                          "The goal test, the near payment and the observations keep the goal test's keypoints",

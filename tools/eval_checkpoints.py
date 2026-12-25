@@ -39,12 +39,14 @@ def main():
     cks = dict(light_checkpoints(run))
     out = run / f"eval_{proto['name']}{'_' + a.suffix if a.suffix else ''}.json"
     res = json.loads(out.read_text()) if out.exists() else {"run": run.name, "protocol": proto, "results": {}}
+    res["protocol"] = proto
     for u in a.updates or [max(cks)]:
         arrays, meta = checkpoint.read(cks[u])
         actor = checkpoint.restore(arrays, "actor", actor_net.init(jax.random.PRNGKey(0), spec))
         t0 = time.time()
         rec = ev.evaluate(actor)
-        rec.update(update=u, wall_s=meta["wall_s"], actor=meta.get("actor"), seconds=round(time.time() - t0, 1))
+        rec.update(update=u, wall_s=meta["wall_s"], actor=meta.get("actor"),
+                   timestep=float(env.task.original.opt.timestep), seconds=round(time.time() - t0, 1))
         res["results"][str(u)] = rec
         out.write_text(json.dumps(res))
         print(json.dumps(rec), flush=True)

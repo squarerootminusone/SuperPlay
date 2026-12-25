@@ -109,7 +109,8 @@ class HandTask(EventSplitMixin, EngineTask):
         _, k = self.finger_servos()
         q = state.qpos @ jnp.asarray(c["read"]).T
         r = cap / jnp.asarray(np.maximum(k, 1e-6))
-        return jnp.where(self._touching_servos(state), jnp.clip(t, q - r, q + r), t)
+        t2 = jnp.clip(t, q - r, q + r)
+        return jnp.where(self._touching_servos(state), jnp.clip(t2, jnp.asarray(c["lo"]), jnp.asarray(c["hi"])), t)
 
     def _finger_cap(self, c, state, t):
         """task.finger_cap_deg: finger servo targets kept within the cap of their joints' angles."""
@@ -119,7 +120,8 @@ class HandTask(EventSplitMixin, EngineTask):
         q = state.qpos @ jnp.asarray(c["read"]).T
         fm = jnp.asarray((np.asarray(c["dscale"]) > 0) & ~np.isin(np.arange(self.nu), c["L"]["base_act"]))
         r = math.radians(cap)
-        return jnp.where(fm, jnp.clip(t, q - r, q + r), t)
+        t2 = jnp.clip(t, q - r, q + r)
+        return jnp.where(fm, jnp.clip(t2, jnp.asarray(c["lo"]), jnp.asarray(c["hi"])), t)
 
     # ------------------------------------------------------------------ the arm servos' command (arm_ff, _modal, _gain_span)
     def _arm_consts(self):
@@ -196,6 +198,7 @@ class HandTask(EventSplitMixin, EngineTask):
         if cfg.arm_ff > 0:                             # (written as before the modal fix: bitwise the same)
             u = u + cfg.arm_ff * d / kp * (ta - state.aux["tgt"][:, act]) / cfg.control_dt
         if cfg.arm_modal > 0:                          # joints 1-4: the modal damping D in place of the diagonal d
+            assert len(act) == 7, "task.arm_modal: written for a single 7-dof arm (not dual-arm)"
             n = 4
             M = jax.lax.stop_gradient(self.arm_mass(state, n))
             Li = jnp.linalg.inv(jnp.linalg.cholesky(M))
@@ -333,6 +336,8 @@ class HandTask(EventSplitMixin, EngineTask):
             a2 = self.spec.after(self, s2, tgt, self.tip_contacts(con))
         if cfg.w_band > 0 or cfg.grip_r0 > 0:          # the hand-tool normal force at the step's last substep
             a2 = {**a2, "hforce": self.hand_force(con)}
+        if cfg.critic_extra == "contact" and len(self.spec.hand_roots()) == 2:
+            a2 = {**a2, "sforce": self.side_force(con)}
         return self._attach(s2._replace(aux=a2), s2)
 
     def geom_touch(self, con, name):
@@ -363,8 +368,8 @@ class HandTask(EventSplitMixin, EngineTask):
         fn = jnp.where(con["valid"], jnp.maximum(con["force_normal"], 0.0), 0.0)
         return jax.lax.stop_gradient(jnp.sum(fn * HP[pair], -1))
 
-    def side_touch(self, con):
-        """(B, 2) 1.0 where left / right hand subtree presses on the object in the step's last substep."""
+    def side_force(self, con):
+        """(B, 2) summed normal contact force (N) between the object and left / right hand subtrees, no gradient."""
         if getattr(self, "_sp_side", None) is None:
             from nablaengine.envs.dmc import _pair_bodies
             m = self.original
@@ -384,13 +389,19 @@ class HandTask(EventSplitMixin, EngineTask):
         M = jnp.asarray(self._sp_side)
         pair = jnp.where(con["pair"] >= 0, con["pair"], M.shape[0] - 1)
         fn = jnp.where(con["valid"], jnp.maximum(con["force_normal"], 0.0), 0.0)
-        return jax.lax.stop_gradient((jnp.sum(fn[..., None] * M[pair], 1) > 0.0).astype(F32))
+        return jax.lax.stop_gradient(jnp.sum(fn[..., None] * M[pair], 1))
+
+    def side_touch(self, con):
+        """(B, 2) 1.0 where left / right hand subtree presses on the object in the step's last substep."""
+        return (self.side_force(con) > 0.0).astype(F32)
 
     # ------------------------------------------------------------------ contact switches: adaptive steps, switch time
     def _one(self, q, v, w, ctrl, hs, com):
         """One substep of hs (B,) times the model's timestep (forest_engine.hscale; hs = 1 without it) and its contact
         table (the contacts found at the start positions, which act during the substep)."""
-        q, v, w, ctab = self._ffi.step(q, v, w, ctrl, hs, com, iterations=self.iterations, substeps=1, contacts=True)
+        ck = self.spec.cfg.adj_clamp_kv
+        kw = {"clamp_kv": ck} if ck >= 0 else {}
+        q, v, w, ctab = self._ffi.step(q, v, w, ctrl, hs, com, iterations=self.iterations, substeps=1, contacts=True, **kw)
         return q, v, w, {k: jax.lax.stop_gradient(x) for k, x in self._ffi.contact_table(ctab).items()}
 
     def _pattern(self, con):

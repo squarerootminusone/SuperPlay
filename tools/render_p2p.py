@@ -43,12 +43,13 @@ def rollout(a):
         def body(s, _):
             o, g = env.policy_obs(s)
             s2 = env.batch_step(s, act(actor, o, g))
-            return s2, (s2.ts.qpos, s2.ts.aux["succ"])
-        s2, (q, succ) = jax.lax.scan(body, s, None, length=env.time_limit)
+            return s2, (s2.ts.qpos, s2.ts.aux["succ"], s2.ts.aux["goal_pos"], s2.ts.aux["goal_R"])
+        s2, (q, succ, gpos_t, gR_t) = jax.lax.scan(body, s, None, length=env.time_limit)
         kp, _, pos, rot = sp.errors(tk, s2.ts, tk.frames(s2.ts))
         oid = s.ts.aux["oid"] if "oid" in s.ts.aux else jnp.zeros(s.ts.qpos.shape[0])
-        return (s.ts.qpos, q, succ, s.ts.aux["goal_pos"], s.ts.aux["goal_R"], s.ts.aux["goal_angle"], kp, pos, rot,
-                oid)
+        gpos_all = jnp.concatenate([s.ts.aux["goal_pos"][None], gpos_t], 0)
+        gR_all = jnp.concatenate([s.ts.aux["goal_R"][None], gR_t], 0)
+        return (s.ts.qpos, q, succ, gpos_all, gR_all, s.ts.aux["goal_angle"], kp, pos, rot, oid)
     q0, q, succ, gpos, gR, gang, kp, pos, rot, oid = (np.asarray(x) for x in
                                                       jax.device_get(run_fn(actor, jax.random.PRNGKey(a.seed))))
     if a.fail is None:
@@ -56,8 +57,8 @@ def rollout(a):
     else:
         ok = succ[-1] > 0
         idx = np.concatenate([np.flatnonzero(ok)[:a.episodes], np.flatnonzero(~ok)[:a.fail]])
-    q0, q, succ_all, succ, gpos, gR, gang, kp, pos, rot, oid = (q0[idx], q[:, idx], succ, succ[:, idx], gpos[idx],
-                                                             gR[idx], gang[idx], kp[idx], pos[idx], rot[idx],
+    q0, q, succ_all, succ, gpos, gR, gang, kp, pos, rot, oid = (q0[idx], q[:, idx], succ, succ[:, idx], gpos[:, idx],
+                                                             gR[:, idx], gang[idx], kp[idx], pos[idx], rot[idx],
                                                              oid[idx].astype(int))
     e = len(idx)
     m = tk.original
@@ -76,7 +77,7 @@ def rollout(a):
     else:
         kp_e = np.broadcast_to(np.asarray(sp.consts(tk)["kp"]), (e, 4, 3))
     np.savez(out / "rollout.npz", q=np.concatenate([q0[None], q], 0), succ=succ, goal_pos=gpos,
-             goal_R=gR.reshape(e, 3, 3), kp=np.asarray(kp_e, np.float64), oid=oid, dt=float(m.opt.timestep) * tk.n_sub)
+             goal_R=gR.reshape(gR.shape[0], e, 3, 3), kp=np.asarray(kp_e, np.float64), oid=oid, dt=float(m.opt.timestep) * tk.n_sub)
     rec = dict(run=str(run), update=u, envs=n, seed=a.seed, actor=which, success_all=float(succ_all[-1].mean()),
                episodes=[dict(env=int(idx[i]), success=bool(succ[-1, i] > 0), first_success_step=int(np.argmax(succ[:, i] > 0)) if succ[-1, i] > 0 else None,
                               goal_angle_deg=float(np.degrees(gang[i])), kp_err_cm=float(100 * kp[i]),
@@ -137,23 +138,27 @@ def render(a):
         T = steps * S + 1
         data.qpos[:] = q[0, e]
         mujoco.mj_forward(m, data)
-        look = 0.5 * (np.array(data.xpos[ob]) + gpos[e])
-        cam.lookat[:] = a.lookat if a.lookat else [look[0], look[1], 0.5 * gpos[e][2] + 0.03]
+        gp0 = gpos[0, e] if gpos.ndim == 3 else gpos[e]
+        look = 0.5 * (np.array(data.xpos[ob]) + gp0)
+        cam.lookat[:] = a.lookat if a.lookat else [look[0], look[1], 0.5 * gp0[2] + 0.03]
         frames = []
         for t in range(T):
             data.qpos[:] = pose(t, e)
             mujoco.mj_forward(m, data)
             r.update_scene(data, cam)
+            si = min(t // S, gpos.shape[0] - 1) if gpos.ndim == 3 else 0
+            gpe = gpos[si, e] if gpos.ndim == 3 else gpos[e]
+            gRe = gR[si, e] if gR.ndim == 4 else gR[e]
             done = t >= S and succ[t // S - 1, e] > 0
             p, R = np.array(data.xpos[ob]), np.array(data.xmat[ob]).reshape(3, 3)
             for gtype, gsize, gp, gmat, rgba in geoms:
                 if own:
                     add_geom(r.scene, gtype, gsize, p + R @ gp, R @ gmat, rgba[:3] + (1.0,))
-                add_geom(r.scene, gtype, gsize, gpos[e] + gR[e] @ gp, gR[e] @ gmat,
+                add_geom(r.scene, gtype, gsize, gpe + gRe @ gp, gRe @ gmat,
                          (0.2, 0.9, 0.3, 0.45) if done else (1.0, 1.0, 1.0, 0.3))
             for k, c in enumerate(COLORS):
                 add_geom(r.scene, mujoco.mjtGeom.mjGEOM_SPHERE, [0.007] * 3, p + R @ kp[k], eye, c + (1.0,))
-                add_geom(r.scene, mujoco.mjtGeom.mjGEOM_SPHERE, [0.009] * 3, gpos[e] + gR[e] @ kp[k], eye, c + (0.5,))
+                add_geom(r.scene, mujoco.mjtGeom.mjGEOM_SPHERE, [0.009] * 3, gpe + gRe @ kp[k], eye, c + (0.5,))
             frames.append(r.render().copy())
         frames = [frames[0]] * (fps // 2) + frames + [frames[-1]] * (fps // 2)
         imageio.mimwrite(out / f"episode_{e}{a.tag}.mp4", frames, fps=fps, quality=8, macro_block_size=1)

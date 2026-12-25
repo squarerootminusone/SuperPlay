@@ -18,9 +18,8 @@ class G1Config:
     g1_rim: float = opt(0.02, "robot=g1: height (m) of the 1 cm rim round the table, 0 for none (rounds 1 and 2: "
                         "0.02; without it a ball let go on the table rolls off, the engine having no rolling friction)",
                         bitwise=True)
-    g1_home_z: str = opt("", "robot=g1: start palm height (m) by object ('': fixed g1.HOME z=0.30; 'tool:0.15' or "
-                         "'tool:0.15,0.25' for tools at fixed or uniform height and others at 0.30; 'auto:0.11' or "
-                         "'auto:0.11,0.30' for general height-matched start clip(2*rest_z + clearance, 0.15, 0.30))",
+    g1_home_z: str = opt("", "robot=g1: start palm height (m) ('': fixed g1.HOME z=0.30; 'uni:lo,hi' for general "
+                         "object-agnostic uniform height; 'tool:0.15,0.25' per-kind; 'auto:0.11,0.30' height-matched)",
                          bitwise=True)
     g1_eval_z: float = opt(0.0, "robot=g1: if > 0, bank_start (evaluator) resets palms to this height (m, in [0.15, 0.30])",
                            min=0.0, bitwise=True)
@@ -35,17 +34,28 @@ class G1Config:
     g1_reach_far: float = opt(0.0, "robot=g1: weight on the farther hand in _reach_dist: (1 - w)*min(d_L,d_R) + w*max(d_L,d_R) "
                               "(e.g. 0.3 prevents one hand from collecting 100% reach reward on balls/boxes while the second "
                               "hand stays idle)", min=0.0, max=0.5, bitwise=True)
+    g1_reach_mode: str = opt("", "robot=g1: '' (legacy _reach_dist + optional w_ho_reach) or 'biomech' (general "
+                             "Diedrichsen-OFC shoulder-weighted per-hand reach unifying pickup, bimanual, and handover "
+                             "without goal_zone, w_ho_reach, or g1_reach_far)", choices=("", "biomech"), bitwise=True)
+    g1_reach_temp: float = opt(0.10, "g1_reach_mode=biomech: softmax temperature (m) on shoulder-to-target distance",
+                               min=1e-3, bitwise=True)
+    g1_obs_kind: bool = opt(True, "robot=g1: include object_kind 4-dim one-hot in obs (false: infer purely from geometry)",
+                            bitwise=True)
     g1_kp_r_min: float = opt(0.0, "robot=g1: > 0 floors the reward sphere12 keypoint radius r_reward (m, e.g. 0.06) "
                              "so short tools keep strong rotational reward slope; 0: object's own r_reward",
                              min=0.0, bitwise=True)
-    g1_mount_roll: float = opt(0.0, "robot=g1: Sharpa wrist mount rotation about forearm +x (rad, left hand; right "
-                               "mirrored). 0 = palms outward, -1.5708 (-90 deg) = palm-down neutral, -2.6180 (-150 deg) = "
-                               "balanced human neutral (palm-down, palm-in, cup40, and palm-up all within wrist_roll +-113 deg), "
-                               "-3.1416 (-180 deg) = thumbs-up neutral", bitwise=True)
-    g1_home_pose: str = opt("", "robot=g1: start hand pose ('': palm_down only; 'palm_in': palms-inward thumbs-up for "
-                            "tall objects rest_z>=6cm and palm_down for flat objects, matching mount_roll=-pi/2 neutral "
-                            "in both train and eval; 'varieties': uniform mix of 5 training poses, eval stays palm_down)",
-                            choices=("", "palm_in", "varieties"), bitwise=True)
+    g1_mount_roll: float = opt(-1.5707963267948966, "SET IN STONE (DO NOT CHANGE): robot=g1 Sharpa wrist mount rotation "
+                               "about forearm +x (rad, left hand; right mirrored). -pi/2 (-90 deg) is exact human neutral "
+                               "(in wrist_yaw_link at q=0: palm_normal=-y inward, thumb=+z up, fingers=+x forward, matching "
+                               "the real Unitree G1 hand so +-90 deg wrist_roll reaches both palm-down and palm-up inside "
+                               "G1's +-113 deg limit).", bitwise=True)
+    g1_home_pose: str = opt("", "robot=g1: start hand pose ('': palm_down everywhere; 'palm_in_all': human-neutral "
+                            "palm_in everywhere, zero rest_z branching; 'palm_in': palm_in for rest_z>=6cm and palm_down "
+                            "for flat objects; 'varieties': uniform mix of 5 training poses, eval stays palm_down)",
+                            choices=("", "palm_in", "palm_in_all", "varieties"), bitwise=True)
+    g1_midair_p: float = opt(0.0, "robot=g1: probability of phase-diverse mid-air training resets (object starts lifted "
+                             "between palms or above an upturned palm near chest center with a random bank goal; eval "
+                             "always stays from the table)", min=0.0, max=1.0, bitwise=True)
     g1_table_half_y: float = opt(0.50, "robot=g1: table half-width in y (m); 0.62 enables unreachable opposite-hand "
                                  "exclusive zones |y|>=0.44m that physically force real handovers", min=0.3, bitwise=True)
     g1_torso_col: bool = opt(False, "robot=g1: enable forearm/wrist/hand collision with torso/pelvis/head so arms "

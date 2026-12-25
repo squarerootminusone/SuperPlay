@@ -103,7 +103,8 @@ def mirror_spec(xml, gap=0.0):
         if a.name == "pad_ta":
             sp.delete(a)
     for t in list(sp.tendons):
-        sp.delete(t)
+        if t.name == "pad_t":
+            sp.delete(t)
     for b in sp.worldbody.bodies:
         b.pos = np.asarray(b.pos) + np.array([0.0, gap, 0.0])
     mirror_bodies(sp, [b for b in sp.bodies if b.name != "world"])
@@ -120,7 +121,7 @@ def sharpa_root(side, bits):
     root.remove(root.find("asset"))
     for b in root.iter("body"):
         for g in list(b.findall("geom")):
-            if g.get("class") == "sharpa_visual":
+            if g.get("class") in ("sharpa_visual", "sharpa_enclose", "sharpa_self"):
                 b.remove(g)
                 continue
             g.set("contype", str(bits[0]))
@@ -156,8 +157,8 @@ def _gains(joint):
     return next(g for g in G1_GAINS if g[0] in joint)
 
 
-def g1_xml(tool_body, base="puppet", timestep=0.02 / 3, iterations=50, cone="pyramidal", mu=1.0, mount_roll=0.0,
-           leg_kp=1.0):
+def g1_xml(tool_body, base="puppet", timestep=0.02 / 3, iterations=50, cone="pyramidal", mu=1.0,
+           mount_roll=-np.pi / 2, leg_kp=1.0):
     """MJCF text of the G1 with two Sharpa hands at a table with one tool (tool_body: an MJCF <body name="obj">).
     base: "puppet" (pelvis on a six-joint servo base, no floor) or "free" (free pelvis, floor). mount_roll: the hands'
     turn about the forearm (rad). leg_kp: the leg and waist servos this much stiffer (kv by its root)."""
@@ -198,11 +199,18 @@ def g1_xml(tool_body, base="puppet", timestep=0.02 / 3, iterations=50, cone="pyr
         wrist = next(b for b in pelvis.iter("body") if b.get("name") == f"{side}_wrist_yaw_link")
         for g in list(wrist.findall("geom")):
             wrist.remove(g)
+        inert = wrist.find("inertial")
+        if inert is not None:
+            inert.set("pos", "0.02 0 0")
+            inert.set("quat", "1 0 0 0")
+            inert.set("mass", "0.05")
+            inert.set("diaginertia", "2e-5 2e-5 2e-5")
         p = np.array(WRIST_MOUNT) * (S if side == "right" else 1)
         q = q_left if side == "left" else qref(q_left)
         hand.set("pos", " ".join(f"{x:.9g}" for x in p))
         hand.set("quat", " ".join(f"{x:.9g}" for x in q))
-        hand.set("gravcomp", "1")
+        for hb in hand.iter("body"):
+            hb.set("gravcomp", "1")
         if side == "right":
             _prefix(hand, "right_")
             hand.set("childclass", "right_sharpa")
@@ -313,9 +321,9 @@ def tool_body_xml(P, k, mu=1.0, capsule=True):
 # ---------------------------------------------------------------------------------------------------------------------
 # Scripted grasps
 
-FINGER_OPEN = {"MCP_FE": 0.3, "thumb_CMC_FE": 0.6}
-FINGER_CLOSED = {"MCP_FE": 1.5, "PIP": 1.6, "DIP": 1.2, "thumb_CMC_FE": 1.6, "thumb_MCP_FE": 0.9, "thumb_IP": 1.2,
-                 "thumb_CMC_AA": -0.3}
+FINGER_OPEN = {"thumb_CMC_FE": 0.6, "MCP_FE": 0.3}
+FINGER_CLOSED = {"thumb_MCP_FE": 0.9, "thumb_CMC_FE": 1.6, "thumb_CMC_AA": -0.3, "thumb_IP": 1.2,
+                 "MCP_FE": 1.5, "PIP": 1.6, "DIP": 1.2}
 
 
 def finger_targets(m, hand_prefix, frac):
@@ -328,7 +336,8 @@ def finger_targets(m, hand_prefix, frac):
             continue
         j = m.actuator_trnid[i, 0]
         jn = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_JOINT, j) or ""
-        o = next((v for k, v in FINGER_OPEN.items() if jn.endswith(k)), 0.0)
+        o = (0.0 if ("thumb" in jn and jn.endswith("MCP_FE"))
+             else next((v for k, v in FINGER_OPEN.items() if jn.endswith(k)), 0.0))
         c = next((v for k, v in FINGER_CLOSED.items() if jn.endswith(k)), o)
         lo, hi = m.jnt_range[j]
         out[i] = float(np.clip(o + frac * (c - o), lo, hi))

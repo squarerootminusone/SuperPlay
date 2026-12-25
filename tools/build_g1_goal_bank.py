@@ -34,15 +34,22 @@ W = {}
 
 
 def init(reach_path, gap, body_gap, box_half=None, box_mass=None, g0_z=None, z_min=None, box_zone_w=None,
-         vol_y=None, excl_y=0.0):
+         ball_zone_w=None, vol_y=None, excl_y=0.0):
     """Per worker: the reach map, the pool, the scene at the pool's bounds and the arms' home pose."""
+    reach = gg.Reach(reach_path)
     P = tho.pool(box_half=box_half, box_mass=box_mass)
-    tbl = dict(g1.TABLE, half_y=float(vol_y) + 0.015) if (vol_y is not None and vol_y > 0) else None
-    _, m = g1check.make(P, table=tbl) if tbl is not None else g1check.make(P)
+    hy = float(vol_y) + 0.015 if (vol_y is not None and vol_y > 0) else reach.meta.get("half_y", g1.TABLE["half_y"])
+    hx = reach.meta.get("half_x", g1.TABLE["half_x"])
+    place = dict(table=dict(g1.TABLE, half_x=hx, half_y=hy))
+    for k in ("robot_x", "robot_z", "lean", "mount_roll"):
+        if k in reach.meta:
+            place[k] = reach.meta[k]
+    _, m = g1check.make(P, **place)
     d = mujoco.MjData(m)
+    d.qpos[:] = geom.finger_pose0(m, [m.joint(j).name for j in range(m.njnt)], "sharpa")
     g1.home(m, d, g1.HOME)
-    W.update(reach=gg.Reach(reach_path), P=P, S=gg.sizes(P), m=m, q_home=d.qpos.copy(), gap=gap, body_gap=body_gap,
-             g0_z=g0_z, z_min=z_min, box_zone_w=box_zone_w, vol_y=vol_y, excl_y=excl_y)
+    W.update(reach=reach, P=P, S=gg.sizes(P), m=m, q_home=d.qpos.copy(), gap=gap, body_gap=body_gap,
+             g0_z=g0_z, z_min=z_min, box_zone_w=box_zone_w, ball_zone_w=ball_zone_w, vol_y=vol_y, excl_y=excl_y)
 
 
 def robot_gap(mk, d, obj, ob, p, R):
@@ -89,14 +96,18 @@ def work(args):
             if ok and gap >= W["gap"]:
                 break
         p0, R0, ok, gap = best
-        zw = W["box_zone_w"] if (W["box_zone_w"] is not None and tho.KINDS[kind] == "bigbox") else None
+        sz0 = gg.start_zone(reach, P, k, kind, p0, R0)
+        kname = tho.KINDS[kind]
+        zw = (W["box_zone_w"] if (W["box_zone_w"] is not None and kname == "bigbox")
+              else W["ball_zone_w"] if (W["ball_zone_w"] is not None and kname == "ball") else None)
         gp, gR, z, cr, held = gg.chain(reach, kind, S[k], p0, R0, G, rng, p_cross=pc, table=shp, free=free,
                                        cross_from=cross_from, via_overlap=via_overlap,
                                        zone_w=zw, g0_z=W["g0_z"], z_min=W["z_min"],
-                                       vol_y=W["vol_y"], excl_y=W["excl_y"], force_cross_at=force_cross_at)
+                                       vol_y=W["vol_y"], excl_y=W["excl_y"], force_cross_at=force_cross_at,
+                                       start_side=sz0)
         out["sp"].append(p0); out["sq"].append(geom.mat_to_quat(R0))
         out["pos"].append(gp); out["quat"].append(geom.mat_to_quat(gR))
-        out["zone"].append(z); out["szone"].append(int(reach.zone(p0[None])[0]))
+        out["zone"].append(z); out["szone"].append(sz0)
         out["cross"].append(cr); out["held"].append(held); out["ok"].append(ok); out["gap"].append(gap)
     return k, {key: np.asarray(v) for key, v in out.items()}
 
@@ -117,6 +128,7 @@ def main():
     ap.add_argument("--box_half", default="", help="bigbox half-extent range 'lo,hi' (m), e.g. '0.075,0.095' for 15-19 cm")
     ap.add_argument("--box_mass", default="", help="bigbox mass range 'lo,hi' (kg), e.g. '0.4,0.9'")
     ap.add_argument("--box_zone_w", default="", help="4 floats zone weights for bigbox, e.g. '0,0,0,1' for central overlap")
+    ap.add_argument("--ball_zone_w", default="", help="4 floats zone weights for ball, e.g. '0,0,0,1' for central overlap")
     ap.add_argument("--vol_y", type=float, default=0.0, help=">0: goal volume half-width in y (m), e.g. 0.605 for 1.24m table")
     ap.add_argument("--excl_y", type=float, default=0.0, help=">0: min |y| (m) for cross-zone exclusive handover goals (e.g. 0.44, unreachable by opposite arm)")
     ap.add_argument("--gap", type=float, default=0.03, help="the start's least distance to any robot shape at home (m)")
@@ -134,6 +146,7 @@ def main():
     g0_z = parse_pair(a.g0_z)
     z_min = a.z_min if a.z_min > 0 else None
     box_zone_w = parse_pair(a.box_zone_w)
+    ball_zone_w = parse_pair(a.ball_zone_w)
     vol_y = a.vol_y if a.vol_y > 0 else None
     P = tho.pool(box_half=box_half, box_mass=box_mass)
     N = len(P["mass"]) if not a.limit else a.limit
@@ -141,7 +154,7 @@ def main():
     jobs = [(k, a.chains, a.goals, a.p_cross, a.cross_from, a.via_overlap, a.force_cross_at, a.seed, a.tries) for k in range(N)]
     res = {}
     init(a.reach, a.gap, a.body_gap, box_half=box_half, box_mass=box_mass, g0_z=g0_z, z_min=z_min,
-         box_zone_w=box_zone_w, vol_y=vol_y, excl_y=a.excl_y)
+         box_zone_w=box_zone_w, ball_zone_w=ball_zone_w, vol_y=vol_y, excl_y=a.excl_y)
     print(f"scene and home pose ready {time.time() - t0:.0f} s", flush=True)
     with mp.get_context("fork").Pool(a.workers) as pool:
         for k, r in pool.imap_unordered(work, jobs):
@@ -149,7 +162,7 @@ def main():
             if len(res) % 50 == 0:
                 print(f"{len(res)}/{N} objects {time.time() - t0:.0f} s", flush=True)
     st = lambda key: np.stack([res[k][key] for k in range(N)])
-    settings = dict(vars(a), pool_seed=tho.SEED, counts=tho.DEFAULT_COUNTS, home=g1.HOME)
+    settings = dict(vars(a), pool_seed=tho.SEED, counts=tho.DEFAULT_COUNTS, home=g1.HOME, **W["reach"].meta)
     if box_half is not None:
         settings["box_half"] = box_half
     if box_mass is not None:

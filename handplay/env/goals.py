@@ -136,17 +136,17 @@ class GoalsMixin:
         return gpos[j, b], Rg[j, b]
 
     def _rot_tol_rad(self, tol):
-        if self.cfg.p2p_rot_tol1 > 0:
-            span = max(self.cfg.p2p_tol0 - self.cfg.p2p_tol1, 1e-6)
+        if self.cfg.p2p_rot_tol1 > 0 and self.cfg.p2p_tol0 > self.cfg.p2p_tol1 + 1e-6:
+            span = self.cfg.p2p_tol0 - self.cfg.p2p_tol1
             frac = jnp.clip((tol - self.cfg.p2p_tol1) / span, 0.0, 1.0)
             rot_deg = self.cfg.p2p_rot_tol1 + frac * (self.cfg.p2p_rot_tol - self.cfg.p2p_rot_tol1)
             return rot_deg * (math.pi / 180.0)
-        return math.radians(self.cfg.p2p_rot_tol)
+        return math.radians(self.cfg.p2p_rot_tol if self.cfg.p2p_rot_tol > 0 else self.cfg.p2p_rot_tol1)
 
     def _near_goal(self, dmax, rot, tol):
         """Play2Perfect's test (the farthest keypoint within 1.5 x the tolerance), and the angle limit if there is one."""
         near = dmax <= 1.5 * tol
-        return near & (rot <= self._rot_tol_rad(tol)) if self.cfg.p2p_rot_tol > 0 else near
+        return near & (rot <= self._rot_tol_rad(tol)) if (self.cfg.p2p_rot_tol > 0 or self.cfg.p2p_rot_tol1 > 0) else near
 
     def _chain(self, env, s2, a, dmax, rot, z, tgt, tipc, up):
         """after() with Play2Perfect's goals (cfg.goals = p2p): goal hits, the next goal, the tolerance curriculum."""
@@ -223,10 +223,11 @@ class GoalsMixin:
             return gp, gR, gk.reshape(B, 12)
 
         gpos, Rg, gkp = jax.lax.cond(jnp.any(hit), _draw_next, lambda _: (a["goal_pos"], Rp, a["goal_kp"]), None)
-        # the curriculum: episodes that end now (10 s since the last goal, 50 goals, the object out of the workspace)
+        # the curriculum: episodes that end now (10 s since the last goal, 50 goals, episode_s limit, or out of workspace)
         p = self.obj_pose(env, env.frames(s2))[0]
         out = self._out(p)
-        end = (since >= round(10.0 / cfg.control_dt)) | (goals >= P2P_MAX_GOALS) | jax.lax.stop_gradient(out)
+        ep_lim = s2.t >= round(cfg.episode_s / cfg.control_dt)
+        end = (since >= round(10.0 / cfg.control_dt)) | (goals >= P2P_MAX_GOALS) | ep_lim | jax.lax.stop_gradient(out)
         if cfg.cur_mode == "kind":
             nend_k = jnp.sum(M * end[None], 1)
             g_known_k = M & (a["gema"][None] >= 0)
@@ -246,21 +247,51 @@ class GoalsMixin:
         elif cfg.cur_mode == "episode":
             pinned = a["clk"] < -1e6
             tol_out = jnp.where(pinned, a["tol"], jnp.clip(cfg.p2p_tol0 * (0.9 ** goals), cfg.p2p_tol1, cfg.p2p_tol0))
-            gema_out = goals.astype(F32)
+            # Track true batch goals-per-finished-episode EMA (not per-episode goals) so grip_ramp / vib_ramp work properly
+            nend = jnp.sum(end)
+            g_known = a["gema"] >= 0
+            g_sum = jnp.sum(jnp.where(g_known, a["gema"], 0.0))
+            g_cnt = jnp.sum(g_known)
+            ge_sum = jnp.sum(goals * end)
+            try:
+                jax.lax.axis_index("dp")
+                nend = jax.lax.psum(nend, "dp")
+                g_sum = jax.lax.psum(g_sum, "dp")
+                g_cnt = jax.lax.psum(g_cnt, "dp")
+                ge_sum = jax.lax.psum(ge_sum, "dp")
+            except NameError:
+                pass
+            has_g = g_cnt > 0
+            gema_prev = jnp.where(has_g, g_sum / jnp.maximum(g_cnt, 1), 0.0)
+            mean_end = ge_sum / jnp.maximum(nend, 1)
+            w = 1.0 - 0.999 ** nend
+            gema = jnp.where(nend > 0, (1.0 - w) * jnp.where(has_g, gema_prev, mean_end) + w * mean_end, gema_prev)
+            gema_out = jnp.where(has_g | (nend > 0), gema, -1.0) * jnp.ones((B,), F32)
             clk_out = jnp.where(pinned, a["clk"], a["clk"] + 1.0)
         else:
             nend = jnp.sum(end)
             g_known = a["gema"] >= 0
-            gema = jnp.where(jnp.any(g_known), jnp.sum(jnp.where(g_known, a["gema"], 0.0)) / jnp.maximum(jnp.sum(g_known), 1), 0.0)
+            g_sum = jnp.sum(jnp.where(g_known, a["gema"], 0.0))
+            g_cnt = jnp.sum(g_known)
+            ge_sum = jnp.sum(goals * end)
+            clk_max = jnp.max(a["clk"])
+            if in_dp:
+                nend = jax.lax.psum(nend, "dp")
+                g_sum = jax.lax.psum(g_sum, "dp")
+                g_cnt = jax.lax.psum(g_cnt, "dp")
+                ge_sum = jax.lax.psum(ge_sum, "dp")
+                clk_max = jax.lax.pmax(clk_max, "dp")
+            has_g = g_cnt > 0
+            gema = jnp.where(has_g, g_sum / jnp.maximum(g_cnt, 1), 0.0)
             w = 1.0 - 0.999 ** nend                        # each finished episode moves the mean by about 0.1%
-            gema = jnp.where(nend > 0, (1 - w) * jnp.where(jnp.any(g_known), gema, jnp.sum(goals * end) / jnp.maximum(nend, 1))
-                             + w * jnp.sum(goals * end) / jnp.maximum(nend, 1), gema)
-            clk = jnp.max(a["clk"]) + 1.0
+            mean_end = ge_sum / jnp.maximum(nend, 1)
+            gema = jnp.where(nend > 0, (1.0 - w) * jnp.where(has_g, gema, mean_end) + w * mean_end, gema)
+            clk = clk_max + 1.0
             tighten = (clk >= round(cfg.p2p_cur_s / cfg.control_dt)) & (gema >= cfg.p2p_cur_goals)
             tol = jnp.where(tighten, jnp.maximum(0.9 * tol, cfg.p2p_tol1), tol)
             clk = jnp.where(tighten, 0.0, clk)
             one = jnp.ones((B,), F32)
-            tol_out, gema_out, clk_out = tol * one, jnp.where(jnp.any(g_known) | (nend > 0), gema, -1.0) * one, clk * one
+            tol_out, gema_out, clk_out = tol * one, jnp.where(has_g | (nend > 0), gema, -1.0) * one, clk * one
         if cfg.reward == "p2p":                        # a new goal clears the distances' records, not the lift
             _, up_, kp_, tip_ = self._p2p_records(env, s2, a)
             a = {**a, "rec_lift": up_, "rec_kp": jnp.where(hit, -1.0, kp_), "rec_tip": jnp.where(hit[:, None], -1.0, tip_)}

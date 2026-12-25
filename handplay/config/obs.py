@@ -29,8 +29,9 @@ class ObsConfig:
                             "Play2Perfect's privileged critic signals but the last reward: the palm's linear and angular "
                             "velocity, the object's velocity, the largest keypoint distance to the goal, each "
                             "fingertip's distance to the object, the lifted flag (3 cm latch), the episode's progress, the time since the "
-                            "last goal and the goals so far (needs a learner whose actor takes the first part of the "
-                            "critic normaliser, NablaPO-crit)", choices=("none", "objvel", "p2p"), bitwise=True)
+                            "last goal and the goals so far. contact (G1): privileged object_vel, object_mass, 10 tip "
+                            "contact flags, per-hand normal contact forces/touch, reach distances, lifted/since/goals/dmax",
+                            choices=("none", "objvel", "p2p", "contact"), bitwise=True)
     critic_priv_sg: bool = opt(False, "task.critic_extra=p2p: no gradient through the critic's privileged inputs (the "
                                "actor's gradient through the value then reaches the state by the shared inputs only; "
                                "Play2Perfect's PPO has none at all)", bitwise=True)

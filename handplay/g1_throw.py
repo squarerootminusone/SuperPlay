@@ -279,6 +279,8 @@ class G1Throw(HandPlay):
             "gseed": rnd.uniform((B,), 0.0, 2.0 ** 24), "src_side": src,
             "just_rel": zero, "just_wall": zero, "just_catch": zero, "in_cup": zero, "catch_apex": zero,
         }
+        if cfg.w_band > 0 or cfg.grip_r0 > 0:
+            aux["hforce"] = zero
         return q, v, aux
 
     def after(self, env, s2, tgt, tipc, hand_in=None, wall_in=None, table_in=None, side_in=None):
@@ -327,7 +329,8 @@ class G1Throw(HandPlay):
             just_rel = rel.astype(F32)
             z_rel = jnp.where(rel, jnp.maximum(palm_p[:, 0, 2], palm_p[:, 1, 2]) + 0.05, z_rel)
             apex = jnp.where(rel, jnp.maximum(op[:, 2] - z_rel, 0.0),
-                             jnp.where(p1 | p2, jnp.maximum(apex, op[:, 2] - z_rel), 0.0))
+                             jnp.where(p1 | (p2 & (~in_hand)), jnp.maximum(apex, op[:, 2] - z_rel),
+                                       jnp.where(p2, apex, 0.0)))
             to_p2 = p1 & (v[:, 2] < 0.0)
             phase = jnp.where(rel, 1.0, jnp.where(to_p2, 2.0, phase))
             air = jnp.where(p0, air_p0, air + 1.0)
@@ -364,7 +367,8 @@ class G1Throw(HandPlay):
             z_src = jnp.where(src < 0.5, palm_p[:, 0, 2], palm_p[:, 1, 2])
             z_rel = jnp.where(rel, z_src + 0.05, z_rel)
             apex = jnp.where(rel, jnp.maximum(op[:, 2] - z_rel, 0.0),
-                             jnp.where(p1 | p2, jnp.maximum(apex, op[:, 2] - z_rel), 0.0))
+                             jnp.where(p1 | (p2 & (~in_hand)), jnp.maximum(apex, op[:, 2] - z_rel),
+                                       jnp.where(p2, apex, 0.0)))
             to_p2 = p1 & (v[:, 2] < 0.0)
             phase = jnp.where(rel, 1.0, jnp.where(to_p2, 2.0, phase))
             air = jnp.where(p0, air_p0, air + 1.0)
