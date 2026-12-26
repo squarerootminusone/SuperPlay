@@ -8,8 +8,9 @@ from nablapo.config.schema import opt
 class ArmConfig:
     arm: str = opt("", "arm under the hand in place of the six-joint servo base", choices=("", "iiwa14"),
                    bitwise=True)
-    hand: str = opt("shadow", "the hand: Menagerie's right Shadow hand, or Play2Perfect's left Sharpa hand",
-                    choices=("shadow", "sharpa"), bitwise=True)
+    hand: str = opt("shadow", "the hand: shadow, sharpa (W01 22-DOF), sharpa_w02 (21-DOF), "
+                    "dex5s (22-DOF), or dex5_1 (20-DOF)",
+                    choices=("shadow", "sharpa", "sharpa_w02", "dex5s", "dex5_1"), bitwise=True)
     arm_table: bool = opt(False, "the arm's links 3-7 touch the table (their collision spheres against the table "
                           "plane), so the arm cannot pass through it", bitwise=True)
     table: str = opt("plane", "the table. plane: an endless plane. p2p: Play2Perfect's, 0.4 m towards the arm x 0.475 m "

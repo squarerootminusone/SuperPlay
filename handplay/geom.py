@@ -166,6 +166,16 @@ def act_read_matrix(m):
 def finger_pose0(m, joint_names, hand="sharpa"):
     """Start qpos before noise: qpos0 with the four fingers slightly bent and the thumb(s) opposed."""
     q = np.array(m.qpos0, np.float32)
+    if hand not in ("shadow", "sharpa"):
+        from .sharpa import hand_meta
+        p0 = hand_meta(hand).get("pose0", {})
+        for j in range(m.njnt):
+            a, name = int(m.jnt_qposadr[j]), joint_names[j]
+            if name in p0:
+                q[a] = p0[name]
+            elif name.startswith("right_") and ("left_" + name[6:]) in p0:
+                q[a] = p0["left_" + name[6:]]
+        return q
     for j in range(m.njnt):
         a, name = int(m.jnt_qposadr[j]), joint_names[j]
         if hand == "shadow":

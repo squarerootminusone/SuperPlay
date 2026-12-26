@@ -10,6 +10,7 @@ g1_bank = "g1_bank_v11_human.npz"
 g1_table_half_y = 0.62                # wide table enabling physically uncheatable |y| >= 44 cm handovers
 g1_torso_col = true                   # prevents arms clipping through chest
 g1_rim = 0.0                          # no rim round the table
+hand_shapes = "tight2c"               # 32 capsules and boxes per hand fitted to its meshes (tools/hand_shapes); no hand_pad
 arm = ""                              # G1's own arms (kp x 5) and torque limits; d_arm & arm_ff still inherited from base
 arm_table = false
 arm_damping_ratio = 0.0

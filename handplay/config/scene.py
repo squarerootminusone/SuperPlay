@@ -62,8 +62,13 @@ class SceneConfig:
                              min=0.0, bitwise=True)
     hand_shapes: str = opt("fit", "Sharpa: the hand's contact shapes with object and table. fit: a box or capsule fitted to each "
                            "link's collision mesh (tools/build_sharpa_assets.py; the visual mesh sticks out by up to 4 mm). enclose: "
-                           "shapes that enclose each link's visual mesh (<body>_e in sharpa_left_hand.xml)", choices=("fit", "enclose"),
-                           bitwise=True)
+                           "shapes that enclose each link's visual mesh (<body>_e in sharpa_left_hand.xml). tight1/2/2c/3: 1 shape per "
+                           "link / about 32 per hand / 32 with boxes in the palm only / 56, fitted to the surface that can "
+                           "be touched (<hand>_shapes.json, tools/hand_shapes)",
+                           choices=("fit", "enclose", "tight1", "tight2", "tight2c", "tight3"), bitwise=True)
+    hand_proxy: bool = opt(True, "hand_shapes=tight2/2c/3: contacts between the hand's own links, with the other hand and with "
+                           "the torso use one shape per link (tight1's); off: every fitted shape, whose pairs grow with the "
+                           "square of the shapes per link", bitwise=True)
     nativeccd: bool = opt(False, "MuJoCo's native CCD on in the scene (box-box by GJK/EPA); off: box-box by the "
                           "separating-axis routine, and MuJoCo C (the evaluator, the checks) collides cylinder pairs "
                           "with libccd, unlike the engine (native CCD); on is the setting that matches with cylinders",

@@ -9,3 +9,11 @@ assets/urdf/kuka_sharpa_description (kushal2000/play2perfect, commit f67ef45): t
 inertias and visual meshes, its collision meshes replaced by fitted boxes and capsules, servo gains from its
 robots.py; sharpa/iiwa_link_*.stl are that description's iiwa 14 visual meshes (drawing only). Licensed as that
 repository.
+
+sharpa_w02_left_hand.xml and .json are converted from the Sharpa Wave W02 left hand of sharpa-robotics/sharpa-urdf-usd-xml
+(Copyright 2025 Sharpa Group, Apache License 2.0). dex5s_left_hand.* and dex5_1_left_hand.* are converted from the Dex5-S
+and Dex5-1 left hands of unitreerobotics/unitree_ros (BSD 3-Clause). Changed: one root frame for all hands, links and
+joints renamed, collision meshes replaced by boxes and capsules, servo gains added. Their visual meshes (drawing only, in
+sharpa_w02/, dex5s/ and dex5_1/) are not in this repository.
+
+<hand>_shapes.json: contact shapes fitted to those hands' visual meshes by tools/hand_shapes.

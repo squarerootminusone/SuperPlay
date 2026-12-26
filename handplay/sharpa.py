@@ -5,9 +5,24 @@ from pathlib import Path
 
 from . import geom
 
-SHARPA_XML = Path(__file__).parent / "assets" / "sharpa_left_hand.xml"
-SHARPA_META = Path(__file__).parent / "assets" / "sharpa_left_hand.json"
-MESH_DIR = Path(__file__).parent / "assets" / "sharpa"
+ASSETS_DIR = Path(__file__).parent / "assets"
+SHARPA_XML = ASSETS_DIR / "sharpa_left_hand.xml"
+SHARPA_META = ASSETS_DIR / "sharpa_left_hand.json"
+MESH_DIR = ASSETS_DIR / "sharpa"
+MULTI_HANDS = ("sharpa", "sharpa_w02", "dex5s", "dex5_1")
+
+
+def hand_files(hand="sharpa"):
+    """(xml_path, meta_path, mesh_dir) for any canonical left hand (sharpa, sharpa_w02, dex5s, dex5_1)."""
+    if hand == "sharpa":
+        return SHARPA_XML, SHARPA_META, MESH_DIR
+    assert hand in MULTI_HANDS, f"unknown hand {hand!r} (expected one of {MULTI_HANDS})"
+    return ASSETS_DIR / f"{hand}_left_hand.xml", ASSETS_DIR / f"{hand}_left_hand.json", ASSETS_DIR / hand
+
+
+def hand_meta(hand="sharpa"):
+    _, meta_path, _ = hand_files(hand)
+    return json.loads(meta_path.read_text())
 
 
 def _sharpa_mod(root):
@@ -42,12 +57,12 @@ SELF_PAIR_ATTR = dict(condim="1", solref="0.005 1", solimp="0.5 0.99 0.0001", ma
 
 
 
-def sharpa_enclosing():
-    """The shapes that enclose each Sharpa link's visual meshes: the <body>_e geoms of sharpa_left_hand.xml (class
-    sharpa_enclose, fitted by tools/build_sharpa_assets.py), {body: dict(type, size, pos and quat | fromto)} in the body frame."""
+def sharpa_enclosing(hand="sharpa"):
+    """The shapes that enclose each link's visual meshes: the <body>_e geoms of <hand>_left_hand.xml."""
     import xml.etree.ElementTree as ET
+    xml_path, _, _ = hand_files(hand)
     out = {}
-    for b in ET.parse(SHARPA_XML).getroot().iter("body"):
+    for b in ET.parse(xml_path).getroot().iter("body"):
         for g in b.findall("geom"):
             if g.get("class") == "sharpa_enclose":
                 v = lambda k: [float(x) for x in g.get(k).split()]
@@ -57,14 +72,12 @@ def sharpa_enclosing():
     return out
 
 
-def sharpa_self_pairs(mode):
-    """(geom1, geom2) names of the hand-hand pairs. p2p: the fitted collision shapes (<body>_c), ring against pinky and
-    the thumb against the rest. env: side-by-side fingers (every phalanx against the neighbour's but the proximal pair)
-    by their side slabs (<body>_s), the proximal pairs, the palm against the pinky's knuckle and the pinky's metacarpal
-    against the ring's knuckle by trimmed shapes (<body>_p, _k, _v, _c), the thumb (with its knuckle link) against the fingers,
-    the palm and the pinky's metacarpal, and the fingers' MP and DP against the palm, by the shapes that enclose each
-    link's visual meshes (<body>_e); both in sharpa_left_hand.xml."""
+def sharpa_self_pairs(mode, hand="sharpa"):
+    """(geom1, geom2) names of the hand-hand self-contact pairs."""
     assert mode in ("p2p", "env"), f"self_pairs={mode!r}: 'p2p' or 'env'"
+    if hand != "sharpa":
+        pairs = hand_meta(hand).get("self_pairs", [])
+        return [(a, b) for a, b in pairs]
     L = lambda f, p: f"left_{f}_{p}"
     F, PH = ("index", "middle", "ring", "pinky"), ("PP", "MP", "DP")
     c, e = (lambda b: f"{b}_c"), ((lambda b: f"{b}_e") if mode == "env" else (lambda b: f"{b}_c"))
@@ -90,9 +103,48 @@ def sharpa_self_pairs(mode):
     return out
 
 
+TIGHT = ("tight1", "tight2", "tight2c", "tight3")     # hand_shapes read from <hand>_shapes.json (tools/hand_shapes)
+
+
+def tight_shapes(hand):
+    """<hand>_shapes.json: levels {name: {body: [primitives]}} fitted to the links' touchable surface, and the body pairs
+    of the self-contacts (more than 1 mm apart in the open hand and at pose0 with the tight1 shapes)."""
+    return json.loads((ASSETS_DIR / f"{hand}_shapes.json").read_text())
+
+
+def _add_tight(hand, s):
+    """Replaces the hand's contact shapes by the fitted ones of level s.hand_shapes, and returns its self-contact pairs.
+
+    <body>_t<i>: the shapes that touch the object and the table. With more than one shape per link and s.hand_proxy,
+    <body>_x (the link's one tight1 shape) takes the contacts between links and, through g1.build, those with the other
+    hand and the torso: their pair count then stays that of one shape per link instead of growing with its square."""
+    d = tight_shapes(s.hand)
+    fine, one = d["levels"][s.hand_shapes], d["levels"]["tight1"]
+    proxy = s.hand_proxy and s.hand_shapes != "tight1"
+    bodies = {b.get("name"): b for b in hand.iter("body")}
+
+    def add(name, suffix, p, on):
+        num = lambda v: " ".join(f"{x:.6g}" for x in v)
+        ET.SubElement(bodies[name], "geom", **{"name": name + suffix, "class": "sharpa_collision", "type": p["type"],
+                      "size": num(p["size"]), "pos": num(p["pos"]), "quat": num(p["quat"]), "contype": "1" if on else "0",
+                      "conaffinity": "0", "rgba": "0.85 0.6 0.35 1", "group": "4" if not on else "3" if s.visual else "0"})
+    for b in bodies.values():
+        for g in list(b.findall("geom")):
+            if g.get("class") in ("sharpa_enclose", "sharpa_self", "sharpa_collision"):
+                b.remove(g)
+    for name, ps in fine.items():
+        for i, p in enumerate(ps):
+            add(name, f"_t{i}", p, True)
+        if proxy and name in one:
+            add(name, "_x", one[name][0], False)
+    names = lambda b: [b + "_x"] if proxy else [f"{b}_t{i}" for i in range(len(fine[b]))]
+    return [(x, y) for a, b in d["self_pairs"] for x in names(a) for y in names(b)]
+
+
 def _compose_sharpa(s):
-    meta = json.loads(SHARPA_META.read_text())
-    root = ET.parse(SHARPA_XML).getroot()
+    xml_path, meta_path, mesh_dir = hand_files(s.hand)
+    meta = json.loads(meta_path.read_text())
+    root = ET.parse(xml_path).getroot()
     _sharpa_mod(root)
     comp = root.find("compiler")
     comp.attrib.pop("meshdir", None)
@@ -110,7 +162,7 @@ def _compose_sharpa(s):
         if el.get("file") is None:                     # a convex hull given by its points (<body>_hull): kept
             continue
         if s.visual:
-            el.set("file", str(MESH_DIR / el.get("file")))
+            el.set("file", str(mesh_dir / el.get("file")))
         else:                                          # the visual meshes: drawing only
             asset.remove(el)
     if len(asset) == 0:
@@ -130,9 +182,13 @@ def _compose_sharpa(s):
             g.set("conaffinity", "1" if s.self_collide else "0")
             g.set("rgba", "0.85 0.6 0.35 1")
             g.set("group", "3" if s.visual else "0")
-    assert s.hand_shapes in ("fit", "enclose"), f"hand_shapes={s.hand_shapes!r}: 'fit' or 'enclose'"
+    assert s.hand_shapes in ("fit", "enclose") + TIGHT, f"hand_shapes={s.hand_shapes!r}"
     enc = s.hand_shapes == "enclose"
-    if s.self_pairs == "env" or enc:
+    tight = s.hand_shapes in TIGHT
+    tight_pairs = _add_tight(hand, s) if tight else None
+    if tight:
+        pass
+    elif s.self_pairs == "env" or enc:
         for body in hand.iter("body"):
             for g in body.findall("geom"):
                 if g.get("class") == "sharpa_enclose" and enc:
@@ -149,7 +205,7 @@ def _compose_sharpa(s):
             for k in list(d):
                 if k.tag == "default" and k.get("class") == "sharpa_enclose":
                     d.remove(k)
-    if s.self_pairs != "env":     # the side slabs (<body>_s, class sharpa_self) serve only the env pairs
+    if s.self_pairs != "env" or tight:     # the side slabs (<body>_s, class sharpa_self) serve only the env pairs
         for body in hand.iter("body"):
             for g in body.findall("geom"):
                 if g.get("class") == "sharpa_self":
@@ -179,7 +235,7 @@ def _compose_sharpa(s):
         con = root.find("contact")
         if con is None:
             con = ET.SubElement(root, "contact")
-        for g1, g2 in sharpa_self_pairs(s.self_pairs):
+        for g1, g2 in tight_pairs if tight else sharpa_self_pairs(s.self_pairs, hand=s.hand):
             at = SELF_PAIR_ATTR | dict(margin=f"{s.self_margin:g}")
             si, _, sr = s.self_contact.partition(";")
             at.update({k: v.replace(",", " ") for k, v in (("solimp", si), ("solref", sr)) if v})

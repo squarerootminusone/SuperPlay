@@ -69,27 +69,27 @@ def palm_site(side):
     return "grasp_site" if side == "left" else "right_grasp_site"
 
 
-def tip_bodies(side):
-    tips = json.loads(scene.SHARPA_META.read_text())["tips"]
+def tip_bodies(side, hand="sharpa"):
+    tips = scene.hand_meta(hand)["tips"]
     return tips if side == "left" else ["right_" + t[len("left_"):] for t in tips]
 
 
-def hand_root(side):
-    r = json.loads(scene.SHARPA_META.read_text())["root"]
+def hand_root(side, hand="sharpa"):
+    r = scene.hand_meta(hand)["root"]
     return r if side == "left" else "right_" + r[len("left_"):]
 
 
-def _hand_parts(hand_xml):
-    """The left Sharpa of a floating-hand scene's MJCF: (top-level default elements, hand body, its actuators, its
+def _hand_parts(hand_xml, hand="sharpa"):
+    """The left hand of a floating-hand scene's MJCF: (top-level default elements, hand body, its actuators, its
     explicit contact pairs, the option element)."""
     root = ET.fromstring(hand_xml)
-    meta = json.loads(scene.SHARPA_META.read_text())
-    hand = next(b for b in root.iter("body") if b.get("name") == meta["root"])
+    meta = scene.hand_meta(hand)
+    hbody = next(b for b in root.iter("body") if b.get("name") == meta["root"])
     acts = [a for a in root.find("actuator") if a.get("joint") and not a.get("joint").startswith(("base_", "pad"))]
     con = root.find("contact")
     pairs = [p for p in (con if con is not None else []) if p.tag == "pair"]
     defaults = list(root.find("default")) if root.find("default") is not None else []
-    return defaults, copy.deepcopy(hand), [copy.deepcopy(a) for a in acts], [copy.deepcopy(p) for p in pairs], root.find("option")
+    return defaults, copy.deepcopy(hbody), [copy.deepcopy(a) for a in acts], [copy.deepcopy(p) for p in pairs], root.find("option")
 
 
 def _mirrored_parts(defaults, hand, acts, pairs):
@@ -197,7 +197,7 @@ def _side(name):
 
 
 def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT_Z, cross="tips", arm_kp=bimanual.ARM_KP,
-          mount_roll=MOUNT_ROLL, lean=LEAN, rim=RIM, visual=False, torso_col=False):
+          mount_roll=MOUNT_ROLL, lean=LEAN, rim=RIM, visual=False, torso_col=False, hand="sharpa"):
     """MJCF text of the G1 with two Sharpa hands at the table with one object.
 
     obj_body: the object's MJCF <body name="obj"> (text or element), placed by the caller's state (here on the table at
@@ -214,7 +214,7 @@ def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT
     pelvis = _strip(root, lean)
     pelvis.set("pos", f"{robot_x} 0 {robot_z}")
     # the floating-hand scene's option (timestep, integrator, iterations, cone, impratio, nativeccd flag)
-    defaults_l, hand_l, acts_l, pairs_l, opt_h = _hand_parts(hand_xml)
+    defaults_l, hand_l, acts_l, pairs_l, opt_h = _hand_parts(hand_xml, hand=hand)
     opt = root.find("option")
     if opt is not None:
         root.remove(opt)
@@ -248,7 +248,7 @@ def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT
     parts = {"left": (defaults_l, hand_l, acts_l, pairs_l)}
     parts["right"] = _mirrored_parts(defaults_l, hand_l, acts_l, pairs_l)
     for side in SIDES:
-        defs, hand, acts, pairs = parts[side]
+        defs, hbody, acts, pairs = parts[side]
         for d in defs:
             dflt.append(d)
         wrist = next(b for b in pelvis.iter("body") if b.get("name") == f"{side}_wrist_yaw_link")
@@ -264,10 +264,10 @@ def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT
             inert.set("diaginertia", "2e-5 2e-5 2e-5")
         p = np.array(bimanual.WRIST_MOUNT) * (bimanual.S if side == "right" else 1)
         q = q_left if side == "left" else bimanual.qref(q_left)
-        hand.set("pos", " ".join(f"{x:.9g}" for x in p))
-        hand.set("quat", " ".join(f"{x:.9g}" for x in q))
-        hand.attrib.pop("gravcomp", None)
-        wrist.append(hand)
+        hbody.set("pos", " ".join(f"{x:.9g}" for x in p))
+        hbody.set("quat", " ".join(f"{x:.9g}" for x in q))
+        hbody.attrib.pop("gravcomp", None)
+        wrist.append(hbody)
         act.extend(acts)
         con.extend(pairs)
     # cross-side contacts and torso collision on forearm/wrist/hand bodies
@@ -275,15 +275,30 @@ def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT
     # MjSpec.to_xml() omits contype="1" on mirrored right-hand geoms when it matches the default.
     con_defaults = _geom_con_defaults(root)
 
+    meta_h = scene.hand_meta(hand)
+    if hand == "sharpa":
+        cross_keys = CROSS_BODIES
+        torso_keys = ("elbow", "wrist", "hand_C_MC", "_DP")
+    else:
+        hb = [n[len("left_"):] if n.startswith("left_") else n for n in meta_h.get("cross_bodies", [meta_h["root"]] + meta_h["tips"])]
+        cross_keys = tuple(hb) + ("wrist_yaw_link", "wrist_pitch_link")
+        torso_keys = ("elbow", "wrist") + tuple(hb)
+
     def _walk_cross(body, inherited_cls):
         cur_cls = body.get("childclass") or inherited_cls
         side = _side(body.get("name"))
         if side is not None:
-            do_cross = cross != "none" and (cross != "tips" or any(k in body.get("name") for k in CROSS_BODIES))
-            do_torso = torso_col and any(k in body.get("name") for k in ("elbow", "wrist", "hand_C_MC", "_DP"))
+            do_cross = cross != "none" and (cross != "tips" or any(k in body.get("name") for k in cross_keys))
+            do_torso = torso_col and any(k in body.get("name") for k in torso_keys)
             if do_cross or do_torso:
                 ct, ca = (16, 32) if side == "left" else (32, 16)
+                proxy = any((g.get("name") or "").endswith("_x") for g in body.findall("geom"))
                 for g in body.findall("geom"):
+                    if proxy:                                       # (hand_proxy) only the link's one proxy shape
+                        if (g.get("name") or "").endswith("_x"):
+                            g.set("contype", str(ct if do_cross else 0))
+                            g.set("conaffinity", str((ca if do_cross else 0) | (64 if do_torso else 0)))
+                        continue
                     gcls = g.get("class") or cur_cls
                     dct, dca = con_defaults.get(gcls, (1, 1))
                     ct0 = int(g.get("contype")) if g.get("contype") is not None else dct
@@ -371,7 +386,7 @@ def add_sharpa_visuals(root, bodies, hand_vis_xml, mount=False):
         for side in SIDES:
             ET.SubElement(asset, "mesh", name=f"shv_{side}_{n}", file=m.get("file"),
                           scale=" ".join(f"{x:.9g}" for x in (sc if side == "left" else sc * bimanual.S)))
-def add_visuals(xml, hand_vis_xml, mesh_dir=G1_MESH_DIR, mount=False, g1_meshes=True):
+def add_visuals(xml, hand_vis_xml, mesh_dir=G1_MESH_DIR, mount=False, g1_meshes=True, hand="sharpa"):
     """For drawing only: the scene's MJCF (build's text) with the visual meshes of the G1 (Menagerie's, from mesh_dir;
     not its rubber hands; skipped if g1_meshes=False) and of both Sharpa hands (hand_vis_xml:
     scene.compose(hand="sharpa", visual=True); the right hand's meshes reflected through its y = 0 like its bodies,
@@ -408,7 +423,7 @@ def add_visuals(xml, hand_vis_xml, mesh_dir=G1_MESH_DIR, mount=False, g1_meshes=
             ET.SubElement(asset, "mesh", name="g1v_" + n, file=str(Path(mesh_dir) / files[n]))
     else:                                              # keep G1 capsule limbs visible, hide only Sharpa hand contacts
         for side in SIDES:
-            hroot = bodies.get(hand_root(side))
+            hroot = bodies.get(hand_root(side, hand=hand))
             if hroot is not None:
                 for b in hroot.iter("body"):
                     for g in b.findall("geom"):

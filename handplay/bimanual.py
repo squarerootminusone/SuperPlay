@@ -282,7 +282,7 @@ def g1_xml(tool_body, base="puppet", timestep=0.02 / 3, iterations=50, cone="pyr
 
 
 def _is_hand_joint(n):
-    return any(k in n for k in ("thumb", "index", "middle", "ring", "pinky"))
+    return n != "obj" and not any(k in n for k in ("shoulder", "elbow", "wrist", "waist", "hip", "knee", "ankle"))
 
 
 def _prefix(el, pre):

@@ -22,15 +22,15 @@ from .scene_objects import (
     p2p_geoms, p2p_model, parse_sizes, sized_models, socket_boxes,
 )
 from .sharpa import (
-    SELF_PAIR_ATTR, SHARPA_META, SHARPA_XML, _compose_sharpa, _sharpa_mod,
-    sharpa_enclosing, sharpa_self_pairs,
+    MULTI_HANDS, SELF_PAIR_ATTR, SHARPA_META, SHARPA_XML, _compose_sharpa, _sharpa_mod,
+    hand_files, hand_meta, sharpa_enclosing, sharpa_self_pairs,
 )
 
 HAND_XML = Path(__file__).parent / "assets" / "shadow_right_hand.xml"
 # Play2Perfect's left Sharpa hand, converted by tools/build_sharpa_assets.py (primitive collision shapes, its servo gains);
 # sharpa/ also holds the visual meshes of the hand and of the arm (drawing only, visual=True)
 MESH_DIR = Path(__file__).parent / "assets" / "sharpa"
-HANDS = ("shadow", "sharpa")
+HANDS = ("shadow",) + MULTI_HANDS
 ARM_TABLE_LINKS = ("link3", "link4", "link5", "link6", "link7")   # links whose spheres touch the table (arm_table)
 ARM_XML = Path(__file__).parent / "assets" / "iiwa14.xml"   # MuJoCo Menagerie's KUKA LBR iiwa 14
 ARM_JOINTS = tuple(f"joint{i}" for i in range(1, 8))
@@ -173,14 +173,14 @@ def scale_finger_servo(xml, scale):
     return ET.tostring(root, encoding="unicode")
 
 
-def set_tip_pad(xml, pad):
+def set_tip_pad(xml, pad, hand="sharpa"):
     """The scene's MJCF text with soft pads on the five fingertip geoms: pad = (solref time constant, solimp dmin, dmax,
     width, torsional friction); condim 4 (a contact takes the larger condim, so the tool's contacts with the table keep
     3) and solmix 100 (a contact mixes its two geoms' solref and solimp by solmix: the pad's win)."""
     t, d0, d1, w, tor = pad
     root = ET.fromstring(xml)
-    tips = set(json.loads(SHARPA_META.read_text())["tips"])
-    n = 0
+    tips = set(hand_meta(hand)["tips"])
+    seen = set()
     for b in root.find("worldbody").iter():
         if b.get("name") not in tips:
             continue
@@ -193,26 +193,27 @@ def set_tip_pad(xml, pad):
             g.set("solmix", "100")
             f = (g.get("friction") or "1 0.005 0.0001").split()
             g.set("friction", f"{f[0]} {tor} {f[2] if len(f) > 2 else 0.0001}")
-            n += 1
-    assert n == 5, f"set_tip_pad: {n} fingertip geoms"
+            seen.add(b.get("name"))
+    assert seen == tips, f"set_tip_pad: no contact shape on {tips - seen}"
     return ET.tostring(root, encoding="unicode")
 
 
-def set_friction(xml, rest, tip):
+def set_friction(xml, rest, tip, hand="sharpa"):
     """The scene's MJCF text with sliding friction tip on the five fingertip bodies' geoms and rest on all others (MuJoCo
     gives a contact the larger value of its two geoms)."""
     root = ET.fromstring(xml)
-    tips = set(json.loads(SHARPA_META.read_text())["tips"])
-    n = 0
+    tips = set(hand_meta(hand)["tips"])
+    seen = set()
     for b in root.find("worldbody").iter():
         for g in b.findall("geom"):
             if g.get("class") in ("sharpa_self", "sharpa_enclose") and g.get("contype") in (None, "0") or \
                     g.get("contype") == "0" and g.get("name", "").endswith(("_c", "_e")):   # shapes only in explicit
                 continue                                                                  # (frictionless) self pairs
             on = b.get("name") in tips
-            n += on and g.get("class") != "sharpa_visual"
+            if on and g.get("class") != "sharpa_visual":
+                seen.add(b.get("name"))
             g.set("friction", f"{tip if on else rest} 0.005 0.0001")
-    assert n == 5, f"{n} fingertip geoms"
+    assert seen == tips, f"fingertips without a contact shape: {tips - seen}"
     return ET.tostring(root, encoding="unicode")
 
 
@@ -275,6 +276,7 @@ class SceneSpec:
     self_pairs: str = ""
     self_margin: float = 0.0
     hand_shapes: str = "fit"
+    hand_proxy: bool = True
     hand_contact: str = ""
     self_contact: str = ""
     hand_margin: float = 0.0
@@ -297,7 +299,7 @@ def compose(spec=None, **kw):
     visual meshes of the Sharpa and the arm and their collision shapes hidden (for drawing; state layout unchanged)."""
     s = SceneSpec(**kw) if spec is None else (dataclasses.replace(spec, **kw) if kw else spec)
     assert s.hand in HANDS, s.hand
-    if s.hand == "sharpa":
+    if s.hand != "shadow":
         return _compose_sharpa(s)
     assert not s.self_pairs and s.hand_shapes == "fit" and not s.hand_contact and not s.self_contact and not s.hand_margin and not s.hand_pad, \
         "self_pairs, hand_shapes, hand_contact, self_contact: the Sharpa hand only"

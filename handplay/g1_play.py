@@ -32,7 +32,7 @@ OUT_FALL = 0.10                  # the episode ends with the object this far bel
 OUT_X, OUT_Y, OUT_Z = 0.45, 0.75, 0.80
 
 
-def layout(m):
+def layout(m, hand="sharpa"):
     """Index tables of the compiled G1 scene, with HandPlay's keys (scene.layout) and per hand the palm sites and tips."""
     import mujoco
     jid = lambda n: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n)
@@ -42,9 +42,16 @@ def layout(m):
     oj = jid("obj")
     robot = [j for j in range(m.njnt) if j != oj]
     arm_j = [n for s in g1.SIDES for n in g1.arm_joints(s)]
-    tips = [t for s in g1.SIDES for t in g1.tip_bodies(s)]
-    off = np.asarray(json.loads(scene.SHARPA_META.read_text())["tip_offset"], np.float32)
+    tips = [t for s in g1.SIDES for t in g1.tip_bodies(s, hand=hand)]
+    meta = scene.hand_meta(hand)
     S = np.asarray(bimanual.S, np.float32)            # the right hand is the left one mirrored through its y = 0
+    if "tip_offsets" in meta:
+        offs_l = np.asarray(meta["tip_offsets"], np.float32)
+        tip_offsets = np.concatenate([offs_l, offs_l * S[None]], axis=0)
+        off = np.asarray(meta["tip_offset"], np.float32)
+    else:
+        off = np.asarray(meta["tip_offset"], np.float32)
+        tip_offsets = np.stack([off] * 5 + [S * off] * 5)
     sites = [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, g1.palm_site(s)) for s in g1.SIDES]
     assert min(sites) >= 0 and min(bid(t) for t in tips) >= 0
     return dict(names=names, read=read, obj_q=int(m.jnt_qposadr[oj]), obj_v=int(m.jnt_dofadr[oj]),
@@ -52,8 +59,8 @@ def layout(m):
                 hand_v=np.array([m.jnt_dofadr[j] for j in robot], np.int32),
                 base_q=np.array([m.jnt_qposadr[jid(n)] for n in arm_j], np.int32), arm=True,
                 base_act=np.array([names.index(f"A_{n}") for n in arm_j], np.int32), obj_body=bid("obj"),
-                tip_bodies=[bid(t) for t in tips], tip_offsets=np.stack([off] * 5 + [S * off] * 5),
-                tip_offset=off, hand="sharpa", palm_site=sites[0], palm_sites=sites, arm_joints=arm_j,
+                tip_bodies=[bid(t) for t in tips], tip_offsets=tip_offsets,
+                tip_offset=off, hand=hand, palm_site=sites[0], palm_sites=sites, arm_joints=arm_j,
                 joint_names=[mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_JOINT, j) for j in range(m.njnt)])
 
 
@@ -133,34 +140,37 @@ class G1Play(HandPlay):
         """The scene's MJCF: the floating Sharpa scene with the task's hand settings (scene.compose), its hand taken
         twice onto the G1 (g1.build), the object at the pool's bounds."""
         c = self.cfg
+        h = c.hand if c.hand != "shadow" else "sharpa"
         hand = scene.compose(timestep=c.timestep, mass=c.mass, mu=c.mu, self_pairs=c.self_pairs, self_margin=c.self_margin,
-                             hand_shapes=c.hand_shapes, hand_contact=c.hand_solimp + (";" + c.hand_solref if c.hand_solref else ""),
+                             hand_shapes=c.hand_shapes, hand_proxy=c.hand_proxy, hand_contact=c.hand_solimp + (";" + c.hand_solref if c.hand_solref else ""),
                              self_contact=c.self_solimp, hand_margin=c.hand_margin, hand_pad=c.hand_pad, cone=c.cone,
-                             hand="sharpa", nativeccd=c.nativeccd)
+                             hand=h, nativeccd=c.nativeccd)
         mu = c.mu_rest if c.mu_rest > 0 else c.mu
         if c.mu_rest > 0:
-            hand = scene.set_friction(hand, c.mu_rest, c.mu_tip)
+            hand = scene.set_friction(hand, c.mu_rest, c.mu_tip, hand=h)
         if c.tip_pad:
-            hand = scene.set_tip_pad(hand, [float(x) for x in c.tip_pad.replace(";", ",").split(",")])
+            hand = scene.set_tip_pad(hand, [float(x) for x in c.tip_pad.replace(";", ",").split(",")], hand=h)
         solimp = c.obj_solimp + (";" + c.obj_solref if c.obj_solref or c.obj_solmix else "") + (
             f";{c.obj_solmix:g}" if c.obj_solmix else "")
         tbl = dict(g1.TABLE, half_y=c.g1_table_half_y) if abs(c.g1_table_half_y - g1.TABLE["half_y"]) > 1e-6 else None
         xml = g1.build(scene.p2p_body(self.p2p_b, mu, solimp), hand, mu=mu, table=tbl, cross="tips", rim=c.g1_rim,
-                       mount_roll=c.g1_mount_roll, torso_col=c.g1_torso_col)
+                       mount_roll=c.g1_mount_roll, torso_col=c.g1_torso_col, hand=h)
         if c.obj_condim != 3:
             xml = scene.set_obj_condim(xml, c.obj_condim, c.obj_torsion)
         return geom.patch_option(xml, c.ccd_tol, c.ccd_iters, c.impratio)
 
     def visual_xml(self, g1_meshes=True):
-        """The scene with the G1's and both Sharpas' visual meshes and its contact shapes hidden (g1.add_visuals), for
+        """The scene with the G1's and both hands' visual meshes and its contact shapes hidden (g1.add_visuals), for
         drawing only."""
-        return g1.add_visuals(self.xml, scene.compose(hand="sharpa", visual=True), g1_meshes=g1_meshes)
+        h = self.cfg.hand if self.cfg.hand != "shadow" else "sharpa"
+        return g1.add_visuals(self.xml, scene.compose(hand=h, visual=True), g1_meshes=g1_meshes, hand=h)
 
     def arm_joints(self):
         return tuple(n for s in g1.SIDES for n in g1.arm_joints(s))
 
     def hand_roots(self):
-        return tuple(g1.hand_root(s) for s in g1.SIDES)
+        h = self.cfg.hand if self.cfg.hand != "shadow" else "sharpa"
+        return tuple(g1.hand_root(s, hand=h) for s in g1.SIDES)
 
     def arm_gains(self):
         """The arm servos' kp and kd (14 each) as g1.build makes them (G1's gains, kp x ARM_KP, kd x sqrt(ARM_KP))."""
@@ -186,7 +196,7 @@ class G1Play(HandPlay):
         import mujoco
         m, cfg = env.original, self.cfg
         assert m.nq == env.nq and m.nv == env.nv and m.nu == env.nu, "the converted model changed the state layout"
-        L = layout(m)
+        L = layout(m, hand=cfg.hand if cfg.hand != "shadow" else "sharpa")
         names = L["names"]
         lo, hi = np.array(m.actuator_ctrlrange, np.float32).T
         dscale = np.full(m.nu, cfg.d_fing, np.float32)
@@ -206,7 +216,7 @@ class G1Play(HandPlay):
         if not (cfg.w_vel_arm > 0 or cfg.w_vel_hand > 0):
             arm_v = fing_v = None
         # the start pose: fingers bent a little and the thumbs opposed (scene.pose0), the palms at g1.HOME by IK
-        pose0 = geom.finger_pose0(m, L["joint_names"], "sharpa")
+        pose0 = geom.finger_pose0(m, L["joint_names"], cfg.hand if cfg.hand != "shadow" else "sharpa")
         target = dict(g1.HOME, **({"right": PARK} if cfg.g1_hands == "left" else {}))
         d = mujoco.MjData(m)
         d.qpos[:] = pose0

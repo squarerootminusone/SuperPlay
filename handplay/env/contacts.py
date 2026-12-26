@@ -69,34 +69,40 @@ class ContactsMixin:
         return jnp.einsum("bji,bkj->bki", R, kp - pp[:, None, :]).reshape(kp.shape[0], 12)
 
     def tip_caps(self, env):
-        """Per fingertip body (L["tip_bodies"] order): (3, 3) points along its collision capsule's axis (both ends of the
-        segment and its middle) in the body's frame, and the capsule's radius (5,)."""
+        """The fingertips' collision capsules, in L["tip_bodies"] order: (C, 3, 3) points along each capsule's axis (both
+        ends of the segment and its middle) in the body's frame, its radius (C,), its body (C,), and per fingertip the
+        indices of its capsules (K, most per tip; a tip with fewer repeats its first), None with one capsule per tip."""
         c = self.consts(env)
         if c.get("_tipcap") is None:
             import mujoco
             m = env.original
-            offs, rads = [], []
+            offs, rads, body, own = [], [], [], []
             for tb in c["L"]["tip_bodies"]:
-                gs = [g for g in range(m.ngeom) if m.geom_bodyid[g] == tb and m.geom_contype[g] + m.geom_conaffinity[g] > 0]
-                assert len(gs) == 1 and m.geom_type[gs[0]] == mujoco.mjtGeom.mjGEOM_CAPSULE, ("tip_caps", tb, gs)
-                g = gs[0]
-                Rg = np.zeros(9); mujoco.mju_quat2Mat(Rg, m.geom_quat[g])
-                ax = Rg.reshape(3, 3)[:, 2] * m.geom_size[g, 1]
-                offs.append(np.stack([m.geom_pos[g] - ax, m.geom_pos[g], m.geom_pos[g] + ax]))
-                rads.append(m.geom_size[g, 0])
-            c["_tipcap"] = (np.asarray(offs, np.float32), np.asarray(rads, np.float32))
+                # (<body>_x: the shape for contacts with the robot itself, task.hand_proxy; it never touches the object)
+                gs = [g for g in range(m.ngeom) if m.geom_bodyid[g] == tb and m.geom_contype[g] + m.geom_conaffinity[g] > 0
+                      and not m.geom(g).name.endswith("_x")]
+                assert gs and all(m.geom_type[g] == mujoco.mjtGeom.mjGEOM_CAPSULE for g in gs), (
+                    f"task.reach_to=surface/inset needs capsules on the fingertip {m.body(tb).name} (task.hand_shapes=tight2c)")
+                own.append(list(range(len(body), len(body) + len(gs))))
+                for g in gs:
+                    Rg = np.zeros(9); mujoco.mju_quat2Mat(Rg, m.geom_quat[g])
+                    ax = Rg.reshape(3, 3)[:, 2] * m.geom_size[g, 1]
+                    offs.append(np.stack([m.geom_pos[g] - ax, m.geom_pos[g], m.geom_pos[g] + ax]))
+                    rads.append(m.geom_size[g, 0]); body.append(tb)
+            k = max(map(len, own))
+            c["_tipcap"] = (np.asarray(offs, np.float32), np.asarray(rads, np.float32), np.asarray(body),
+                            np.asarray([o + o[:1] * (k - len(o)) for o in own]) if k > 1 else None)
         return c["_tipcap"]
 
     def tip_gaps(self, env, s, F, inset=0.0):
-        """(B, K) gap (m) between each fingertip's collision capsule and the tool's surface (0 touching or inside),
-        from three points on the capsule's axis (the nearest of them, less its radius)."""
-        c = self.consts(env)
-        off, rad = self.tip_caps(env)
-        b = np.asarray(c["L"]["tip_bodies"])
+        """(B, K) gap (m) between each fingertip's collision capsules and the tool's surface (0 touching or inside),
+        from three points on each capsule's axis (the nearest of them, less its radius)."""
+        off, rad, b, own = self.tip_caps(env)
         n = len(b)
         pts = F.xpos[:, b][:, :, None, :] + jnp.einsum("bkij,kpj->bkpi", F.xmat[:, b], jnp.asarray(off))
         d = self.surface_dist(env, s, F, pts.reshape(pts.shape[0], 3 * n, 3), jnp.repeat(jnp.asarray(rad), 3), inset=inset)
-        return jnp.min(d.reshape(-1, n, 3), -1)
+        d = jnp.min(d.reshape(-1, n, 3), -1)
+        return d if own is None else jnp.min(d[:, own], -1)
 
     def surface_dist(self, env, s, F, pts, rad=0.0, inset=0.0):
         """(B, P) distance (m) of world points pts (B, P, 3) to the tool's surface: its handle (cuboid, or cylinder along
