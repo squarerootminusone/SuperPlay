@@ -142,7 +142,7 @@ class HandPlay(ContactsMixin, GoalsMixin, RewardsMixin, BallPlayMixin, Spec):
             assert self.cfg.hand == "sharpa", "task.tip_pad: needs task.hand=sharpa"
             xml = scene.set_tip_pad(xml, [float(x) for x in self.cfg.tip_pad.replace(";", ",").split(",")])
         if self.cfg.obj_condim != 3:
-            xml = scene.set_obj_condim(xml, self.cfg.obj_condim, self.cfg.obj_torsion)
+            xml = scene.set_obj_condim(xml, self.cfg.obj_condim, self.cfg.obj_torsion, self.cfg.obj_rolling)
         if self.cfg.goals == "socket":
             c = self.cfg
             xml = scene.add_socket(xml, self.lpeg, c.socket_clear, c.socket_depth, c.socket_wall, (c.socket_x, c.socket_y),

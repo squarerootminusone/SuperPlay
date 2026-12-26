@@ -156,7 +156,7 @@ class G1Play(HandPlay):
         xml = g1.build(scene.p2p_body(self.p2p_b, mu, solimp), hand, mu=mu, table=tbl, cross="tips", rim=c.g1_rim,
                        mount_roll=c.g1_mount_roll, torso_col=c.g1_torso_col, hand=h)
         if c.obj_condim != 3:
-            xml = scene.set_obj_condim(xml, c.obj_condim, c.obj_torsion)
+            xml = scene.set_obj_condim(xml, c.obj_condim, c.obj_torsion, c.obj_rolling)
         return geom.patch_option(xml, c.ccd_tol, c.ccd_iters, c.impratio)
 
     def visual_xml(self, g1_meshes=True):

@@ -95,10 +95,13 @@ class SceneConfig:
                                "training one steadies held tools (fewer contacts switching per substep, no step-to-step "
                                "spin flip of the tool) at no training cost", min=0.0, bitwise=True)
     obj_condim: int = opt(3, "the tool geoms' contact dimension; 4 adds torsional friction (a soft fingertip's contact patch "
-                          "resists the tool turning about the contact normal) to its contacts with hand and table", choices=(3, 4),
-                          bitwise=True)
-    obj_torsion: float = opt(0.005, "obj_condim=4: the tool geoms' torsional friction, m (about mu x 2/3 of a contact patch's "
-                             "radius)", min=0.0, bitwise=True)
+                          "resists the tool turning about the contact normal) to its contacts with hand and table, 6 also "
+                          "rolling friction (needs NablaEngine 1.0.5+m36)", choices=(3, 4, 6), bitwise=True)
+    obj_torsion: float = opt(0.005, "obj_condim=4 or 6: the tool geoms' torsional friction, m (about mu x 2/3 of a contact "
+                             "patch's radius)", min=0.0, bitwise=True)
+    obj_rolling: float = opt(0.001, "obj_condim=6: the tool geoms' rolling friction, m (the contact force's largest offset "
+                             "from the contact point: a ball of radius r rolls on a slope steeper than obj_rolling / r)",
+                             min=0.0, bitwise=True)
     adapt: int = opt(0, "adaptive steps: each substep also as this many shorter steps, kept where a contact starts "
                      "or ends inside the substep (0 or 1: off; needs DK_HSCALE=1)", min=0, bitwise=True)
     jump: int = opt(0, "switch-time term: order of the gap polynomial over the last substeps that dates each contact "

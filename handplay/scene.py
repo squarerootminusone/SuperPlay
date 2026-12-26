@@ -217,9 +217,9 @@ def set_friction(xml, rest, tip, hand="sharpa"):
     return ET.tostring(root, encoding="unicode")
 
 
-def set_obj_condim(xml, condim, torsion):
-    """The scene's MJCF text with the object geoms (obj, obj_*) at this contact dimension and torsional friction (a contact
-    takes the larger of its two geoms' condim and friction values)."""
+def set_obj_condim(xml, condim, torsion, rolling):
+    """The scene's MJCF text with the object geoms (obj, obj_*) at this contact dimension and torsional friction, at condim
+    6 also this rolling friction (a contact takes the larger of its two geoms' condim and friction values)."""
     root = ET.fromstring(xml)
     n = 0
     for g in root.iter("geom"):
@@ -227,7 +227,8 @@ def set_obj_condim(xml, condim, torsion):
         if nm == "obj" or nm.startswith("obj_"):       # the L-peg's long arm is "obj", its short arm "obj_b"
             g.set("condim", str(condim))
             f = (g.get("friction") or "1 0.005 0.0001").split()
-            g.set("friction", f"{f[0]} {torsion} {f[2] if len(f) > 2 else 0.0001}")
+            roll = rolling if condim == 6 else f[2] if len(f) > 2 else 0.0001
+            g.set("friction", f"{f[0]} {torsion} {roll}")
             n += 1
     assert n > 0, "set_obj_condim: no obj_ geoms"
     return ET.tostring(root, encoding="unicode")
