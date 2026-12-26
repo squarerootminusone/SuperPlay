@@ -61,7 +61,7 @@ def main():
     ap.add_argument("--chunk", type=int, default=256, help="engine worlds per call (records padded to it)")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--clamp_kv", type=int, default=-1, help="the adjoint's clamp_kv (0: MuJoCo Warp's surrogate, which "
-                    "keeps -kv lambda on a servo at its force limit; 1: exact; -1: the engine's default, 0)")
+                    "keeps -kv lambda on a servo at its force limit; 1: exact; -1: the engine's default)")
     ap.add_argument("--skip_parity", action="store_true", help="the gradient check only (the parity check still records "
                     "the attempts' states)")
     a = ap.parse_args()

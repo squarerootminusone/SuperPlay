@@ -105,7 +105,7 @@ critic_extra = "objvel"           # ball velocity in critic is critical for pre-
 
 - **Physics:** Contact separation (`f_n -> 0`) is already continuous (no issue #6 jump at release). Use the same `elliptic + impratio=5 + dmin=0 (2–3 mm)` stack as catching — **elliptic** is important so lateral release spin/direction is isotropic instead of axis-biased by a 4-facet pyramid.
 - **Actuation & gradients:**
-  - Always set `adj_clamp_kv=1` (prevents up to `170%` gradient error when arm/wrist/finger torques hit `forcerange`).
+  - Keep `adj_clamp_kv=1`, the default (prevents up to `170%` gradient error when arm/wrist/finger torques hit `forcerange`).
   - Keep `arm_torque="real"` and `arm_damping_ratio=0.8` with `arm_damping_joints=4`.
   - Standard P2P `d_arm=0.003` is intentionally slow for fine tool placement; for throwing swings, increase `d_arm` / `arm_d` (e.g. `0.015–0.04` rad/step) and test `arm_ff` (velocity feedforward, `0.5–1.0`) to reduce servo lag during fast swings.
 
