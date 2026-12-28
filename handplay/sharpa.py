@@ -179,7 +179,7 @@ def _add_tight(hand, s):
             add(name, f"_t{i}", p, True)
         if proxy and name in one:
             add(name, "_x", one[name][0], False)
-    names = lambda b: [b + "_x"] if proxy else [f"{b}_t{i}" for i in range(len(fine[b]))]
+    names = lambda b: [b + "_x"] if proxy and not s.hand_fine else [f"{b}_t{i}" for i in range(len(fine[b]))]
     return [(x, y) for a, b in d["self_pairs"] for x in names(a) for y in names(b)]
 
 

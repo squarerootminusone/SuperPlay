@@ -70,6 +70,8 @@ class SceneConfig:
     hand_proxy: bool = opt(True, "hand_shapes=tight2/2c/3: contacts between the hand's own links, with the other hand and with "
                            "the torso use one shape per link (tight1's); off: every fitted shape, whose pairs grow with the "
                            "square of the shapes per link", bitwise=True)
+    hand_fine: bool = opt(False, "hand_shapes=exact: contacts between the hand's own links and with the other hand use the "
+                          "links' own surfaces instead of hand_proxy's shapes (those keep the torso)", bitwise=True)
     nativeccd: bool = opt(False, "MuJoCo's native CCD on in the scene (box-box by GJK/EPA); off: box-box by the "
                           "separating-axis routine, and MuJoCo C (the evaluator, the checks) collides cylinder pairs "
                           "with libccd, unlike the engine (native CCD); on is the setting that matches with cylinders",

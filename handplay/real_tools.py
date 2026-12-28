@@ -84,11 +84,19 @@ def bounds(P, b):
 
 
 def with_surfaces(xml):
-    """The scene's MJCF with the surfaces of both object geoms (one of each list per world)."""
+    """The scene's MJCF with the surfaces of both object geoms (one of each list per world); the floor a box and the robot's
+    spheres capsules of (almost) no length, because a surface collides with neither planes nor spheres."""
     import xml.etree.ElementTree as ET
     root = ET.fromstring(xml)
     cu = root.find("custom")
     cu = ET.SubElement(root, "custom") if cu is None else cu
+    for g in root.iter("geom"):
+        if g.get("type") == "sphere" and g.get("size"):
+            g.set("type", "capsule")
+            g.set("size", g.get("size").split()[0] + " 1e-4")
+    fl = next(g for g in root.iter("geom") if g.get("name") == "floor")
+    x, y, z = map(float, fl.get("pos").split())
+    fl.attrib.update(type="box", size="2 2 0.05", pos=f"{x} {y} {z - 0.05}")
     for g in GEOMS:
         ts, ab = parts(g)
         ET.SubElement(cu, "text", name=f"nablaengine_surface_{g}", data="; ".join(f"{FILE} {t}_{ab} 1" for t in ts))

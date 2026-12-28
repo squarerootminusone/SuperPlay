@@ -197,7 +197,7 @@ def _side(name):
 
 
 def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT_Z, cross="tips", arm_kp=bimanual.ARM_KP,
-          mount_roll=MOUNT_ROLL, lean=LEAN, rim=RIM, visual=False, torso_col=False, hand="sharpa"):
+          mount_roll=MOUNT_ROLL, lean=LEAN, rim=RIM, visual=False, torso_col=False, hand="sharpa", fine=False):
     """MJCF text of the G1 with two Sharpa hands at the table with one object.
 
     obj_body: the object's MJCF <body name="obj"> (text or element), placed by the caller's state (here on the table at
@@ -295,9 +295,14 @@ def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT
                 proxy = any((g.get("name") or "").endswith("_x") for g in body.findall("geom"))
                 for g in body.findall("geom"):
                     if proxy:                                       # (hand_proxy) only the link's one proxy shape
-                        if (g.get("name") or "").endswith("_x"):
-                            g.set("contype", str(ct if do_cross else 0))
-                            g.set("conaffinity", str((ca if do_cross else 0) | (64 if do_torso else 0)))
+                        one, x = (g.get("name") or "").endswith("_x"), do_cross and not fine
+                        if one:
+                            g.set("contype", str(ct if x else 0))
+                            g.set("conaffinity", str((ca if x else 0) | (64 if do_torso else 0)))
+                        elif fine and do_cross:                     # (hand_fine) the other hand meets the link's own shapes
+                            own = con_defaults.get(g.get("class") or cur_cls, (1, 1))[0]
+                            g.set("contype", str(int(g.get("contype", own)) | ct))
+                            g.set("conaffinity", str(ca))
                         continue
                     gcls = g.get("class") or cur_cls
                     dct, dca = con_defaults.get(gcls, (1, 1))

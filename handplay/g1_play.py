@@ -147,7 +147,7 @@ class G1Play(HandPlay):
         c = self.cfg
         h = c.hand if c.hand != "shadow" else "sharpa"
         hand = scene.compose(timestep=c.timestep, mass=c.mass, mu=c.mu, self_pairs=c.self_pairs, self_margin=c.self_margin,
-                             hand_shapes=c.hand_shapes, hand_proxy=c.hand_proxy, hand_contact=c.hand_solimp + (";" + c.hand_solref if c.hand_solref else ""),
+                             hand_shapes=c.hand_shapes, hand_proxy=c.hand_proxy, hand_fine=c.hand_fine, hand_contact=c.hand_solimp + (";" + c.hand_solref if c.hand_solref else ""),
                              self_contact=c.self_solimp, hand_margin=c.hand_margin, hand_pad=c.hand_pad, cone=c.cone,
                              hand=h, nativeccd=c.nativeccd)
         mu = c.mu_rest if c.mu_rest > 0 else c.mu
@@ -158,7 +158,7 @@ class G1Play(HandPlay):
         solimp = c.obj_solimp + (";" + c.obj_solref if c.obj_solref or c.obj_solmix else "") + (
             f";{c.obj_solmix:g}" if c.obj_solmix else "")
         tbl = dict(g1.TABLE, half_y=c.g1_table_half_y) if abs(c.g1_table_half_y - g1.TABLE["half_y"]) > 1e-6 else None
-        xml = g1.build(scene.p2p_body(self.p2p_b, mu, solimp), hand, mu=mu, table=tbl, cross="tips", rim=c.g1_rim,
+        xml = g1.build(scene.p2p_body(self.p2p_b, mu, solimp), hand, mu=mu, fine=c.hand_fine, table=tbl, cross="tips", rim=c.g1_rim,
                        mount_roll=c.g1_mount_roll, torso_col=c.g1_torso_col, hand=h)
         if c.obj_condim != 3:
             xml = scene.set_obj_condim(xml, c.obj_condim, c.obj_torsion, c.obj_rolling)

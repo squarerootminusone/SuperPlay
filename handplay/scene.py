@@ -278,6 +278,7 @@ class SceneSpec:
     self_margin: float = 0.0
     hand_shapes: str = "fit"
     hand_proxy: bool = True
+    hand_fine: bool = False
     hand_contact: str = ""
     self_contact: str = ""
     hand_margin: float = 0.0
