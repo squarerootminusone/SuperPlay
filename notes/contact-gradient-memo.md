@@ -52,7 +52,7 @@ Results from xcheck10 and xcheck3–9 (`tools/corrsign.py` for the sign of the c
 - **The force follows the approach acceleration** (Spearman 0.72), meaning the servo pushing in.
 - **Consequence:** the saltation jump λ⁺/ġ has no bound at grazing contacts. A term built on "force from closing speed" points the wrong way about half the time.
 
-### Training results (5-min runs, 9–30 seeds, Clariden debug)
+### Training results (5-min runs, 9–30 seeds, GH200)
 
 None of these trains faster per update than plain:
 
@@ -77,13 +77,12 @@ The one small positive is a looser per-sample gradient clip (`learner.targets.cl
   - `tools/hscheck.py`, `tools/splitcheck.py`: checks of the step-scale and split machinery.
   - `tools/seedtable.py`: per-seed training tables.
 - **Literature and engine surveys:** `notes/contact_time_literature.md`, `notes/contact_time_engines.md`. MuJoCo 4.0 has experimental speculative time-of-impact.
-- **Clariden root:** `/iopsstor/scratch/cscs/paulmist/p2p-adapt-20261212`.
+- **Run folder** (on the cluster):
   - Gradient checks: `runs/xcheck*`, with logs in `logs/hp-xcheck*.out`. The JSON lines carry err/sign per σ.
   - Training rounds: `runs/a1` … `runs/a20`.
-  - Job scripts: `clariden/xcheck.sbatch`, `mixed.sbatch`, `twophase.sbatch`, and `arms_a*.txt`.
 - **Cockpit:** box "Contact switches in policy training…" under SuperMimic dynamics, findings 8–11.
 
 ## Open questions
 
 - An onset model that uses the actuator push instead of the closing speed has not been built. The probe supports the idea; whether it gives a usable jump term is untested.
-- A larger physics step goes the other way: fewer, cruder contact events per control step. The timing-study job of 13 Dec (`play2perfect-timing`, Clariden `nabla_p7`) trains 5 × 4 ms, 4 × 5 ms and Isaac's 2 × 8.33 ms at 60 Hz for 20 minutes each, with 1,024 envs and the bigger networks.
+- A larger physics step goes the other way: fewer, cruder contact events per control step. The timing-study job of 13 Dec (`play2perfect-timing`, `nabla_p7`) trains 5 × 4 ms, 4 × 5 ms and Isaac's 2 × 8.33 ms at 60 Hz for 20 minutes each, with 1,024 envs and the bigger networks.

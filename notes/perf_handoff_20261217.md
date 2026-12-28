@@ -1,5 +1,5 @@
 > [!WARNING]
-> **SUPERSEDED (28 Dec 2026):** Historical `m13`/`m17` profiling snapshot from 17–18 Dec 2026 (references removed flags like `DK_CONTACT_ROLL`, `DK_CY_POOL`, `DK_IW_HOIST`, and deleted `bptt/clariden/` paths).
+> **SUPERSEDED (28 Dec 2026):** Historical `m13`/`m17` profiling snapshot from 17–18 Dec 2026 (references removed flags like `DK_CONTACT_ROLL`, `DK_CY_POOL`, `DK_IW_HOIST`, and deleted paths).
 >
 > Use the canonical living docs instead:
 > - **Engine CUDA / FFI / profiler:** `NablaEngine/PERFORMANCE.md`
@@ -10,7 +10,7 @@
 
 This note is for a thread that picks up the speed work on our Play2Perfect (P2P) port. It covers the setup, the engine,
 the two profiles that exist, what the kernel-level numbers say and where everything lives. All numbers are from
-Clariden (GH200, one GPU per run).
+GH200s, one GPU per run.
 
 ## The setup we train
 
@@ -42,11 +42,10 @@ benchmarks the engine keeps it current (edit `parity/report/status.py` on its `m
 `bash tools/publish_status.sh`; `parity/report/README.md` says which section to touch).
 
 The P2P default runs m17 (`b964795`, "Up to 4,095 constraint rows per world", full validate 523/524) since the evening
-of 17 Dec. Environment: `bptt/clariden/env-m17.sh`, which sets the speed switches `DK_FFI_CMDBUF=1 DK_IW_HOIST=1
+of 17 Dec. Its environment file sets the speed switches `DK_FFI_CMDBUF=1 DK_IW_HOIST=1
 DK_CY_POOL=1 DK_CCD_NT=2 DK_DEFER_CYL=1` (bitwise the same results, faster). Arms on it also need
 `learner.window.remat=true|task.remat_names=true|%XLA=cbw`. Earlier: m15 `f158abe`, m13 `6111678`. Every job logs
 the engine commit from `$HP_ENGINE/ENGINE_COMMIT`. Main has no single engine switch: each launcher names its env file.
-There is no Lyra m17 env yet.
 
 The engine's kernels: `k_pre` and `k_pre_a` (forward, before the contact solve), `k_post` (forward, after it),
 `k_adjoint` (the backward pass), `k_ccd` (collision detection) and `k_cyp_job` (cylinder pairs). The critic and
@@ -55,10 +54,8 @@ actor matmuls are XLA's (cuBLAS `nvjet`, CUTLASS `Kernel2`, `sm80_xmma ... ffma`
 ## Profile 1: Nsight Systems and Compute on m13, cylinder handles (this thread)
 
 The default as of 17 Dec afternoon, before capsules and m17, updates 30 to 33. Scripts:
-`damping/clariden/prof/` on branch `damping` of worktree `play2perfect-damping` (`prof.sbatch`, `wrap.sh`,
-`arms.txt`, `arms_ncu.txt`, `analyze.py`, `ncu_sum.py`). Outputs on Clariden in
-`/iopsstor/scratch/cscs/paulmist/p2p-damp-20261217/runs/prof/` (`sys.sqlite`, `sys_prof.json`, `ncu_<kernel>.ncu-rep`
-and `.csv`, `ncu_sum.json`).
+`wrap.sh`, `analyze.py`, `ncu_sum.py` on branch `damping`. Outputs: `sys.sqlite`, `sys_prof.json`, `ncu_<kernel>.ncu-rep`
+and `.csv`, `ncu_sum.json`.
 
 System level, 4 updates in 1,419 ms under tracing (about 0.31 s per update without it):
 
@@ -96,9 +93,7 @@ What these numbers say:
 
 ## Profile 2: Nsight Systems on m17, capsule handles (another thread)
 
-`bptt/clariden/prof17.sbatch` and `prof17.txt` on main (commit c34e8c2), updates 60 to 63, output
-`/iopsstor/scratch/cscs/paulmist/p2p-obj-20261214/runs/prof17/default_m17_nsys.txt` (stage breakdown by
-`nsys_breakdown_t.py`). This is the current default.
+Main at commit c34e8c2, updates 60 to 63 (stage breakdown by `nsys_breakdown_t.py`). This is the current default.
 
 - Window 878 ms for 4 updates, against 1,419 ms in profile 1.
 - The actor step takes 597 ms of it: `k_adjoint` 170 ms, `k_post` 95, `k_pre` 70, XLA fusions 131, matmuls 73.
@@ -118,21 +113,18 @@ What these numbers say:
 - TF32 for the actor and critic matmuls is a learner precision change, so it needs the user's say and a training
   check, not only a speed check.
 
-## Running jobs and conventions
+## Running jobs
 
-- Slurm only through `cbatch`, `ccontrol`, `ccancel` (cluster name `CSCS`); update a job's ETA with
-  `ccontrol update <id> --eta ...` when it moves. Never submit unasked. No compute on the Mac.
 - Track runs in Cockpit (project "Play2Perfect reproduction").
 - Round sm is queued as of 17 Dec, 23:38 (this thread): four speed limits (fitted, fitted x 1.3, 0.5 and 1.0 rad/s),
   each with Play2Perfect's tool masses and with real ones (`task.obj_mass=real`, new option, ranges from retail listings, main 5ed87c0), seed 0 on 2 nodes,
-  9,200 updates on m17. Check job 4216442 passed, trainings 4216520 (P2P masses) and 4216521 (real, `configs/p2p_tools_realmass.toml`), outputs
-  `/iopsstor/scratch/cscs/paulmist/p2p-damp-20261217/runs/sm`. Its `log.jsonl` files give clean seconds per update on
+  9,200 updates on m17. The check passed; one training with P2P masses, one with real ones
+  (`configs/p2p_tools_realmass.toml`). Their `log.jsonl` files give clean seconds per update on
   m17 for both mass settings.
 
 ## Results of 18 Dec (GPU utilization thread)
 
-Clariden, one GH200 per run, m17, root `/iopsstor/scratch/cscs/paulmist/p2p-util-20261218`, scripts
-`bptt/clariden/util/` (util.sbatch with phase files; speed.py, gaps.py, analyze.py, ncu_sum.py), Cockpit "GPU
+One GH200 per run, m17, scripts speed.py, gaps.py, analyze.py, ncu_sum.py, Cockpit "GPU
 utilization of the m17 default at 2,048 worlds".
 
 - Trainings launched through `timing/nabla_runs.sh` (learner `nm`) run **2,048 worlds**: its NM preset sets
@@ -160,10 +152,10 @@ utilization of the m17 default at 2,048 worlds".
   k_pre 34% (242 KB), k_post 12% (384 KB). The lever is a smaller hot k_adjoint (rolled loops, `__noinline__` rare
   pair VJPs, a split by phase), checked with bitcheck.py and the parity chain. NablaEngine board: Open directions.
 
-## Results of 18 Dec, part 2: observation builder and k_adjoint code size (1,024 worlds, Clariden)
+## Results of 18 Dec, part 2: observation builder and k_adjoint code size (1,024 worlds, GH200)
 
 - `task.obs_barrier=true` (optimization_barrier on the shared poses and on the observation pieces before the join) is bitwise equal to the default (deterministic XLA ops: observations, states, rewards, gradient). It gives no measurable gain at 1,024 worlds. The 141-entry concat fusion takes only 2.0 ms per update there (62 µs x 32). Total XLA fusion time fell by 1 ms of ~200 ms. Benches: 0.1644 / 0.1700 s per update with it, 0.1633 / 0.1645 without. Left off.
-- Code size per routine (`clariden/util/codesize.sbatch`: an engine build with `-lineinfo` whose build directory is kept, joined per instruction with Nsight Compute). The box-box dual derivative (`bb_box_box_t<D1>`, 64 KB) and the capsule-box candidate search (`cb_segs_t`, 49 KB) were fully unrolled. Together they took ~20% of k_adjoint's executed instructions and ~30% of its instruction-fetch stalls.
+- Code size per routine (an engine build with `-lineinfo` whose build directory is kept, joined per instruction with Nsight Compute). The box-box dual derivative (`bb_box_box_t<D1>`, 64 KB) and the capsule-box candidate search (`cb_segs_t`, 49 KB) were fully unrolled. Together they took ~20% of k_adjoint's executed instructions and ~30% of its instruction-fetch stalls.
 - NablaEngine `feat/adj-code-size` (8e69b61), `DK_CONTACT_ROLL`, off by default; the default is bitwise equal to main:
   - `=1` rolls those loops and keeps the box clip out of line in the adjoint's D1 copies only. k_adjoint 403 → 357 KB. Bitwise equal to the default. 0.1607 / 0.1622 s per update vs 0.1640 / 0.1646 (-1.8%).
   - `=2` does the same for every copy (k_pre 242 → 203 KB too). 0.1585 / 0.1576 vs 0.1628 / 0.1649 (-3.6%). One k_adjoint launch takes 1.23 ms instead of 1.38, and fetch stalls drop from 62.5% to 54.2% of samples. But forward rounding changes from the first step (3 of 37,888 qpos entries, 4e-11). nvcc's default `-fmad=true` lets an inlining change move FMA fusion in plain-float code. Only the D1 / RF code, which rounds explicitly, can shrink without changing bits.

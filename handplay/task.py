@@ -37,7 +37,7 @@ class HandEnv(BenchEnv):
         self.priv_dim = {"none": 0, "objvel": 6, "p2p": 22, "contact": 27}[cfg.critic_extra]
         if self.priv_dim:
             # nablapo's trainer copies the critic's normaliser into the mlp actor ("the mlp actor reads the critic
-            # normaliser's statistics"), so a critic input wider than the actor's failed there (job 4197271); the
+            # normaliser's statistics"), so a critic input wider than the actor's failed there; the
             # learner copy NablaPO-crit gives the actor the first part of it (the critic's own segment comes last)
             from nablapo.core import trainer as _tr
             if not getattr(_tr, "CRITIC_WIDER_OK", False):

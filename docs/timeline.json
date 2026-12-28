@@ -445,6 +445,6 @@
     "bptt/configs": "TOML training configs and evaluation protocols (later moved to configs/).",
     "bptt/tools": "Reusable builders, checks, renderers, and helpers (later moved to tools/).",
     "damping": "Historical arm damping ratio and action-delay study (pruned).",
-    "timing": "Historical throughput benchmarks (pruned; arm runner moved to clariden/run_arms.sh)."
+    "timing": "Historical throughput benchmarks (pruned; arm runner moved to the private cluster scripts)."
   }
 }

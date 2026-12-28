@@ -8,7 +8,7 @@
 
 # NablaEngine & Play2Perfect — Global Physics & Training Settings Guide
 
-Practical presets and rules of thumb across all `NablaEngine` (`m28+`) and `play2perfect-*` tasks. Every recommendation below is backed by Clariden GH200 measurements (`kinkfix*`, `softonset3`, `contact-gradient-memo`, and `throw-base` job `4258301`).
+Practical presets and rules of thumb across all `NablaEngine` (`m28+`) and `play2perfect-*` tasks. Every recommendation below is backed by GH200 measurements (`kinkfix*`, `softonset3`, `contact-gradient-memo`, and `throw-base`).
 
 ---
 
@@ -59,8 +59,6 @@ Universal learner / task switches:
 - `task.quat_sign="continuous"`
 - `task.arm_torque="real"`, `task.arm_damping_ratio=0.8`, `task.arm_damping_joints=4` (keeps joints 5–7 at P2P damping so wrist joint 7 does not rattle > 8 Hz)
 
-> **Clariden `/capstor` fallback:** If `/iopsstor` hangs in `squashfs-mount` / `cl_sync_io_wait`, use `ROOT=/capstor/scratch/cscs/paulmist/p2p-cap28`, `ENVSH=env-cap28.sh`, and `UENV_REPO=/capstor/scratch/cscs/paulmist/ne-implicit/.uenv`.
-
 ---
 
 ## 3. Detailed Recipes by Regime
@@ -81,7 +79,7 @@ task:
   adj_clamp_kv: 1
 ```
 
-- **Why:** In Clariden P2P runs, `elliptic + impratio=5` (`kf7_ell_i5`) and `dmin=0, 2 mm, tc=20 ms` (`kf4_on2tc`) both cut drops and rattle (`j95`: `27.4 N → 6.7–9.9 N`) while matching/beating baseline goals (`23–24` vs `20–22`).
+- **Why:** In P2P runs on GH200s, `elliptic + impratio=5` (`kf7_ell_i5`) and `dmin=0, 2 mm, tc=20 ms` (`kf4_on2tc`) both cut drops and rattle (`j95`: `27.4 N → 6.7–9.9 N`) while matching/beating baseline goals (`23–24` vs `20–22`).
 - **Keep `DK_SPEC_PRED=0`:** Issue #6 onset error is negligible at `< 1 m/s`, and speculative margins on convex/mesh tools flood `k_ccd` (`20–50%+` slowdown).
 
 ### B. Fast Impacts & Catching — Primitives (`2–4 m/s`, Ball / Sphere / Capsule)
@@ -102,7 +100,7 @@ task:
   critic_extra: objvel              # ball velocity in critic is critical for pre-contact interception
 ```
 
-**Measured Clariden GH200 comparison (`job 4258301`, iiwa 14 + Sharpa + 67 mm tennis ball, `DK_SPEC_PRED=0`):**
+**Measured GH200 comparison (iiwa 14 + Sharpa + 67 mm tennis ball, `DK_SPEC_PRED=0`):**
 - P2P default (`pyr, imp=10, hard, 6.67 ms`): `60–100%` tunneling at 2–4 m/s, `2461%` `ball_vz` grad error, `20.2%` arm-ctrl grad error.
 - Soft onset at `6.67 ms` (`ell, imp=5, w=2 mm`): still `7–8.6%` tunneling and `283%` `ball_vz` grad error.
 - **`ell, imp=5, w=3 mm` at `3.33 ms`**: **0.0% tunneling** at 2/3/4 m/s (`min_dz >= +10.1 mm`), **1.2%** `ball_vz` grad error (5 jumps), **0.0–0.3%** arm-ctrl grad error, **`76.8 ms`** at `B=1024` (**2.5× faster** than P2P's `~190 ms`), **`119.8 ms`** at `B=2048`.

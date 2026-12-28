@@ -13,7 +13,7 @@ Benchmarked on [Play2Perfect](https://arxiv.org/abs/2606.26428) with a 6.67 ms p
 
 ### Current Training Throughput (`configs/p2p_tools*.yaml`)
 
-GH200: engine `m38` with the exact hand shapes, on CSCS Clariden. B200: engine `m31` with the simple ones. The Nsight times are
+GH200: engine `m38` with the exact hand shapes. B200: engine `m31` with the simple ones. The Nsight times are
 from `m33` with the simple shapes. Those trained at 364k samples/s on one GH200 with 1,024 worlds.
 
 | Hardware | Worlds | Sec / update | Throughput | Nsight GPU breakdown (engine / matmul / XLA / other) |
