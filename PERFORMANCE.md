@@ -42,20 +42,20 @@ Measured on `NablaEngine m39` (named contact table for remat + single-split kine
 Knobs like `DK_CONTACT_ROLL=1`, `DK_CCD_DOUBLE=1`, `DK_CY_POOL=1`, `DK_DEFER_CYL=1`, `DK_IW_HOIST=1`, `DK_FOREST_CHOL_WIDE=1`, `DK_FOREST_CCD_COOP=1`, and `DK_FOREST_FREE_GYRO=1` were **removed** in `m31+` and baked in as permanent defaults. Setting `DK_CONTACT_ROLL=1` now raises `ValueError` inside `nablaengine.config.frozen()`. Check `NablaEngine/docs/configuration.md` for live knobs; for training with exact hand shapes set
 
 ```bash
-export DK_ADJ_GEOM_POOL=1 DK_DEFER_BOX=1 DK_CCD_NT=2 DK_RF_DIV_OOL=1
+export DK_DEFER_BOX=1 DK_CCD_NT=2 DK_RF_DIV_OOL=1
 ```
 
-Without `DK_ADJ_GEOM_POOL=1` the contact gradients of the exact shapes are compiled into `k_adjoint`, which then takes about 100 ms of an update instead of 9.
+`DK_ADJ_GEOM_POOL=1` is the engine's default since `m44`; with an older engine set it too. Without it the contact gradients of the exact shapes are compiled into `k_adjoint`, which then takes about 100 ms of an update instead of 9.
 
 One hand, exact shapes, 1,024 worlds, 1× GH200, `main` of the three repositories on 28 December 2026 (`SuperPlay d271efa`, `NablaEngine m43`, `NablaPO 6ee5a96`), one run each, mean ms per update over updates 170 to 410 (170 to 250 in the first row, 170 to 400 for `p2p_tools.yaml` with `remat: false`):
 
 | Config | JAX | `DK_*` | `remat: false` | `remat: true` |
 |---|---|---|---:|---:|
-| `p2p_tools_readme.yaml` | 0.12.2 | none | 268.9 | — |
-| `p2p_tools_readme.yaml` | 0.12.2 | `DK_ADJ_GEOM_POOL=1` | 150.2 | — |
-| `p2p_tools_readme.yaml` | 0.12.2 | the four above | 140.0 | **107.0** |
-| `p2p_tools_readme.yaml` | 0.12.0.1 | the four above | 111.9 | **105.7** |
-| `p2p_tools.yaml` | 0.12.2 | the four above | 143.8 | **103.6** |
+| `p2p_tools_readme.yaml` | 0.12.2 | none (pool off) | 268.9 | — |
+| `p2p_tools_readme.yaml` | 0.12.2 | `DK_ADJ_GEOM_POOL=1`, `m44`'s default | 150.2 | — |
+| `p2p_tools_readme.yaml` | 0.12.2 | the pool and the three above | 140.0 | **107.0** |
+| `p2p_tools_readme.yaml` | 0.12.0.1 | the pool and the three above | 111.9 | **105.7** |
+| `p2p_tools.yaml` | 0.12.2 | the pool and the three above | 143.8 | **103.6** |
 
 ### XLA & Learner Runtime
 ```bash
@@ -65,7 +65,7 @@ export NABLAPO_HOST_AHEAD=1
 ```
 
 - **World count on GH200 (`configs/_learner.yaml`):** `learner.num_envs: 1024` is the L1/shared-memory sweet spot on 132 SMs (≤1,056 worlds = 8 worlds/SM, leaving the rest of SM SRAM as L1 for exact hand distance grids, saving 0.11–0.15 ms/step).
-- **Rematerialization (`configs/_learner_nm.yaml`):** `learner.window.remat: true` with `task.remat_names: true` (the default since 28 December 2026). Without it XLA stores every intermediate value for the backward with a kernel of its own, 9,476 kernels per update instead of 957, and an update of the one-hand tasks is slower on every setup measured (table below).
+- **Rematerialization (`configs/_learner_nm.yaml`):** `learner.window.remat: true` with `task.remat_names: true` (the default since 28 December 2026). Without it XLA stores every intermediate value for the backward with a kernel of its own, 9,476 kernels per update instead of 957, and an update of the one-hand tasks is slower on every setup measured (table above).
 - **Unroll:** keep `learner.window.unroll: 1` with `CONCURRENT` CUDA graphs (`unroll=2 + CONCURRENT` deadlocks even on JAX `0.12.2`).
 - **Sweeps / seeds (CUDA MPS):** packing 2 trainings/GH200 gives `+23%` aggregate work (`157 ms` each vs `96.6 ms` solo, 35 GB); 3 trainings/GH200 gives `+31%` (`221 ms` each, 52 GB), bit-identical (measured on P2P 1,024 worlds; shrinks as scenes grow).
 - **Stall watchdog:** external job runners should monitor `log.jsonl` growth (e.g. kill & resume after 300 s stall) in case a CUDA graph hangs right after `compiled the update`; if that occurs, drop `CONCURRENT` first.
