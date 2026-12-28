@@ -115,12 +115,16 @@ def pool(file, original=False):
     names = po.TYPES + tuple(sorted(set(B["kind"].tolist()) - set(po.TYPES)))
     kind = np.array([names.index(k) for k in B["kind"][i]], np.int32)
     inertia, com = b[:, 4:7] * 1e-6, b[:, 1:4] * 1e-3
-    return dict(cyl=np.zeros(N, bool), cyl_size=np.zeros((N, 2)), box=half[:, 0].copy(), head_on=on[:, 1],
+    P = dict(cyl=np.zeros(N, bool), cyl_size=np.zeros((N, 2)), box=half[:, 0].copy(), head_on=on[:, 1],
                 head=np.where(on[:, 1:], half[:, 1], 0.0), head_x=rows[:, 1, 3].copy(), mass=b[:, 0].copy(), inertia=inertia,
                 com_x=com[:, 0], dist=kind.copy(), type=kind, type_names=np.array(names), scale=2 * half[:, 0] / po.OBJECT_BASE_SIZE,
                 rest_z=-B["low"][i] * 1e-3, tool_rows=rows.reshape(N, 14), hull=B["hull"][i].astype(np.float64) * 1e-3,
                 tool_inert=np.concatenate([b[:, :1], inertia, com - np.array([1e-3, 0, 0])], 1),     # (scene_objects.P2P_IPOS0)
                 tool=i.astype(np.int32))
+    if original:
+        return P                                       # (every world set is larger than these few, and they are matched to a goal bank)
+    o = np.random.default_rng(0).permutation(N)        # the file lists kind after kind, worlds take neighbours: mixed, so that a few worlds see every kind
+    return {k: v if k == "type_names" else v[o] for k, v in P.items()}
 
 
 def take(R, P, keep):
