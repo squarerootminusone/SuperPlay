@@ -25,16 +25,7 @@
     "bptt/notes/",
     "docs/"
   ],
-  "ops_prefixes": [
-    "clariden/",
-    "lyra/",
-    "bptt/clariden/",
-    "bptt/lyra/",
-    "damping/clariden/",
-    "damping/lyra/",
-    "timing/clariden/",
-    "timing/lyra/"
-  ],
+  "exclude_re": "^(?:(?:bptt|damping|timing)/)?(?!(?:bptt|damping|timing|handplay|configs|tools|tests|scripts|docs|notes|figures|engine_patches|nablapo_patches|toy|page|deform|bench|report|results|\\.github)/)[^/]+/",
   "exclude_exact": [
     "codebase_timeline.html",
     "docs/codebase_timeline.html"
@@ -278,13 +269,6 @@
       "color": "#f87171",
       "angle": 2.95,
       "dist": 235
-    },
-    {
-      "key": "ops_cluster",
-      "label": "cluster ops",
-      "color": "#ec4899",
-      "angle": -2.75,
-      "dist": 275
     }
   ],
   "subsystem_rules": [
@@ -358,15 +342,6 @@
     {
       "prefix": "timing/",
       "sub": "timing"
-    },
-    {
-      "prefixes": [
-        "clariden/",
-        "lyra/",
-        "bptt/clariden/",
-        "bptt/lyra/"
-      ],
-      "sub": "ops_cluster"
     }
   ],
   "scopes": [
