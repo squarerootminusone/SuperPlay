@@ -105,6 +105,8 @@ def obj_drop(P, oid, up, capsule=True, xp=np):
     """
     f32 = xp.float32
     idx = oid.astype(xp.int32)
+    if "hull" in P:      # scanned tools (real_tools.pool): the lowest point of the convex hull
+        return xp.max(-xp.einsum("...j,...kj->...k", up, xp.asarray(np.asarray(P["hull"], np.float32), f32)[idx]), -1)
     get = lambda k: xp.asarray(np.asarray(P[k], np.float32), f32)[idx]
     cs = get("cyl_size")
     r, hl = cs[..., 0], cs[..., 1]

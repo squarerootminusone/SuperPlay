@@ -125,7 +125,9 @@ class ContactsMixin:
         p = jnp.einsum("bji,bkj->bki", R, pts - op[:, None, :])                     # body frame
         sq = lambda q: jnp.sum(jnp.maximum(q, 0.0) ** 2, -1)
         box_h = jnp.maximum(g("box") - inset, 0.0) if inset > 0 else g("box")
-        box = sq(jnp.abs(p) - box_h[:, None, :])
+        rows = "tool_rows" in P                        # (real_tools: the boxes' centres)
+        at = lambda k: g("tool_rows")[:, None, 7 * k + 3:7 * k + 6]
+        box = sq(jnp.abs(p - at(0) if rows else p) - box_h[:, None, :])
         cs = g("cyl_size")                                                            # radius, half length
         r_c = jnp.maximum(cs[:, None, 0] - inset, 0.0) if inset > 0 else cs[:, None, 0]
         hl_c = jnp.maximum(cs[:, None, 1] - inset, 0.0) if inset > 0 else cs[:, None, 1]
@@ -136,7 +138,7 @@ class ContactsMixin:
         else:
             cyl = sq(jnp.stack([jnp.abs(p[..., 0]) - hl_c, rr - r_c], -1))
         hand2 = jnp.where(g("cyl")[:, None] > 0.5, cyl, box)
-        ph = p - jnp.stack([g("head_x"), jnp.zeros_like(oid, F32), jnp.zeros_like(oid, F32)], -1)[:, None, :]
+        ph = p - (at(1) if rows else jnp.stack([g("head_x"), jnp.zeros_like(oid, F32), jnp.zeros_like(oid, F32)], -1)[:, None, :])
         head_h = jnp.maximum(g("head") - inset, 0.0) if inset > 0 else g("head")
         head2 = jnp.where(g("head_on")[:, None] > 0.5, sq(jnp.abs(ph) - head_h[:, None, :]), 1e6)
         d = jnp.maximum(jnp.sqrt(jnp.minimum(hand2, head2) + 1e-12) - rad, 0.0)

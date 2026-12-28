@@ -51,14 +51,22 @@ class HandPlay(ContactsMixin, GoalsMixin, RewardsMixin, BallPlayMixin, Spec):
             assert cfg.invweight in ("per_world", "per_world_mass"), (
                 "task.objects=p2p: task.invweight=per_world (or per_world_mass); with 'model' every world's contact "
                 "weights come from the build body's placeholder inertial")
-            self.pool = p2p_objects.pool(per_type=cfg.obj_per_type, cylinders=cfg.obj_cyl,
-                                         types=p2p_objects.TYPES if cfg.obj_cuboids else p2p_objects.P2P_TYPES)
+            if cfg.tool_file:
+                from handplay import real_tools
+                assert not (cfg.obj_mass or cfg.obj_cuboids), "task.tool_file: the tools have their own masses and shapes"
+                self.pool = real_tools.pool(cfg.tool_file)
+            else:
+                self.pool = p2p_objects.pool(per_type=cfg.obj_per_type, cylinders=cfg.obj_cyl,
+                                             types=p2p_objects.TYPES if cfg.obj_cuboids else p2p_objects.P2P_TYPES)
             if cfg.obj_mass == "real":
                 p2p_objects.real_mass(self.pool)
             if cfg.obj_mass_scale != 1.0:
+                assert not cfg.tool_file, "task.tool_file: not with task.obj_mass_scale"
                 for k in ("mass", "inertia"):
                     self.pool[k] = self.pool[k] * cfg.obj_mass_scale
             self.p2p_b = dict(scene.p2p_bounds(self.pool), capsule=cfg.obj_capsule)
+            if cfg.tool_file:
+                self.p2p_b = real_tools.bounds(self.pool, self.p2p_b)
             self.p2p_g = scene.p2p_geoms(self.p2p_b)
             box = dict(half=cfg.half, shape="p2p", p2p=self.p2p_b)
         if self.sizes is not None:
@@ -80,9 +88,12 @@ class HandPlay(ContactsMixin, GoalsMixin, RewardsMixin, BallPlayMixin, Spec):
                                arm=cfg.arm, arm_x=cfg.arm_x, arm_z=cfg.arm_z, cone=cfg.cone,
                                obj_solimp=cfg.obj_solimp + (";" + cfg.obj_solref if cfg.obj_solref or cfg.obj_solmix else "") + (f";{cfg.obj_solmix:g}" if cfg.obj_solmix else ""), hand=cfg.hand, arm_table=cfg.arm_table,
                                nativeccd=cfg.nativeccd, **box)
+        assert self.pool is not None or not cfg.tool_file, "task.tool_file: with task.objects=p2p"
         self._kd = None                                # the arm's dampings where task.arm_damping_ratio sets them
         self.xml = geom.patch_option(self._servo(self._table(scene.compose(**self.compose_kw))),
                                      cfg.ccd_tol, cfg.ccd_iters, cfg.impratio)
+        if cfg.tool_file:
+            self.xml = real_tools.with_surfaces(self.xml, cfg.tool_file)
         self._c = None
 
     def params(self):

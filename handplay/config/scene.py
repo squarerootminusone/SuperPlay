@@ -31,6 +31,9 @@ class SceneConfig:
                        "(world i gets pool object (i + offset) % N; needs cone=pyramidal; reward and success on "
                        "Play2Perfect's fixed-size keypoints; the policy sees its object scale and scaled keypoints)",
                        choices=("", "p2p"), bitwise=True)
+    tool_file: str = opt("", "objects=p2p, or robot=g1 with g1_tools=real: scanned tools as exact smooth surfaces from this file "
+                         "(tools/build_tool_bank.py), each with its own mass; the KUKA takes every size, the G1 the original ones",
+                         bitwise=True)
     obj_per_type: int = opt(100, "objects: pool objects per distribution (Play2Perfect: 100 x 12 = 1,200)", min=1,
                             bitwise=True)
     obj_kp_reward: str = opt("scaled", "objects: the reward and success keypoints, scaled per world to the object "

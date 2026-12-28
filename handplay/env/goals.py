@@ -71,6 +71,8 @@ class GoalsMixin:
         cen = np.stack([np.zeros((N, 3)), np.stack([P["head_x"], np.zeros(N), np.zeros(N)], 1)], 1)
         half = np.stack([handle, P["head"]], 1)
         on = np.stack([np.ones(N, bool), P["head_on"].astype(bool)], 1)
+        if "tool_rows" in P:
+            cen = P["tool_rows"].reshape(N, 2, 7)[:, :, 3:6]
         f = lambda x: np.asarray(x, np.float32)
         return dict(pts=f(pts), pb=np.array(pb, np.int32), pr=f(pr),
                     boxes=[(b, f(c0), f(R), f(h)) for b, c0, R, h in boxes], cen=f(cen), half=f(half), on=on)

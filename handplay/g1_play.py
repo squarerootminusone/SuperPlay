@@ -93,6 +93,12 @@ class G1Play(HandPlay):
             "task.robot=g1: ball objects require task.obj_capsule=true (cylinder balls collapse to 0.2 mm flat disks)"
         keep = np.flatnonzero(np.isin(P["kind"], [tho.KINDS.index(k) for k in kinds]))
         assert len(keep), f"task.g1_kinds={cfg.g1_kinds!r}: no such objects in the bank's pool"
+        file = cfg.tool_file if cfg.g1_tools == "real" else ""
+        assert file or not cfg.tool_file, "task.robot=g1: task.tool_file with task.g1_tools=real"
+        if file:
+            assert kinds == ["tool"], "task.tool_file: tools only (task.g1_kinds=tool)"
+            scans = real_tools.pool(file, original=True)
+            keep = real_tools.take(scans, P, keep)
         P = {k: v[keep] for k, v in P.items()}
         if cfg.obj_mass_scale != 1.0:
             for k in ("mass", "inertia"):
@@ -104,7 +110,7 @@ class G1Play(HandPlay):
         self.goal_bank = {k: z[k][keep].astype(np.float16) for k in ("start_pos", "start_quat", "pos", "quat")}
         self.goal_bank["zone"] = z["zone"][keep].astype(np.int8)
         if cfg.g1_tools == "real":
-            P, self.goal_bank = real_tools.swap(P, self.goal_bank)
+            P, self.goal_bank = real_tools.place(scans, P, self.goal_bank) if file else real_tools.swap(P, self.goal_bank)
             self.pool = P
         hand = geom.count_handovers(z["start_zone"][keep], z["zone"][keep])
         self.hand_cum = np.concatenate([np.zeros(hand.shape[:2] + (1,), int), np.cumsum(hand, -1)], -1)
@@ -164,7 +170,7 @@ class G1Play(HandPlay):
             xml = scene.set_obj_condim(xml, c.obj_condim, c.obj_torsion, c.obj_rolling)
         xml = sharpa.with_surfaces(xml, h, c.hand_shapes)
         if c.g1_tools == "real":
-            xml = real_tools.with_surfaces(xml)
+            xml = real_tools.with_surfaces(xml, c.tool_file, original=True)
         return geom.patch_option(xml, c.ccd_tol, c.ccd_iters, c.impratio)
 
     def visual_xml(self, g1_meshes=True):
