@@ -1,0 +1,42 @@
+# First-order learner (NablaPO's bench settings: windows through the simulator, critic bootstrap, action targets) on
+# the handplay task. Sizes are set for a contact-rich hand scene: 1024 windows of 16 control steps (0.32 s).
+base: _learner.yaml
+
+task:
+  family: handplay
+  env: cube
+  squash: clip
+  clamp_grad: ste
+  iterations: 10
+
+learner:
+  window:
+    horizon: 16
+    act_noise: 0.2
+    cot_clip: 0.0
+    max_episode_steps: 200
+    remat: true
+  targets:
+    step_rms: 0.1
+    batch: 4096
+  critic:
+    hidden: [512, 256, 128]
+    init: he
+    out_scale: 0.01
+  schedule:
+    warmup_steps: 0
+  actor:
+    hidden: [512, 256, 128]
+    init: he
+    out_scale: 0.01
+    precision: tf32
+
+sampler:
+  start: continue
+
+run:
+  updates: 4000
+  ckpt_every: 100
+
+eval:
+  every: 100

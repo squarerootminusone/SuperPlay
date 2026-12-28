@@ -61,16 +61,16 @@ Universal learner / task switches:
 
 Use when objects move slowly in-hand (`< 1 m/s`) and you have many heterogeneous convex/cylinder meshes (`objects="p2p"`).
 
-```toml
-[task]
-timestep = 0.006666666666666667   # 6.67 ms train (3 substeps per 50 Hz ctrl step)
-play_timestep = 0.0033333333333333335  # 3.33 ms eval/record (halves grasp chatter)
-cone = "elliptic"
-impratio = 5.0
-obj_solimp = "0,0.97,0.002,0.5,2" # 2 mm soft onset (1-2 mm safe; never >= 5 mm)
-obj_solref = "0.02,1"
-obj_solmix = 10000.0              # object onset wins without overwriting mu_tip=1.0
-adj_clamp_kv = 1
+```yaml
+task:
+  timestep: 0.006666666666666667        # 6.67 ms train (3 substeps per 50 Hz ctrl step)
+  play_timestep: 0.0033333333333333335  # 3.33 ms eval/record (halves grasp chatter)
+  cone: elliptic
+  impratio: 5.0
+  obj_solimp: "0,0.97,0.002,0.5,2"      # 2 mm soft onset (1-2 mm safe; never >= 5 mm)
+  obj_solref: "0.02,1"
+  obj_solmix: 10000.0                   # object onset wins without overwriting mu_tip=1.0
+  adj_clamp_kv: 1
 ```
 
 - **Why:** In Clariden P2P runs, `elliptic + impratio=5` (`kf7_ell_i5`) and `dmin=0, 2 mm, tc=20 ms` (`kf4_on2tc`) both cut drops and rattle (`j95`: `27.4 N → 6.7–9.9 N`) while matching/beating baseline goals (`23–24` vs `20–22`).
@@ -80,18 +80,18 @@ adj_clamp_kv = 1
 
 Use for ball catching, tossing, juggling, or any `2–4 m/s` primitive impact into a dexterous hand.
 
-```toml
-[task]
-timestep = 0.0033333333333333335  # 3.33 ms (fast default: 76.8 ms / 32-step @ B=1024)
-# timestep = 0.0025               # 2.50 ms (cleanest grads: 102.8 ms / 32-step @ B=1024)
-play_timestep = 0.0               # match training timestep (no train/play shift)
-cone = "elliptic"
-impratio = 5.0
-obj_solimp = "0,0.97,0.003,0.5,2" # 3 mm beats 2 mm on balls: 2-3x fewer jumps, 0% speed cost
-obj_solref = "0.02,1"
-obj_solmix = 10000.0
-adj_clamp_kv = 1
-critic_extra = "objvel"           # ball velocity in critic is critical for pre-contact interception
+```yaml
+task:
+  timestep: 0.0033333333333333335   # 3.33 ms (fast default: 76.8 ms / 32-step @ B=1024)
+  # timestep = 0.0025               # 2.50 ms (cleanest grads: 102.8 ms / 32-step @ B=1024)
+  play_timestep: 0.0                # match training timestep (no train/play shift)
+  cone: elliptic
+  impratio: 5.0
+  obj_solimp: "0,0.97,0.003,0.5,2"  # 3 mm beats 2 mm on balls: 2-3x fewer jumps, 0% speed cost
+  obj_solref: "0.02,1"
+  obj_solmix: 10000.0
+  adj_clamp_kv: 1
+  critic_extra: objvel              # ball velocity in critic is critical for pre-contact interception
 ```
 
 **Measured Clariden GH200 comparison (`job 4258301`, iiwa 14 + Sharpa + 67 mm tennis ball, `DK_SPEC_PRED=0`):**

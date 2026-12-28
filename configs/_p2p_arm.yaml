@@ -1,0 +1,32 @@
+# The Sharpa hand on the KUKA iiwa 14 at Play2Perfect's table: what the tool task (p2p_tools.yaml) and the peg task
+# (p2p_lpeg.yaml) share.
+base: _learner_nm.yaml
+
+task:
+  family: handplay
+  env: cube
+  squash: clip
+  clamp_grad: ste
+  iterations: 10
+  arm: iiwa14
+  hand: sharpa
+  arm_x: -0.8
+  arm_z: -0.53
+  arm_pose: p2p
+  arm_table: true
+  table: p2p
+  mu_tip: 1.0
+  mu_rest: 0.5
+  timestep: 0.006666666666666667
+  cone: pyramidal
+  finger_action: absolute
+  d_arm: 0.01  # 0.5 rad/s on every arm joint (18 Dec); before: arm_d = "0.00421,0.00504,0.00587,0.00816,0.01394,0.00891,0.01346"
+  arm_ff: 0.8
+  arm_servo: p2p
+  arm_damping_ratio: 0.8
+  arm_damping_joints: 4
+  arm_torque: real
+  w_vel_arm: 0.03
+  w_vel_hand: 0.003
+  quat_sign: continuous
+  value_grad: 0.2

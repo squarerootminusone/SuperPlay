@@ -252,7 +252,7 @@ def main():
     p.add_argument("run")
     p.add_argument("out")
     p.add_argument("--ckpt", default="")
-    p.add_argument("--protocol", default="configs/eval_p2pchain_2cm_15deg.toml")
+    p.add_argument("--protocol", default="configs/eval_p2pchain_2cm_15deg.yaml")
     p.add_argument("--steps", type=int, default=1500)
     p.add_argument("--per-kind", type=int, default=3)
 

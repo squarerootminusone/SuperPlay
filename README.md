@@ -11,7 +11,7 @@ Dexterous tool play and assembly with a Sharpa hand on a KUKA arm, built on
 
 Benchmarked on [Play2Perfect](https://arxiv.org/abs/2606.26428) with a 6.67 ms physics step (float32 on GH200; MuJoCo C in float64 on 288 CPU cores). Charts from [NablaEngine](https://github.com/squarerootminusone/NablaEngine).
 
-### Current Training Throughput (`configs/p2p_tools*.toml`)
+### Current Training Throughput (`configs/p2p_tools*.yaml`)
 
 GH200: engine `m38` with the exact hand shapes, on CSCS Clariden. B200: engine `m31` with the simple ones. The Nsight times are
 from `m33` with the simple shapes. Those trained at 364k samples/s on one GH200 with 1,024 worlds.
@@ -33,18 +33,18 @@ from `m33` with the simple shapes. Those trained at 364k samples/s on one GH200 
 - **Heavy and deformable objects.**
 - **Hand self-contact:** the fingers can't pass through each other or the palm (Play2Perfect turns self-collision
   off). 93 frictionless hand-hand pairs, chosen where the visible meshes overlapped in recorded episodes. On by default
-  since 18 Dec 2026 (`self_pairs`, `reset_clear` in `configs/p2p_tools.toml`). In 60 min runs it cost about 15% more
+  since 18 Dec 2026 (`self_pairs`, `reset_clear` in `configs/p2p_tools.yaml`). In 60 min runs it cost about 15% more
   time per update, goals stayed the same, and frames with the fingers more than 0.5 mm inside each other went from about
   half to none.
 - **Exact hand shapes:** the object and the table touch each hand link's own mesh as one smooth surface
-  (`hand_shapes = "exact"`, the default since 28 Dec 2026; NablaEngine `m38`). Ball tasks still use simpler shapes that
+  (`hand_shapes: exact`, the default since 28 Dec 2026; NablaEngine `m38`). Ball tasks still use simpler shapes that
   enclose the meshes.
 - **Game playing** (future).
 
 ## Layout
 
 - `handplay/`: core simulation, tasks, scenes, evaluators, configs, and robot specs (Shadow, Sharpa, iiwa 14, Unitree G1).
-- `configs/`: TOML training configs (with `base` inheritance) and evaluation protocols.
+- `configs/`: YAML training configs (with `base` inheritance) and evaluation protocols.
 - `tools/`: reusable builders (`build_*`), parity/smoke checks (`check_*`), renderers (`render_*`), PhysicalAnalysis exporters (`export_*`), and training helpers.
 - `codebase_timeline.html`, `docs/timeline.json`, `notes/`.
 

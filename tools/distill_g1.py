@@ -4,7 +4,7 @@ using NablaPO's exact ActorSpec, Muon+muP optimizer, EMA, observation normaliser
 
 Usage:
   python tools/distill_g1.py \
-      --config configs/g1_play.toml \
+      --config configs/g1_play.yaml \
       --ball RUN_OR_NPZ --bigbox RUN_OR_NPZ --tool RUN_OR_NPZ \
       --out OUT_DIR \
       [--set task.g1_bank='"g1_bank_v4.npz"' ...] \
@@ -44,13 +44,13 @@ def resolve_ckpt(path_str: str) -> Path:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--config", default="configs/g1_play.toml")
+    ap.add_argument("--config", default="configs/g1_play.yaml")
     ap.add_argument("--set", nargs="*", default=[])
     ap.add_argument("--ball", required=True, help="ball specialist run dir or actor_*.npz")
     ap.add_argument("--bigbox", required=True, help="bigbox specialist run dir or actor_*.npz")
     ap.add_argument("--tool", required=True, help="tool specialist run dir or actor_*.npz")
     ap.add_argument("--out", required=True)
-    ap.add_argument("--protocol", default="configs/eval_p2pchain_2cm_15deg.toml")
+    ap.add_argument("--protocol", default="configs/eval_p2pchain_2cm_15deg.yaml")
     ap.add_argument("--updates", type=int, default=4000)
     ap.add_argument("--minutes", type=float, default=0.0, help=">0: wall-clock training budget in minutes")
     ap.add_argument("--envs", type=int, default=1024)

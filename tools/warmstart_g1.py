@@ -3,7 +3,7 @@ Sharpa hand, obs_set p2p): the one-hand actor (its EMA) copied into two towers o
 hand, the right one seeing its hand mirrored through y = 0 (the G1's right Sharpa is the left one mirrored, hinge axes
 flipped as pseudovectors: the same joint values give the mirror pose).
 
-  python tools/warmstart_g1.py --src RUN_1HAND --g1 configs/g1_play.toml [--set task.x=y ...] --check --stats CKPT_G1
+  python tools/warmstart_g1.py --src RUN_1HAND --g1 configs/g1_play.yaml [--set task.x=y ...] --check --stats CKPT_G1
   python tools/warmstart_g1.py --src RUN_1HAND --template TPL_RUN --out NEW_RUN
 
 What each tower sees, per G1 observation entry (handplay/g1_play.py obs; the one-hand list of handplay/env.py obs):
@@ -205,7 +205,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--src", required=True, help="the one-hand run (its config and latest full checkpoint)")
     ap.add_argument("--src_ckpt", default="", help="a full checkpoint of it (default: the latest)")
-    ap.add_argument("--g1", default="configs/g1_play.toml")
+    ap.add_argument("--g1", default="configs/g1_play.yaml")
     ap.add_argument("--set", nargs="*", default=[])
     ap.add_argument("--check", action="store_true")
     ap.add_argument("--stats", default="", help="--check: a full checkpoint of a G1 run, for its statistics")

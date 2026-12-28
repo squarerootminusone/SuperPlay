@@ -1,0 +1,33 @@
+# Stage 2 of the Play2Perfect port: insert an L-peg into a socket on the table (task.goals = socket, 18 Dec 2026).
+# The arm, hand, table, servos and learner are p2p_tools.yaml's; the tool pool and Play2Perfect's goal chain give way to
+# one L-peg of two boxes (task.shape = lpeg) and a socket of five boxes round an L-shaped hole (scene.socket_boxes).
+# Native CCD stays off (task.nativeccd = false), so every peg-socket contact is box-box by the separating-axis routine
+# (exact faces, up to 8 contacts per pair), not by the convex routine. Two stages: the peg upright 40 mm above its
+# inserted pose, then the inserted pose; the reward is the levels reward (reach, lift, the dense keypoint term w_goal,
+# its bonus and w_far) against the stage's goal, plus w_stage once above the socket. The loose hole (5 mm per side)
+# first; the clearance curriculum then tightens socket_clear down to 0.5 mm.
+base: _p2p_arm.yaml
+
+task:
+  shape: lpeg
+  lpeg: "60,20,20,50"  # long arm 60 mm, 20 mm wide, short arm 20 mm beyond it, 50 mm high
+  mass: 0.1
+  goals: socket
+  socket_clear: 0.005  # the loose hole: 5 mm on every side (the clearance curriculum tightens it)
+  socket_depth: 0.025
+  socket_wall: 0.015
+  socket_x: 0.02
+  socket_y: 0.09
+  socket_pre: 0.04     # first stage: the peg 40 mm above its inserted pose (15 mm above the socket)
+  socket_pre_tol: 0.01
+  w_stage: 3.0
+  obj_x0: 0.02         # the peg starts upright 16 cm from the socket, yaw within +-30 deg
+  obj_y0: -0.07
+  obj_xy: 0.02
+  start_yaw: 30.0
+  kp_len: 0.03
+  tol: 0.005
+  hold_steps: 10
+  reward_kp: goal
+  episode_s: 10.0
+  w_far: 2.0

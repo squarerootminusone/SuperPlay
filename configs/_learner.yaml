@@ -1,0 +1,53 @@
+# What the two BPTT learners share (_learner_nm.yaml, bptt.yaml).
+techniques: []
+
+learner:
+  # Speed with the exact hand shapes on a GH200 (132 SMs): up to 1,056 worlds the engine keeps shared memory on each SM only for the
+  # worlds it gets (8 at 1,024, before 16) and leaves the rest as L1 cache, through which the shapes' distance grids are read: 0.11 to
+  # 0.15 ms less a control step. Above 1,056 the driver splits the memory. NablaEngine docs/configuration.md, DK_PDL.
+  num_envs: 1024
+  gamma: 0.99
+  window:
+    restart_value: false
+  targets:
+    enabled: true
+    steps: 8
+    windows: 1
+    step_floor: 0.3
+    lr: 0.0006
+    clip: 3.0
+    action_bound: 1.0
+  critic:
+    lam: 0.95
+    epochs: 5
+    minibatches: 4
+    state: pre
+    activation: silu
+    norm_kind: count
+    norm_eps: 1.0e-08
+    norm_source: pre
+    grad_clip: 1.0
+  optim:
+    lr: 0.0002
+    b1: 0.9
+    b2: 0.95
+    global_clip: 0.0
+    elem_clip: 0.0
+  schedule:
+    decay_steps: 4000
+    decay_to: 0.1
+  ema:
+    decay: 0.999
+    warmup: true
+  actor:
+    activation: silu
+    input_norm: true
+
+sampler:
+  env_reset_every: 16
+
+run:
+  log_every: 10
+
+eval:
+  protocol: configs/eval_engine.yaml  # relative to the code directory, where jobs run

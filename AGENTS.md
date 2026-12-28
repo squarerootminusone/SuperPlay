@@ -14,7 +14,7 @@ Do **NOT** commit clutter, one-off artifacts, or generated files to this repo:
 - **Use descriptive `snake_case` filenames**:
   - `tools/`: `<verb>_<subject>.py` (`build_*`, `check_*`, `render_*`, `export_*`, `eval_*`, `warmstart_*`, `distill_*`, `stop_*`, `sample_*`) — no squashed run-on names.
   - `handplay/`: focused `snake_case` modules (`env.py`, `hand_task.py`, `event_split.py`, `ball_play.py`, `so3.py`, `task.py`, `config.py`, `eval.py`, `scene.py`, `scene_objects.py`, `sharpa.py`, `g1.py`, `g1_play.py`, `g1_throw.py`, `g1_goals.py`, `bimanual.py`, `geom.py`, `p2p_objects.py`, `two_hand_objects.py`).
-- **Reuse TOML `base = "..."` inheritance** in `configs/` (`_learner_nm.toml`, `_throw_base.toml`, `_g1_throw.toml`, `_p2p_throw.toml`) instead of copy-pasting learner/task blocks.
+- **Configs are YAML; reuse `base: ...` inheritance** in `configs/` (`_learner.yaml`, `_learner_nm.yaml`, `_p2p_arm.yaml`, `_throw_base.yaml`, `_g1_throw.yaml`, `_p2p_throw.yaml`) instead of copy-pasting learner/task blocks.
 - **Keep `tools/` limited to reusable workflow tools**: shared helpers (`_common.py`), training/eval/render/export CLIs, bank/asset builders, and core parity/smoke checks.
 - **Reuse shared helpers instead of handrolling**:
   - SO(3) / quaternions / XML `<option>` patching / hand-object pair masks / body subtrees → `handplay/geom.py` (`scipy.spatial.transform.Rotation`, `xml.etree.ElementTree`) and `handplay/so3.py` (JAX).

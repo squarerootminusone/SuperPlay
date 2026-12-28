@@ -1,6 +1,6 @@
 """Engine checks of two-hand play on the G1 (task.robot=g1), on one GPU:
 
-  DK_FP64=1 python tools/check_g1_parity.py configs/g1_play.toml OUT.json --reach ../out/reach_main.npz [--set ...]
+  DK_FP64=1 python tools/check_g1_parity.py configs/g1_play.yaml OUT.json --reach ../out/reach_main.npz [--set ...]
             [--per_kind 2] [--grad 8]
 
 One JSON line per check on stdout, all of them in OUT.json:

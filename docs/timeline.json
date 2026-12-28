@@ -7,6 +7,7 @@
   "code_exts": [
     ".py",
     ".toml",
+    ".yaml",
     ".js",
     ".sh",
     ".bash",
@@ -437,7 +438,7 @@
   "dir_descs": {
     "": "SuperPlay repository root (BPTT dexterous play, G1 two-hand manipulation, throw/catch/juggle, and checks).",
     "handplay": "Core simulation, reward, scene composition, evaluators, config, and robot specs (Shadow, Sharpa, iiwa 14, Unitree G1).",
-    "configs": "TOML training configs (base inheritance via _learner_nm / _throw_base) and evaluation protocols.",
+    "configs": "YAML training configs (base inheritance via _learner_nm / _throw_base) and evaluation protocols.",
     "tools": "Reusable builders (build_*), parity/smoke checks (check_*), renderers (render_*), PhysicalAnalysis exporters (export_*), and training helpers.",
     "bptt": "Historical package wrapper directory (flattened to repo root).",
     "bptt/handplay": "Core simulation, reward, scene composition, evaluators, and robot specs (later moved to handplay/).",

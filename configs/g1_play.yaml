@@ -1,0 +1,68 @@
+# Two-hand play on the G1 (task.robot=g1, handplay/g1_play.py): clean, zero-hack, general bimanual setup on the
+# Unitree G1's upper body with two Sharpa hands (exact human-neutral mount_roll = -pi/2, hand_pad = 0 FORBIDDEN).
+# Zero per-kind reward terms, zero goal_zone/ho_reach labels, zero rest_z start branching, zero object_kind class obs.
+base: p2p_tools_clean.yaml
+
+task:
+  robot: g1
+  g1_mount_roll: -1.5707963267948966  # SET IN STONE: exact human neutral (-pi/2 rad; palms inward, thumbs up at wr=0)
+  g1_bank: g1_bank_v11_human.npz
+  g1_table_half_y: 0.62               # wide table enabling physically uncheatable |y| >= 44 cm handovers
+  g1_torso_col: true                  # prevents arms clipping through chest
+  g1_rim: 0.0                         # no rim round the table
+  arm: ""                             # G1's own arms (kp x 5) and torque limits; d_arm & arm_ff still inherited from base
+  arm_table: false
+  arm_damping_ratio: 0.0
+  reset_clear: 0.0
+  goal_reach: 0.0
+  goal_clear: false
+
+  # General, literature-grounded reward & obs (no per-kind / zone / rest_z hacks):
+  # - Diedrichsen (2007) OFC: continuous shoulder-distance biomechanical reach (unifies pickup, bimanual & handover)
+  # - Johansson & Flanagan: tactile finger servo effort feedback (obs_effort = true)
+  # - Rosenbaum (1990) End-State Comfort: soft arm joint-limit margin (w_jlim = 0.3)
+  # - Position-gated rotation (rot_pos_gate = true) + single heavy-tailed rational kernel
+  reach_to: inset
+  reach_inset: 0.015
+  g1_reach_mode: biomech
+  g1_reach_temp: 0.10
+  w_reach: 1.2
+  reach_hold: 0.1
+  rew_kernel: rational
+  lift_low: true
+  goal_lift_gate: true
+  goal_gate_h: 0.04
+  w_goal: 3.0
+  w_rot: 0.8
+  rot_scale: 25.0
+  rot_pos_gate: true
+  w_jlim: 0.3
+  jlim_margin: 0.15
+  w_grip: 1.0
+  grip_ramp: "6,20"
+  cur_mode: episode
+  p2p_tol0: 0.02
+  p2p_tol1: 0.02
+  p2p_rot_tol: 15.0
+  g1_home_pose: ""                    # uniform palm_down across all objects
+  g1_home_z: "auto:0.11,0.30"         # height-matched start avoiding hand-object overlap on balls & boxes
+  g1_eval_z: 0.30
+  g1_obs_kind: false                  # pure geometric obs (no discrete object class ID)
+  obs_effort: true
+  obs_mass: false
+
+learner:
+  window:
+    horizon: 64
+    remat: true
+  targets:
+    steps: 16
+  critic:
+    loss: twohot
+    minibatches: 8
+  schedule:
+    decay_steps: 16000
+    decay_to: 0.15
+
+eval:
+  protocol: configs/eval_p2pchain_2cm_15deg.yaml

@@ -1,0 +1,23 @@
+# Two-handed Unitree G1 + dual Sharpa ball catching (64 dofs, 60 fused bodies, NablaEngine m28, DK_SPEC_PRED=0).
+# Ball drops into the front two-hand workspace; either hand (or both) catches and cushions without table drop.
+base: _g1_throw.yaml
+
+task:
+  g1_torso_col: false
+  goals: catch
+  cup_x: 0.04
+  catch_z_lo: 0.25
+  catch_z_hi: 0.55
+  catch_vz_lo: -2.0
+  catch_vz_hi: -0.4
+  catch_vxy: 0.30
+  hold_steps: 15
+  w_catch: 15.0
+  w_grip: 0.08
+  episode_s: 2.0
+
+learner:
+  window:
+    max_episode_steps: 100
+  collector:
+    replay_steps: 400
