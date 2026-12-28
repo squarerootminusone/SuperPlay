@@ -162,7 +162,7 @@ if __name__ == "__main__":
     order = sorted(jobs, key=lambda j: -len(SRC[f"{j[1]}/F"]))
     with Pool(a.jobs or os.cpu_count(), load, (a.src,)) as pool:
         for q, k, o in pool.imap_unordered(one, order):
-            t = f"{names[q]}#{k}"
+            t = f"{names[q].replace(chr(32), chr(95))}#{k}"  # (no spaces: the engine reads FILE LINK 1)
             for ab in "ab":
                 for f, v in o.get(ab, {}).items():
                     Z[f"{t}_{ab}/{f}"] = v
