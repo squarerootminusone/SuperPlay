@@ -23,7 +23,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from . import bimanual, g1, geom, scene, sharpa, two_hand_objects as tho
+from . import bimanual, g1, geom, real_tools, scene, sharpa, two_hand_objects as tho
 from .env import F32, HandPlay, KP_P2P, mv, norm, quat_mat
 
 DATA = Path(__file__).resolve().parent / "data"
@@ -103,11 +103,16 @@ class G1Play(HandPlay):
         # the bank on the device in float16 (positions to 0.25 mm, rotations to 0.06 deg): half the program's constants
         self.goal_bank = {k: z[k][keep].astype(np.float16) for k in ("start_pos", "start_quat", "pos", "quat")}
         self.goal_bank["zone"] = z["zone"][keep].astype(np.int8)
+        if cfg.g1_tools == "real":
+            P, self.goal_bank = real_tools.swap(P, self.goal_bank)
+            self.pool = P
         hand = geom.count_handovers(z["start_zone"][keep], z["zone"][keep])
         self.hand_cum = np.concatenate([np.zeros(hand.shape[:2] + (1,), int), np.cumsum(hand, -1)], -1)
         self.bank_info = dict(file=cfg.g1_bank, objects=int(len(keep)), chains=int(z["pos"].shape[1]),
                               n_eval=self.n_eval, goals=int(z["pos"].shape[2]))
         self.p2p_b = dict(scene.p2p_bounds(P), capsule=cfg.obj_capsule)
+        if cfg.g1_tools == "real":
+            self.p2p_b = real_tools.bounds(P, self.p2p_b)
         self.p2p_g = scene.p2p_geoms(self.p2p_b)
         self.xml = self._build()
 
@@ -158,6 +163,8 @@ class G1Play(HandPlay):
         if c.obj_condim != 3:
             xml = scene.set_obj_condim(xml, c.obj_condim, c.obj_torsion, c.obj_rolling)
         xml = sharpa.with_surfaces(xml, h, c.hand_shapes)
+        if c.g1_tools == "real":
+            xml = real_tools.with_surfaces(xml)
         return geom.patch_option(xml, c.ccd_tol, c.ccd_iters, c.impratio)
 
     def visual_xml(self, g1_meshes=True):

@@ -91,7 +91,7 @@ class HandPlay(ContactsMixin, GoalsMixin, RewardsMixin, BallPlayMixin, Spec):
         if self.pool is not None:
             b = self.p2p_b
             mx = {"obj_handle": b["box"], "obj_hcyl": (b["cyl"] or (0, 0)) + (0.0,), "obj_head": b["head"]}
-            pm = {"obj_handle": 0.0, "obj_hcyl": 0.0, "obj_head": b["head_x"]}
+            pm = b.get("pos_max") or {"obj_handle": 0.0, "obj_hcyl": 0.0, "obj_head": b["head_x"]}
             push = self.cfg.push_force > 0 or self.cfg.push_torque > 0
             assert not (self.cfg.push_decay > 0 and (self.cfg.push_force > 5 or self.cfg.push_torque > 0.5)), \
                 "task.push_decay > 0 with a one-step push's size (Play2Perfect's 16.7 N/kg, 1.67 N m/kg): set task.push_decay=0"

@@ -13,6 +13,8 @@ class G1Config:
                        "a file in handplay/data", bitwise=True)
     g1_kinds: str = opt("ball,bigbox,tool", "robot=g1: the object kinds in play (two_hand_objects.KINDS; the bank's "
                         "objects of other kinds are left out)", bitwise=True)
+    g1_tools: str = opt("p2p", "robot=g1: the tools' shapes: Play2Perfect's boxes and cylinders, or real (twelve scanned "
+                        "tools as exact smooth surfaces, handplay.real_tools; with g1_kinds=tool)", choices=("p2p", "real"), bitwise=True)
     g1_hands: str = opt("both", "robot=g1: both hands, or left: the right arm parked behind the table's near edge with "
                         "its hand still (its actions do nothing)", choices=("both", "left"), bitwise=True)
     g1_rim: float = opt(0.02, "robot=g1: height (m) of the 1 cm rim round the table, 0 for none (rounds 1 and 2: "
