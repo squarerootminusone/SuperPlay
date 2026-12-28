@@ -53,10 +53,12 @@ base = "_learner_nm.toml"
 # of training, 20 recorded episodes, 3 seeds): frames with self-overlap above 0.5 mm 50% -> 0.0% (deepest 1.1-1.9 mm),
 # the hand's mesh more than 0.5 mm into the object or table 49% -> 0.16-0.17% (mean 0.0025 mm), goals 17.5-21.6,
 # updates 0.163 -> 0.19 s; the engine matches MuJoCo C in float64 (one step, p99 7e-15 m).
+# Since 28 Dec (Paul): every link of the hand is its own mesh as one smooth surface (task.hand_shapes=exact, NablaEngine docs/api.md);
+# contacts of the hand with itself use one shape per link (task.hand_proxy). The numbers above are with the enclosing shapes.
 [task]
 family = "handplay"
 self_pairs = "env"
-hand_shapes = "enclose"
+hand_shapes = "exact"
 reset_clear = 0.002
 env = "cube"
 squash = "clip"
