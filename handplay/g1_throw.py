@@ -10,7 +10,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from . import bimanual, g1, geom, scene
+from . import bimanual, g1, geom, scene, sharpa
 from .env import F32, HandPlay, KP, mv, norm
 from .g1_play import layout
 
@@ -132,6 +132,7 @@ class G1Throw(HandPlay):
                    + scene.obj_contact(solimp) + ' rgba="0.85 0.94 0.18 1"/></body>')
         xml = g1.build(obj_xml, hand, mu=mu, cross="tips", rim=0.0, arm_kp=bimanual.ARM_KP,
                        mount_roll=c.g1_mount_roll, torso_col=c.g1_torso_col)
+        xml = sharpa.with_surfaces(xml, "sharpa", c.hand_shapes)
         if c.goals == "wall":
             xml = scene.add_wall(xml, c.wall_x, c.wall_e, c.wall_tc, mu=0.6, arm_table=False)
         return geom.patch_option(xml, c.ccd_tol, c.ccd_iters, c.impratio)

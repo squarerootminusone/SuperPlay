@@ -240,6 +240,8 @@ class MujocoEvaluator:
         import mujoco
         env, tk, n = self.env, self.env.task, self.n
         m = tk.original
+        assert not any((m.text(i).name or "").startswith("nablaengine_surface_") for i in range(m.ntext)), \
+            "MuJoCo has no smooth surfaces (task.hand_shapes=exact) and would use the boxes around them: evaluate in the engine"
         c = tk.spec.consts(tk)
         ob, tips = c["L"]["obj_body"], c["L"]["tip_bodies"]
         from . import geom

@@ -81,9 +81,17 @@ class ContactsMixin:
                 # (<body>_x: the shape for contacts with the robot itself, task.hand_proxy; it never touches the object)
                 gs = [g for g in range(m.ngeom) if m.geom_bodyid[g] == tb and m.geom_contype[g] + m.geom_conaffinity[g] > 0
                       and not m.geom(g).name.endswith("_x")]
+                n0 = len(body)
+                # hand_shapes=exact: a surface's geom is the box around it, so the reach keeps to the tight2c level's capsules
+                if any(mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_TEXT, "nablaengine_surface_" + m.geom(g).name) >= 0 for g in gs):
+                    from handplay import sharpa
+                    for ends, r in sharpa.tip_capsules(self.cfg.hand, m.body(tb).name):
+                        offs.append(ends); rads.append(r); body.append(tb)
+                    own.append(list(range(n0, len(body))))
+                    continue
                 assert gs and all(m.geom_type[g] == mujoco.mjtGeom.mjGEOM_CAPSULE for g in gs), (
                     f"task.reach_to=surface/inset needs capsules on the fingertip {m.body(tb).name} (task.hand_shapes=tight2c)")
-                own.append(list(range(len(body), len(body) + len(gs))))
+                own.append(list(range(n0, n0 + len(gs))))
                 for g in gs:
                     Rg = np.zeros(9); mujoco.mju_quat2Mat(Rg, m.geom_quat[g])
                     ax = Rg.reshape(3, 3)[:, 2] * m.geom_size[g, 1]

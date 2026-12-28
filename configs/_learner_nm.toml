@@ -3,6 +3,9 @@
 techniques = []
 
 [learner]
+# Speed with the exact hand shapes on a GH200 (132 SMs): up to 1,056 worlds the engine keeps shared memory on each SM only for the
+# worlds it gets (8 at 1,024, before 16) and leaves the rest as L1 cache, through which the shapes' distance grids are read: 0.11 to
+# 0.15 ms less a control step. Above 1,056 the driver splits the memory. NablaEngine docs/configuration.md, DK_PDL.
 num_envs = 1024
 gamma = 0.99
 

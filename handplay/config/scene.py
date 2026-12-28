@@ -64,8 +64,9 @@ class SceneConfig:
                            "link's collision mesh (tools/build_sharpa_assets.py; the visual mesh sticks out by up to 4 mm). enclose: "
                            "shapes that enclose each link's visual mesh (<body>_e in sharpa_left_hand.xml). tight1/2/2c/3: 1 shape per "
                            "link / about 32 per hand / 32 with boxes in the palm only / 56, fitted to the surface that can "
-                           "be touched (<hand>_shapes.json, tools/hand_shapes)",
-                           choices=("fit", "enclose", "tight1", "tight2", "tight2c", "tight3"), bitwise=True)
+                           "be touched (<hand>_shapes.json, tools/hand_shapes). exact: the mesh itself, one smooth distance-grid "
+                           "surface per link (needs NablaEngine 1.0.5+m38; MuJoCo has no such shape)",
+                           choices=("fit", "enclose", "tight1", "tight2", "tight2c", "tight3", "exact"), bitwise=True)
     hand_proxy: bool = opt(True, "hand_shapes=tight2/2c/3: contacts between the hand's own links, with the other hand and with "
                            "the torso use one shape per link (tight1's); off: every fitted shape, whose pairs grow with the "
                            "square of the shapes per link", bitwise=True)

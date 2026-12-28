@@ -23,7 +23,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from . import bimanual, g1, geom, scene, two_hand_objects as tho
+from . import bimanual, g1, geom, scene, sharpa, two_hand_objects as tho
 from .env import F32, HandPlay, KP_P2P, mv, norm, quat_mat
 
 DATA = Path(__file__).resolve().parent / "data"
@@ -157,6 +157,7 @@ class G1Play(HandPlay):
                        mount_roll=c.g1_mount_roll, torso_col=c.g1_torso_col, hand=h)
         if c.obj_condim != 3:
             xml = scene.set_obj_condim(xml, c.obj_condim, c.obj_torsion, c.obj_rolling)
+        xml = sharpa.with_surfaces(xml, h, c.hand_shapes)
         return geom.patch_option(xml, c.ccd_tol, c.ccd_iters, c.impratio)
 
     def visual_xml(self, g1_meshes=True):

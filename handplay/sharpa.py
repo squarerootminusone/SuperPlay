@@ -103,13 +103,55 @@ def sharpa_self_pairs(mode, hand="sharpa"):
     return out
 
 
-TIGHT = ("tight1", "tight2", "tight2c", "tight3")     # hand_shapes read from <hand>_shapes.json (tools/hand_shapes)
+TIGHT = ("tight1", "tight2", "tight2c", "tight3", "exact")     # hand_shapes read from <hand>_shapes.json (tools/hand_shapes)
 
 
 def tight_shapes(hand):
     """<hand>_shapes.json: levels {name: {body: [primitives]}} fitted to the links' touchable surface, and the body pairs
     of the self-contacts (more than 1 mm apart in the open hand and at pose0 with the tight1 shapes)."""
     return json.loads((ASSETS_DIR / f"{hand}_shapes.json").read_text())
+
+
+def add_surfaces(root, hand, level):
+    """The files of a level's smooth surfaces (shapes with a "surface" entry: a link in <hand>_surfaces<grid>.npz) as the custom texts
+    NablaEngine reads (nablaengine.contact.shapes.surface); the right hand takes the left one's mirror image."""
+    names = {g.get("name") for g in root.iter("geom")}
+    for body, ps in tight_shapes(hand)["levels"][level].items():
+        for i, p in enumerate(ps):
+            left = f"{body}_t{i}"
+            for n, f in ((left, 1), ("right_" + left.removeprefix("left_"), -1)) if "surface" in p else ():
+                if n in names:
+                    cu = root.find("custom")
+                    cu = ET.SubElement(root, "custom") if cu is None else cu
+                    ET.SubElement(cu, "text", name=f"nablaengine_surface_{n}", data=f"{ASSETS_DIR / f'{hand}_surfaces{p.get("grid", "")}.npz'} {p['surface']} {f}")
+
+
+def tip_capsules(hand, body):
+    """[(both ends and the middle of the axis (3, 3), radius)] of a link's capsules of level tight2c in its frame, mirrored in y
+    on the right hand (as add_surfaces)."""
+    import mujoco
+    import numpy as np
+    out, f = [], np.array([1, -1 if body.startswith("right_") else 1, 1])
+    for p in tight_shapes(hand)["levels"]["tight2c"]["left_" + body.removeprefix("left_").removeprefix("right_")]:
+        assert p["type"] == "capsule", f"{body}: {p['type']}"
+        R = np.zeros(9)
+        mujoco.mju_quat2Mat(R, np.array(p["quat"], float))
+        ax = R.reshape(3, 3)[:, 2] * p["size"][1]
+        out.append((np.stack([np.array(p["pos"]) + k * ax for k in (-1, 0, 1)]) * f, p["size"][0]))
+    return out
+
+
+def with_surfaces(xml, hand, level):
+    """add_surfaces on MJCF text (unchanged where the level has none)."""
+    if level not in TIGHT or not any("surface" in p for ps in tight_shapes(hand)["levels"][level].values() for p in ps):
+        return xml
+    import importlib.util
+    assert importlib.util.find_spec("nablaengine.contact.shapes.surface"), (
+        f"task.hand_shapes={level} needs NablaEngine 1.0.5+m38: this one would collide the boxes around the surfaces instead "
+        "(task.hand_shapes=tight2c works with every engine)")
+    root = ET.fromstring(xml)
+    add_surfaces(root, hand, level)
+    return ET.tostring(root, encoding="unicode")
 
 
 def _add_tight(hand, s):
@@ -258,4 +300,5 @@ def _compose_sharpa(s):
         ET.SubElement(b, "joint", name=f"pad{k}", type="slide", axis="0 0 1", damping="1", armature="0.01")
         ET.SubElement(b, "inertial", pos="0 0 0", mass="0.01", diaginertia="1e-5 1e-5 1e-5")
     from .scene import _finish
-    return _finish(root, wb, hand, (meta["mount_pos"], meta["mount_quat"]), meta["floating_quat"], s)
+    xml = _finish(root, wb, hand, (meta["mount_pos"], meta["mount_quat"]), meta["floating_quat"], s)
+    return with_surfaces(xml, s.hand, s.hand_shapes)
