@@ -632,8 +632,8 @@ def install_value_grad(w):
         return
 
     def make_window(env, cfg, gamma, actor_fns, critic_apply, *args, **kw):
-        def scaled(critic, x):
-            v = critic_apply(critic, x)
+        def scaled(critic, x, *a):  # (a: the row's group, with learner.critic.multi_head)
+            v = critic_apply(critic, x, *a)
             return w * v + (1.0 - w) * jax.lax.stop_gradient(v)
         print(f"handplay: critic gradient in the actor's window scaled by {w}", flush=True)
         return orig(env, cfg, gamma, actor_fns, scaled, *args, **kw)
