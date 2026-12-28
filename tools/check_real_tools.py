@@ -11,8 +11,9 @@ Each of the 12 scanned tools of DexToolBench lies on the table, and in each hand
 3. (double precision) The gradient of one control step against central differences of the engine's own forward, where the step has a
    slope: the same one to both sides.
 4. The gradient is finite in every world.
-Exits with 1 where a limit (LIMITS) does not hold. 28 Dec 2026, four hands, both precisions: missed at most 0.3%; 95 of 100 depths
-within 0.08 mm and directions within 0.6 deg; tools lying still at most 0.17 mm deep in the table; 91 to 94% of the gradients within 10%."""
+Exits with 1 where a limit (LIMITS) does not hold. 28 Dec 2026 (NablaEngine m42), four hands, both precisions: missed at most
+0.21%; 95 of 100 depths within 0.07 mm; tools lying still at most 0.19 mm deep in the table; at least 99.5% of the gradients
+within 10%, at least 99.5% within 1%."""
 import argparse
 import json
 import os
@@ -34,7 +35,7 @@ DEEP = 1e-4                        # contacts less deep than this may be missing
 LIMITS = dict(missed=0.01,          # share of the touching pairs without a contact
               depth_mm=0.15, angle_deg=2.0,          # 95 of 100 contacts (the angle: ordinary skin)
               table_mm=0.3, hand_end_mm=5.0,         # a tool lying still in the table; 99 of 100 contacts in a hand at the end (soft contacts, strong servos)
-              grad=0.85)            # at least this share of the gradients within 10%
+              grad=0.98)            # at least this share of the gradients within 10%
 
 
 def spline(z, link, x, want_grad=False):
