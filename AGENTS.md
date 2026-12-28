@@ -8,6 +8,14 @@ Do **NOT** commit clutter, one-off artifacts, or generated files to this repo:
 - **No cluster files**: environment scripts, Slurm launchers and sweep manifests (`env*.sh`, `run_arms.sh`, `*.sbatch`, `arms_*.txt`) stay local or on cluster scratch (`$SCRATCH`).
 - **No raw benchmark/eval outputs, job logs, or unreferenced binary dumps** (`results/`, `*.out`, `*.jsonl`, `*.json` timing dumps, one-off `.npz` / `.pth` / video files, or completed throwaway studies). Only keep small assets actively loaded at runtime under `handplay/assets/`.
 - **No duplicated `tools/build_codebase_timeline.py`**: configure milestones and subsystems in `docs/timeline.json`. GitHub Actions (`.github/workflows/codebase-timeline.yml`) pulls the shared builder from `squarerootminusone/squarerootminusone.github.io` and updates `codebase_timeline.html` at the repo root.
+- **Performance & settings documentation**: before work on speed or physics presets, read `PERFORMANCE.md` (E2E/physics/runtime presets; supersedes `NABLA_SETTINGS.md` and `notes/perf_handoff_20261217.md`), `NablaEngine/PERFORMANCE.md` (engine CUDA/FFI), and `NablaPO/PERFORMANCE.md` (JAX/XLA/learner). Keep durable perf knowledge in git (`PERFORMANCE.md`) rather than harness-private memory (e.g. `~/.claude/.../memory/`).
+
+## Worktrees & Branch Lifecycle
+
+- Keep the primary checkout (`play2perfect-repro`) clean on `main` (synced with `origin/main`). Run parallel agent threads in isolated worktrees under `../_wt/SuperPlay/<task>` rather than flat beside primary repos, and avoid long-lived out-of-tree copies.
+- Close the loop at the end of a thread:
+  - Merged to `main` → `git worktree remove` + delete the local branch immediately.
+  - Paused / abandoned → `git push origin <branch>` (so nothing is lost), then `git worktree remove` so disk holds only live threads.
 
 ## Code Conventions
 

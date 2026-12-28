@@ -1,3 +1,11 @@
+> [!WARNING]
+> **SUPERSEDED (28 Dec 2026):** Historical `m13`/`m17` profiling snapshot from 17–18 Dec 2026 (references removed flags like `DK_CONTACT_ROLL`, `DK_CY_POOL`, `DK_IW_HOIST`, and deleted `bptt/clariden/` paths).
+>
+> Use the canonical living docs instead:
+> - **Engine CUDA / FFI / profiler:** `NablaEngine/PERFORMANCE.md`
+> - **JAX / XLA / learner:** `NablaPO/PERFORMANCE.md`
+> - **SuperPlay E2E baselines & physics presets:** [`../PERFORMANCE.md`](../PERFORMANCE.md)
+
 # Handoff: NablaEngine speed on the Play2Perfect setup (17 Dec 2026)
 
 This note is for a thread that picks up the speed work on our Play2Perfect (P2P) port. It covers the setup, the engine,

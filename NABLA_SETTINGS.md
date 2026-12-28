@@ -1,3 +1,11 @@
+> [!WARNING]
+> **SUPERSEDED (28 Dec 2026):** Do not copy Section 2's legacy `m28` `DK_*` environment block — those knobs (`DK_CONTACT_ROLL=1`, `DK_CCD_DOUBLE=1`, `DK_CY_POOL=1`, etc.) were removed as permanent defaults in `m31+`, and setting `DK_CONTACT_ROLL=1` raises `ValueError` in `nablaengine.config.frozen()`.
+>
+> Use the canonical living docs instead:
+> - **SuperPlay physics presets & E2E baselines:** [`PERFORMANCE.md`](PERFORMANCE.md)
+> - **Engine CUDA / FFI / `DK_*`:** `NablaEngine/PERFORMANCE.md`
+> - **JAX / XLA / learner:** `NablaPO/PERFORMANCE.md`
+
 # NablaEngine & Play2Perfect — Global Physics & Training Settings Guide
 
 Practical presets and rules of thumb across all `NablaEngine` (`m28+`) and `play2perfect-*` tasks. Every recommendation below is backed by Clariden GH200 measurements (`kinkfix*`, `softonset3`, `contact-gradient-memo`, and `throw-base` job `4258301`).
