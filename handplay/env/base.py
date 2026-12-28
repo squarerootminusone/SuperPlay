@@ -87,7 +87,7 @@ class HandPlay(ContactsMixin, GoalsMixin, RewardsMixin, BallPlayMixin, Spec):
 
     def params(self):
         """The engine's per-world parameters of a build with several box sizes, else None."""
-        from nablaengine.params import PhysicsParams
+        from nablaengine.engine.per_world.params import PhysicsParams
         if self.pool is not None:
             b = self.p2p_b
             mx = {"obj_handle": b["box"], "obj_hcyl": (b["cyl"] or (0, 0)) + (0.0,), "obj_head": b["head"]}
