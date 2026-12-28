@@ -41,8 +41,7 @@ Benchmarked on [Play2Perfect](https://arxiv.org/abs/2606.26428) with a 6.67 ms p
 - `handplay/`: core simulation, tasks, scenes, evaluators, configs, and robot specs (Shadow, Sharpa, iiwa 14, Unitree G1).
 - `configs/`: TOML training configs (with `base` inheritance) and evaluation protocols.
 - `tools/`: reusable builders (`build_*`), parity/smoke checks (`check_*`), renderers (`render_*`), PhysicalAnalysis exporters (`export_*`), and training helpers.
-- `clariden/`: active Clariden cluster environment & Slurm launcher templates (including `run_arms.sh`).
-- `codebase_timeline.html`, `docs/timeline.json`, `notes/`, `figures/`.
+- `codebase_timeline.html`, `docs/timeline.json`, `notes/`.
 
 ## Contributing / Agent Hygiene
 
