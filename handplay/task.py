@@ -78,8 +78,27 @@ class HandEnv(BenchEnv):
     # ---- task.memory: the actor's LSTM state travels with the environment's state (aux["mem"], zero at an episode's
     # start), so windows, replay and evaluators carry it like any other state; the policy's action is [command, new
     # memory] and the simulator sees the command only
+    def tables(self):
+        t = {}
+        if self.cfg.robot == "g1" and self.cfg.g1_adapt_sample and self.row_groups > 1:
+            N = len(self.task.spec.pool["rest_z"])
+            t["task/oid_probs"] = jnp.full((N,), 1.0 / N, jnp.float32)
+        return t
+
+    def bind(self, tables):
+        e = super().bind(tables)
+        e._oid_probs = tables.get("task/oid_probs")
+        return e
+
     def batch_reset(self, key, n):
-        s = super().batch_reset(key, n)
+        p = getattr(self, "_oid_probs", None)
+        if p is not None:
+            self.task.spec._oid_probs_live = p
+        try:
+            s = super().batch_reset(key, n)
+        finally:
+            if p is not None:
+                self.task.spec._oid_probs_live = None
         if self.late:
             s = self._late_reset(s)
         if self.cfg.act_hist:
@@ -557,6 +576,51 @@ class HandplayTask(BenchTask):
     termination_terms = (Term("terminated", help="the cube left the workspace"),)
     dr_terms = ()
     _task = None
+
+    @property
+    def needs_group(self):
+        return bool(self.cfg.robot == "g1" and self.cfg.g1_adapt_sample)
+
+    def on_update(self, k, tables, outs):
+        if not (self.cfg.robot == "g1" and self.cfg.g1_adapt_sample and "task/oid_probs" in tables):
+            return {}, {}
+        if outs is None or k % 16 != 0:
+            return {}, {}
+        assert "group" in outs and "terms" in outs and "gema" in outs["terms"], (
+            "task.g1_adapt_sample requires task.log_terms=true (or log_cur=true) and group tracking")
+        tk = self.make_task()
+        mr = float(tk.max_reward or 1.0)
+        gema_w = np.asarray(outs["terms"]["gema"][-1], np.float32) / mr
+        grp_w = np.asarray(outs["group"][-1], np.int32)
+        pool_kind = np.asarray(tk.spec.pool["kind"], np.int32)
+        present = [int(g) for g in np.unique(pool_kind)]
+        if len(present) <= 1:
+            return {}, {}
+        floor = float(self.cfg.g1_adapt_floor)
+        g_sat = float(self.cfg.g1_adapt_sat)
+        g_scores, w_g = {}, {}
+        for g in present:
+            m = (grp_w == g) & (gema_w >= 0.0)
+            sc = float(np.mean(gema_w[m])) if np.any(m) else 0.0
+            g_scores[g] = sc
+            if g_sat < 0.0:
+                # Scale-free inverse-progress priority: w_g = 1 / (sc + |g_sat|), zero saturation cliff or floor needed
+                w_g[g] = 1.0 / (max(sc, 0.0) + abs(g_sat))
+            else:
+                h = 1.0 - min(max(sc / g_sat, 0.0), 1.0)
+                w_g[g] = floor + (1.0 - floor) * (h * h)
+        w_tot = sum(w_g.values())
+        p_group = {g: w / w_tot for g, w in w_g.items()}
+        p_oid = np.zeros(len(pool_kind), np.float32)
+        for g, pg in p_group.items():
+            mask = (pool_kind == g)
+            p_oid[mask] = pg / float(np.sum(mask))
+        p_oid /= float(p_oid.sum())
+        rec = {
+            "adapt_p": {str(g): round(float(p_group[g]), 4) for g in present},
+            "adapt_gema": {str(g): round(float(g_scores[g]), 2) for g in present},
+        }
+        return {"task/oid_probs": jnp.asarray(p_oid, jnp.float32)}, rec
 
     def _make_spec(self, c):
         return spec_class(c)(c)
