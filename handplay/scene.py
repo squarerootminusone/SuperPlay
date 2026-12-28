@@ -115,12 +115,12 @@ REAL_ARM_EFFORT = (320.0, 320.0, 176.0, 176.0, 110.0, 40.0, 40.0)   # the iiwa 1
 P2P_TABLE = (0.2, 0.2375, 0.15)
 
 
-def arm_inertia(xml, hand_z, seed=None):
+def arm_inertia(xml, hand_z, seed=None, hand=None):
     """The arm's block (7, 7) of the mass matrix at the start pose (palm down, hand_z above the table centre), and
-    that pose's joint angles (seed: arm_home's)."""
+    that pose's joint angles (seed: arm_home's, hand: layout's)."""
     import mujoco
     m = mujoco.MjModel.from_xml_string(xml)
-    L = layout(m)
+    L = layout(m, hand)
     q0 = pose0(m, L)
     q, ep, er = arm_home(m, L, q0, np.array([0.0, 0.0, hand_z]), palm_down(), seed)
     assert ep < 2e-3 and er < 2e-2, (ep, er)
@@ -406,9 +406,10 @@ def _actuators(root, s):
     return ET.tostring(root, encoding="unicode")
 
 
-def layout(m):
+def layout(m, hand=None):
     """Index tables of the compiled scene (a mujoco.MjModel): joints, actuators, bodies, and for each actuator the
-    joints its servo reads (the J0 servos read a tendon, the sum of two joints)."""
+    joints its servo reads (the J0 servos read a tendon, the sum of two joints). hand: which of HANDS; not given: the Shadow
+    or the Sharpa W01, by their body names (the W02's are the W01's)."""
     import mujoco
     jid = lambda n: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n)
     bid = lambda n: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, n)
@@ -418,16 +419,18 @@ def layout(m):
     pad = {j for j in range(m.njnt) if (mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_JOINT, j) or "").startswith("pad")}
     hand_q = np.array([m.jnt_qposadr[j] for j in range(m.njnt) if j != oj and j not in pad], np.int32)
     hand_v = np.array([m.jnt_dofadr[j] for j in range(m.njnt) if j != oj and j not in pad], np.int32)
-    sharpa = bid("left_index_DP") >= 0                 # which hand: the tips and their pad offsets
-    tips = json.loads(SHARPA_META.read_text())["tips"] if sharpa else TIPS
-    tip_offset = json.loads(SHARPA_META.read_text())["tip_offset"] if sharpa else TIP_OFFSET
+    hand = hand or ("sharpa" if bid("left_index_DP") >= 0 else "shadow")
+    meta = dict(tips=TIPS, tip_offset=TIP_OFFSET) if hand == "shadow" else hand_meta(hand)   # the tips and their pad offsets
+    tips, tip_offset = meta["tips"], meta["tip_offset"]
+    per_tip = dict(tip_offsets=np.array(meta["tip_offsets"], np.float32)) if "tip_offsets" in meta else {}
+    assert min(bid(t) for t in tips) >= 0, f"not the {hand} hand's scene"
     arm = jid(ARM_JOINTS[0]) >= 0                      # base_q, base_act: the arm's joints and servos, or the base's
     base_j = ARM_JOINTS if arm else [f"base_{n}" for n, _, _ in BASE]
     base_act = [names.index(n) for n in (ARM_ACTS if arm else [f"base_a{n}" for n, _, _ in BASE])]
     return dict(names=names, read=read, obj_q=int(m.jnt_qposadr[oj]), obj_v=int(m.jnt_dofadr[oj]), hand_q=hand_q,
                 hand_v=hand_v, base_q=np.array([m.jnt_qposadr[jid(n)] for n in base_j], np.int32), arm=arm,
                 base_act=np.array(base_act, np.int32), obj_body=bid("obj"), tip_bodies=[bid(t) for t in tips],
-                tip_offset=np.array(tip_offset, np.float32), hand="sharpa" if sharpa else "shadow",
+                tip_offset=np.array(tip_offset, np.float32), hand=hand, **per_tip,
                 palm_site=mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, "grasp_site"),
                 joint_names=[mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_JOINT, j) for j in range(m.njnt)])
 

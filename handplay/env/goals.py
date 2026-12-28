@@ -40,7 +40,7 @@ class GoalsMixin:
         corners), and per pool object its handle and head as boxes in the object's frame (a lying cylinder or capsule by
         its bounding box)."""
         import mujoco
-        sh = scene.sharpa_enclosing()
+        sh = scene.sharpa_enclosing(self.cfg.hand)
         pts, pb, pr, boxes = [], [], [], []
         for name, s in sh.items():
             b = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, name)

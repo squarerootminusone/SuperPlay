@@ -122,7 +122,7 @@ class HandPlay(ContactsMixin, GoalsMixin, RewardsMixin, BallPlayMixin, Spec):
 
     def hand_roots(self):
         """The hands' root bodies: the finger chains end there (HandTask.finger_servos, hand_force)."""
-        return ("rh_palm",) if self.cfg.hand == "shadow" else ("left_hand_C_MC",)
+        return ("rh_palm",) if self.cfg.hand == "shadow" else (scene.hand_meta(self.cfg.hand)["root"],)
 
     def arm_d(self):
         """task.arm_d as seven numbers, None where empty."""
@@ -135,12 +135,12 @@ class HandPlay(ContactsMixin, GoalsMixin, RewardsMixin, BallPlayMixin, Spec):
 
     def _table(self, xml):
         if self.cfg.mu_rest > 0:
-            assert self.cfg.hand == "sharpa", "task.mu_rest: needs task.hand=sharpa"
-            xml = scene.set_friction(xml, self.cfg.mu_rest, self.cfg.mu_tip)
+            assert self.cfg.hand != "shadow", "task.mu_rest: not with task.hand=shadow"
+            xml = scene.set_friction(xml, self.cfg.mu_rest, self.cfg.mu_tip, hand=self.cfg.hand)
         xml = scene.p2p_table(xml) if self.cfg.table == "p2p" else xml
         if self.cfg.tip_pad:
-            assert self.cfg.hand == "sharpa", "task.tip_pad: needs task.hand=sharpa"
-            xml = scene.set_tip_pad(xml, [float(x) for x in self.cfg.tip_pad.replace(";", ",").split(",")])
+            assert self.cfg.hand != "shadow", "task.tip_pad: not with task.hand=shadow"
+            xml = scene.set_tip_pad(xml, [float(x) for x in self.cfg.tip_pad.replace(";", ",").split(",")], hand=self.cfg.hand)
         if self.cfg.obj_condim != 3:
             xml = scene.set_obj_condim(xml, self.cfg.obj_condim, self.cfg.obj_torsion, self.cfg.obj_rolling)
         if self.cfg.goals == "socket":
@@ -187,7 +187,7 @@ class HandPlay(ContactsMixin, GoalsMixin, RewardsMixin, BallPlayMixin, Spec):
             return xml
         assert self.cfg.arm, "task.arm_servo: needs task.arm"
         if ratio > 0 and self._kd is None:
-            I = scene.arm_inertia(xml, 0.5 * (self.cfg.hand_z_lo + self.cfg.hand_z_hi), self._arm_pose())[0]
+            I = scene.arm_inertia(xml, 0.5 * (self.cfg.hand_z_lo + self.cfg.hand_z_hi), self._arm_pose(), self.cfg.hand)[0]
             self._kd = [round(float(2 * ratio * np.sqrt(k * i)), 4) for k, i in zip(self.arm_set("arm_kp") or scene.P2P_ARM_KP, np.diag(I))]
             n = self.cfg.arm_damping_joints
             assert n <= 7, "task.arm_damping_joints: the arm has 7 joints"
@@ -213,7 +213,7 @@ class HandPlay(ContactsMixin, GoalsMixin, RewardsMixin, BallPlayMixin, Spec):
         import mujoco
         m, cfg = env.original, self.cfg
         assert m.nq == env.nq and m.nv == env.nv and m.nu == env.nu, "the converted model changed the state layout"
-        L = scene.layout(m)
+        L = scene.layout(m, cfg.hand)
         site0, site_mat = scene.rest(m, L)
         lo, hi = np.array(m.actuator_ctrlrange, np.float32).T
         dscale = np.full(m.nu, cfg.d_fing, np.float32)
@@ -291,8 +291,8 @@ class HandPlay(ContactsMixin, GoalsMixin, RewardsMixin, BallPlayMixin, Spec):
         models = None if self.sizes is None else scene.sized_models(m, self.sizes, cfg.mass, cfg.inertia != "fixed")
         clear = None
         if cfg.reset_clear > 0:
-            assert L["arm"] and self.pool is not None and L["hand"] == "sharpa", \
-                "task.reset_clear: the Sharpa on the arm with Play2Perfect's objects"
+            assert L["arm"] and self.pool is not None and L["hand"] != "shadow", \
+                "task.reset_clear: a hand of scene.MULTI_HANDS on the arm with Play2Perfect's objects"
             clear = self._clear_geometry(m)
         self._c = dict(L=L, site0=site0.astype(np.float32), clear=clear, palm_normal=site_mat, lo=lo, hi=hi, dscale=dscale, fabs=fabs, arm_v=arm_v, arm_w=arm_w, fing_v=fing_v,
                        pose0=pose0, qlo=qlo, qhi=qhi, fingers=fingers, kp=kp, tips=tips, rest_z=rest_z,
