@@ -8,7 +8,7 @@ learner:
     act_noise: 0.1
     cot_clip: 3.0
     max_episode_steps: 500
-    remat: false
+    remat: true  # with task.remat_names: only the engine's outputs are kept for the backward (PERFORMANCE.md)
   targets:
     step_rms: 0.03
     batch: 16384

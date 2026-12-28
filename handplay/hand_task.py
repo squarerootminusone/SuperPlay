@@ -19,6 +19,7 @@ class HandTask(EventSplitMixin, EngineTask):
     (Play2Perfect's hand action, upstream isaacsimenvs/tasks/play/utils/action_utils.py)."""
 
     def __init__(self, spec, **kw):
+        self.fk_closed = spec.cfg.robot == "g1"  # (NablaEngine: 2 to 3% per update on the G1, nothing on one arm)
         self.P = spec.params()
         if self.P is None:
             super().__init__(spec, backend="jax", **kw)

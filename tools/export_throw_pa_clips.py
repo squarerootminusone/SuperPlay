@@ -1,7 +1,7 @@
 """Export throw/catch rollout.npz + model_vis.mjb folders into a PhysicalAnalysis clip folder + interactive HTML viewer.
 
 Usage:
-  uv run --with mujoco --with mcap --with zstandard --with /Users/paulmist/Documents/source/physical-analysis \
+  uv run --with mujoco --with mcap --with zstandard --with ../physical-analysis \
     python tools/export_throw_pa_clips.py --out videos/pa_clips
 """
 import argparse
@@ -14,6 +14,7 @@ import numpy as np
 import physical_analysis as pa
 from physical_analysis import sources
 
+ROOT = Path(__file__).resolve().parents[1]      # PhysicalAnalysis is expected next to this repository
 TIGHT = dict(iterations=150, ls_iterations=50, tolerance=1e-10)
 
 
@@ -187,9 +188,9 @@ window._paHandle = PhysicalAnalysis.mount(document.getElementById("clips"), {
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--rollouts", default="/Users/paulmist/Documents/source/play2perfect-throw/videos/rollouts")
-    ap.add_argument("--out", default="/Users/paulmist/Documents/source/play2perfect-throw/videos/pa_viewer")
-    ap.add_argument("--pa-js", default="/Users/paulmist/Documents/source/physical-analysis/viewer/dist/physical-analysis.js")
+    ap.add_argument("--rollouts", default=ROOT / "videos" / "rollouts")
+    ap.add_argument("--out", default=ROOT / "videos" / "pa_viewer")
+    ap.add_argument("--pa-js", default=ROOT.parent / "physical-analysis" / "viewer" / "dist" / "physical-analysis.js")
     ap.add_argument("--every", type=int, default=1)
     a = ap.parse_args()
 

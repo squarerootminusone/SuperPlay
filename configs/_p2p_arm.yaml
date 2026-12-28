@@ -4,6 +4,7 @@ base: _learner_nm.yaml
 
 task:
   family: handplay
+  remat_names: true
   env: cube
   squash: clip
   clamp_grad: ste

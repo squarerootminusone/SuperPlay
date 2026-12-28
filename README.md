@@ -1,6 +1,6 @@
 # SuperPlay
 
-[![codebase timeline](https://img.shields.io/badge/codebase%20timeline-interactive-3b82f6)](https://htmlpreview.github.io/?https://github.com/squarerootminusone/SuperPlay/blob/main/codebase_timeline.html)
+[![codebase timeline](https://img.shields.io/badge/codebase%20timeline-interactive-3b82f6)](https://htmlpreview.github.io/?https://github.com/squarerootminusone/SuperPlay/blob/main/docs/codebase_timeline.html)
 
 Dexterous tool play and assembly with a Sharpa hand on a KUKA arm, built on
 [Play2Perfect](https://arxiv.org/abs/2606.26428) ([code](https://github.com/kushal2000/play2perfect)).
@@ -46,7 +46,7 @@ from `m33` with the simple shapes. Those trained at 364k samples/s on one GH200 
 - `handplay/`: core simulation, tasks, scenes, evaluators, configs, and robot specs (Shadow, Sharpa, iiwa 14, Unitree G1).
 - `configs/`: YAML training configs (with `base` inheritance) and evaluation protocols.
 - `tools/`: reusable builders (`build_*`), parity/smoke checks (`check_*`), renderers (`render_*`), PhysicalAnalysis exporters (`export_*`), and training helpers.
-- `codebase_timeline.html`, `docs/timeline.json`, `notes/`.
+- `docs/codebase_timeline.html`, `docs/timeline.json`, `notes/`.
 
 ## Contributing / Agent Hygiene
 
