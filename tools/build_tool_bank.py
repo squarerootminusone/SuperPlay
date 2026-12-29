@@ -173,6 +173,9 @@ if __name__ == "__main__":
     Z["kind"] = np.array([str(SRC[f"{names[r[0]]}/kind"]) for r in rows])
     Z["size"] = np.array([r[1] for r in rows], np.int32)
     Z["body"], Z["hull"], Z["low"] = (np.stack([r[3][f] for r in rows]) for f in ("body", "hull", "low"))
+    from handplay.real_tools import stable_rest_poses
+    rq, rz = zip(*(stable_rest_poses(r[3]["hull"] * 1e-3, r[3]["body"][1:4] * 1e-3) for r in rows))
+    Z["rest_quat"], Z["rest_z_k"] = np.stack(rq, axis=0), np.stack(rz, axis=0)
     Z["part_meta"] = np.stack([np.stack([r[3][ab]["meta"] if ab in r[3] else np.zeros(12) for ab in "ab"]) for r in rows])
     np.savez(a.out, **Z)      # (not compressed: every start of a training reads it)
     E = {ab: np.array([r[3]["off"][j] for r in rows if len(r[3]["off"]) > j]) for j, ab in enumerate(("handle", "head"))}

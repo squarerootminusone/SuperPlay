@@ -58,15 +58,20 @@ class HandEnv(BenchEnv):
         # task.act_hist, obs_lag: inputs appended to the one observation segment that actor and critic share (the mlp
         # actor reads the critic normaliser's statistics, so both keep one layout)
         self.n_lag = {"none": 0, "all": 3, "pose": 1}[cfg.obs_lag]
-        self.extra_dim = cfg.act_hist * self.action_dim + self.n_lag
+        self.eff_hist = int(cfg.effort_hist)
+        assert self.eff_hist == 0 or cfg.obs_effort or cfg.obs_arm_effort, (
+            "task.effort_hist > 0: requires task.obs_effort=true and/or task.obs_arm_effort=true")
+        self.eff_dim = task.spec._servo_effort_dim(task) if self.eff_hist > 0 else 0
+        self.eff_qlen = self.eff_hist + (cfg.delay_obs if self.late else 0) if self.eff_hist > 0 else 0
+        self.extra_dim = cfg.act_hist * self.action_dim + self.eff_hist * self.eff_dim + self.n_lag
         assert not self.n_lag or self.late, "task.obs_lag: needs task.delay_*"
         if self.extra_dim:
-            assert not cfg.memory, "task.act_hist, obs_lag: not with task.memory"
+            assert not cfg.memory, "task.act_hist, effort_hist, obs_lag: not with task.memory"
             o = self.obs
             assert o.history_len == 1 and not o.goal and not o.current and len(o.history) == 1 and o.critic == o.history, (
-                "task.act_hist, obs_lag: written for the bench layout of one shared observation segment", o)
+                "task.act_hist, effort_hist, obs_lag: written for the bench layout of one shared observation segment", o)
             seg = (Segment("obs", self.obs_dim + self.extra_dim, 1.0, 0.0,
-                           "the task's observation, then the last actions (act_hist) and the delays (obs_lag)"),)
+                           "the task's observation, then act_hist, effort_hist and obs_lag"),)
             self.obs = ObsLayout(seg, 1, (), 0, seg, actor_norm=self.obs.actor_norm)
             self.obs_dim = self.obs_dim + self.extra_dim
         if self.priv_dim:                              # the critic's own inputs, after the shared ones
@@ -103,7 +108,35 @@ class HandEnv(BenchEnv):
             s = self._late_reset(s)
         if self.cfg.act_hist:
             s = self._with_aux(s, {"ah": jnp.zeros((n, self.cfg.act_hist, self.action_dim))})
+        if self.eff_hist:
+            e0 = self._eff_now(s.ts)
+            new_e = {"eh": jnp.repeat(e0[:, None], self.eff_qlen, 1)}
+            if not self.late:
+                new_e["eh_n"] = jnp.zeros((n,), jnp.float32)
+            s = self._with_aux(s, new_e)
         return self._with_mem(s, jnp.zeros((n, self.mem_dim))) if self.mem_dim else s
+
+    def _eff_now(self, ts):
+        sp = self.task.spec
+        return sp._servo_effort_obs(self.task, sp.consts(self.task), ts)
+
+    def _eff_noise(self, aux, lag_o):
+        """Deterministic per-frame Gaussian sensor noise (B, eff_hist, eff_dim) keyed by (gseed, frame_step) so a
+        recorded past sensor reading retains its exact same noise realization as it shifts down the history buffer."""
+        import jax
+        from jax.ad_checkpoint import checkpoint_name
+        std = float(self.cfg.noise_effort)
+        step_n = aux["lq_n"] if self.late else aux["eh_n"]
+        seed = aux["gseed"] if "gseed" in aux else jnp.arange(step_n.shape[0], dtype=jnp.float32)
+        offsets = jnp.arange(self.eff_hist, dtype=jnp.float32)
+        frames = jnp.maximum(step_n[:, None] - lag_o[:, None].astype(jnp.float32) - offsets[None, :], 0.0)
+        dim = self.eff_dim
+
+        def draw_one(sd, fs):
+            k_base = jax.random.fold_in(jax.random.PRNGKey(47), sd.astype(jnp.int32).astype(jnp.uint32))
+            return jax.vmap(lambda f: std * jax.random.normal(jax.random.fold_in(k_base, f.astype(jnp.uint32)),
+                                                              (dim,), jnp.float32))(fs)
+        return checkpoint_name(jax.vmap(draw_one)(seed, frames), "eff_noise")
 
     def _with_mem(self, s, mem):
         return self._with_aux(s, {"mem": mem})
@@ -174,11 +207,24 @@ class HandEnv(BenchEnv):
         return self._with_aux(s, {"lq_pose": pq, "lq_obs": jnp.concatenate([o[:, None], aux["lq_obs"][:, :-1]], 1),
                                   "lq_act": aq, "lq_n": n})
 
-    def _extra(self, state):
-        """(B, extra_dim): the last actions (task.act_hist) and the delays now (task.obs_lag), each over its maximum."""
+    def _extra(self, state, delayed=True):
+        """(B, extra_dim): last actions (act_hist), servo effort history (effort_hist, delayed & noisy for actor when
+        delayed=True; clean zero-lag for critic when delayed=False), and delays now (obs_lag)."""
         aux, c, parts = state.ts.aux, self.cfg, []
         if c.act_hist:
             parts.append(aux["ah"].reshape(aux["ah"].shape[0], -1))
+        if self.eff_hist:
+            B = aux["eh"].shape[0]
+            if delayed and self.late:
+                lag_o = self._late_draws(aux)[1]
+                idx = lag_o[:, None] + jnp.arange(self.eff_hist)[None, :]
+                eh = aux["eh"][jnp.arange(B)[:, None], idx]
+            else:
+                lag_o = jnp.zeros((B,), jnp.int32)
+                eh = aux["eh"][:, :self.eff_hist]
+            if delayed and c.noise_effort > 0:
+                eh = jnp.clip(eh + self._eff_noise(aux, lag_o), -1.0, 1.0)
+            parts.append(eh.reshape(B, -1))
         if self.n_lag:
             import jax
             dr = self._late_draws(aux)
@@ -197,19 +243,27 @@ class HandEnv(BenchEnv):
         else:
             o, g = super().policy_obs(state, key)
         if self.extra_dim:
-            o = jnp.concatenate([o, self._extra(state)], -1)
+            o = jnp.concatenate([o, self._extra(state, delayed=True)], -1)
         return (o, state.ts.aux["mem"]) if self.mem_dim else (o, g)
 
     def applied(self, action):
         return super().applied(action[..., :self.action_dim])
 
     def batch_step(self, state, action):
+        own = (("ah",) if self.cfg.act_hist else ()) + (("eh",) if self.eff_hist else ()) + (
+            ("eh_n",) if (self.eff_hist and not self.late) else ())
+        bare = state._replace(ts=state.ts._replace(aux={k: v for k, v in state.ts.aux.items() if k not in own})) if own else state
+        s = self._batch_step(bare, action)
+        upd = {}
         if self.cfg.act_hist:                          # the action as sent joins the history, newest first
             a = self.applied(action)
-            ah = jnp.concatenate([a[:, None], state.ts.aux["ah"][:, :-1]], 1)
-            bare = state._replace(ts=state.ts._replace(aux={k: v for k, v in state.ts.aux.items() if k != "ah"}))
-            return self._with_aux(self._batch_step(bare, action), {"ah": ah})
-        return self._batch_step(state, action)
+            upd["ah"] = jnp.concatenate([a[:, None], state.ts.aux["ah"][:, :-1]], 1)
+        if self.eff_hist:                              # latest servo effort joins the history, newest first
+            e = self._eff_now(s.ts)
+            upd["eh"] = jnp.concatenate([e[:, None], state.ts.aux["eh"][:, :-1]], 1)
+            if not self.late:
+                upd["eh_n"] = state.ts.aux["eh_n"] + 1.0
+        return self._with_aux(s, upd) if upd else s
 
     def _batch_step(self, state, action):
         if not self.mem_dim and not self.late:
@@ -229,19 +283,23 @@ class HandEnv(BenchEnv):
             row = {**row, "aux": {**row["aux"], "mem": row["aux"]["mem"].astype(jnp.bfloat16)}}
         if self.late:
             row = {**row, "aux": {**row["aux"], **{k: row["aux"][k].astype(jnp.float16) for k in self.LATE[:3]}}}
+        if self.eff_hist:
+            row = {**row, "aux": {**row["aux"], "eh": row["aux"]["eh"].astype(jnp.float16)}}
         return row
 
     def restore(self, row):
         s = super().restore(row)
         if self.late:
             s = self._with_aux(s, {k: s.ts.aux[k].astype(jnp.float32) for k in self.LATE[:3]})
+        if self.eff_hist:
+            s = self._with_aux(s, {"eh": s.ts.aux["eh"].astype(jnp.float32)})
         return self._with_mem(s, s.ts.aux["mem"].astype(jnp.float32)) if self.mem_dim else s
 
     def critic_obs(self, state):
         import jax.numpy as jnp
         o = self.task.obs(state.ts)
         if self.extra_dim:
-            o = jnp.concatenate([o, self._extra(state)], -1)
+            o = jnp.concatenate([o, self._extra(state, delayed=False)], -1)
         if self.cfg.critic_extra == "none":
             return o
         ov, v = self.task.spec.consts(self.task)["L"]["obj_v"], state.ts.qvel
@@ -478,16 +536,27 @@ class G1Mirror:
         self.a_perm = jnp.asarray([a_idx[_swap_name(n)] for n in anames], jnp.int32)
         self.a_sign = jnp.asarray([-1.0 if any(k in n for k in arm_flip) else 1.0 for n in anames], jnp.float32)
 
-        # Finger effort mirror (if obs_effort)
-        self.f_perm = None
-        if cfg.obs_effort:
-            fm = (np.asarray(c["dscale"]) > 0) & ~np.isin(np.arange(m.nu), L["base_act"])
-            f_ids = np.nonzero(fm)[0]
-            f_names = [anames[int(i)] for i in f_ids]
-            f_idx = {n: i for i, n in enumerate(f_names)}
-            self.f_perm = jnp.asarray([f_idx[_swap_name(n)] for n in f_names], jnp.int32)
+        # Finger & arm effort mirror (supports obs_effort, obs_arm_effort, and effort_hist)
+        def _act_mirror(ids):
+            nms = [anames[int(i)] for i in ids]
+            imap = {n: k for k, n in enumerate(nms)}
+            perm = jnp.asarray([imap[_swap_name(n)] for n in nms], jnp.int32)
+            sign = jnp.asarray([-1.0 if any(k in n for k in arm_flip) else 1.0 for n in nms], jnp.float32)
+            return perm, sign
 
-        # Compute exact observation segment slices matching G1Play.obs()
+        self.f_perm = self.ae_perm = self.ae_sign = self.eh_perm = self.eh_sign = None
+        if cfg.effort_hist == 0:
+            if cfg.obs_effort:
+                fm = (np.asarray(c["dscale"]) > 0) & ~np.isin(np.arange(m.nu), L["base_act"])
+                self.f_perm, _ = _act_mirror(np.nonzero(fm)[0])
+            if cfg.obs_arm_effort:
+                e_ids = task.spec._servo_effort_spec(task, c, fingers=False, arm=True)[0]
+                self.ae_perm, self.ae_sign = _act_mirror(e_ids)
+        else:
+            e_ids = task.spec._servo_effort_spec(task, c)[0]
+            self.eh_perm, self.eh_sign = _act_mirror(e_ids)
+
+        # Compute exact observation segment slices matching G1Play.obs() + HandEnv._extra()
         nq, na = len(hq_names), len(anames)
         off = 0
         def _take(k):
@@ -504,10 +573,19 @@ class G1Mirror:
             self.sl["kind"] = _take(c["pool"]["kind"].shape[1])
         if cfg.obs_objvel:
             self.sl["obj_vel"] = _take(6)
-        if cfg.obs_effort:
-            self.sl["effort"] = _take(len(self.f_perm))
+        if cfg.effort_hist == 0:
+            if cfg.obs_effort:
+                self.sl["effort"] = _take(len(self.f_perm))
+            if cfg.obs_arm_effort:
+                self.sl["arm_effort"] = _take(len(self.ae_perm))
         if cfg.obs_mass:
             self.sl["mass"] = _take(1)
+        if cfg.act_hist:
+            self.sl["act_hist"] = _take(cfg.act_hist * na)
+            self.n_ah = int(cfg.act_hist)
+        if cfg.effort_hist:
+            self.sl["eff_hist"] = _take(cfg.effort_hist * len(self.eh_perm))
+            self.n_eh = int(cfg.effort_hist)
         self.obs_dim = off
         self.S = jnp.asarray([1.0, -1.0, 1.0], jnp.float32)
         self.Q = jnp.asarray([-1.0, 1.0, -1.0, 1.0], jnp.float32)      # xyzw under R -> S R S
@@ -557,8 +635,16 @@ class G1Mirror:
             parts.append(x[:, sl["obj_vel"]] * jnp.asarray([1.0, -1.0, 1.0, -1.0, 1.0, -1.0], jnp.float32))
         if "effort" in sl:
             parts.append(x[:, sl["effort"]][:, self.f_perm])
+        if "arm_effort" in sl:
+            parts.append(x[:, sl["arm_effort"]][:, self.ae_perm] * self.ae_sign)
         if "mass" in sl:
             parts.append(x[:, sl["mass"]])
+        if "act_hist" in sl:
+            ah = x[:, sl["act_hist"]].reshape(B, self.n_ah, -1)[:, :, self.a_perm] * self.a_sign
+            parts.append(ah.reshape(B, -1))
+        if "eff_hist" in sl:
+            eh = x[:, sl["eff_hist"]].reshape(B, self.n_eh, -1)[:, :, self.eh_perm] * self.eh_sign
+            parts.append(eh.reshape(B, -1))
         return jnp.concatenate(parts, -1).reshape(sh + (self.obs_dim,))
 
     def goal(self, g):
@@ -644,7 +730,7 @@ class HandplayTask(BenchTask):
         pol = None
         if self.cfg.remat_names:
             from nablaengine.jax_ffi import remat_policy
-            pol = remat_policy("late_draws", "curriculum")
+            pol = remat_policy("late_draws", "curriculum", "eff_noise")
         return Built(env=env, space=SamplerSpace("env", 0), record=rec, batch_sizes=tuple(ctx["batch_sizes"]),
                      remat_policy=pol)
 

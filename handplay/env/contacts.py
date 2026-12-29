@@ -126,6 +126,8 @@ class ContactsMixin:
         sq = lambda q: jnp.sum(jnp.maximum(q, 0.0) ** 2, -1)
         box_h = jnp.maximum(g("box") - inset, 0.0) if inset > 0 else g("box")
         rows = "tool_rows" in P                        # (real_tools: the boxes' centres)
+        if rows and inset > 0:                         # scanned AABBs contain empty air on wide/L-shaped tools: cap transverse core
+            box_h = box_h.at[:, 1:].set(jnp.minimum(box_h[:, 1:], 0.015))
         at = lambda k: g("tool_rows")[:, None, 7 * k + 3:7 * k + 6]
         box = sq(jnp.abs(p - at(0) if rows else p) - box_h[:, None, :])
         cs = g("cyl_size")                                                            # radius, half length
@@ -140,6 +142,8 @@ class ContactsMixin:
         hand2 = jnp.where(g("cyl")[:, None] > 0.5, cyl, box)
         ph = p - (at(1) if rows else jnp.stack([g("head_x"), jnp.zeros_like(oid, F32), jnp.zeros_like(oid, F32)], -1)[:, None, :])
         head_h = jnp.maximum(g("head") - inset, 0.0) if inset > 0 else g("head")
+        if rows and inset > 0:
+            head_h = head_h.at[:, 1:].set(jnp.minimum(head_h[:, 1:], 0.015))
         head2 = jnp.where(g("head_on")[:, None] > 0.5, sq(jnp.abs(ph) - head_h[:, None, :]), 1e6)
         d = jnp.maximum(jnp.sqrt(jnp.minimum(hand2, head2) + 1e-12) - rad, 0.0)
         return jnp.sqrt(d * d + 1e-8) - 1e-4

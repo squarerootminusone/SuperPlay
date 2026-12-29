@@ -487,6 +487,7 @@ class G1Play(HandPlay):
         extra = {"oid": oid.astype(F32), "since": zero, "goals": zero, "near": zero, "tol": zero - 1.0, "gema": zero - 1.0,
                  "clk": zero, "gseed": rnd.uniform((B,), 0.0, 2.0 ** 24)}
         p0, q0 = self._start(extra)
+        rest_start = jnp.maximum(p0[:, 2] - 5e-4, 1e-3)
         gfields = self._goal_fields(extra)
         if cfg.g1_midair_p > 0 and c.get("home_midair_q") is not None:
             is_mid = rnd.uniform((B,), 0.0, 1.0) < float(cfg.g1_midair_p)
@@ -513,7 +514,7 @@ class G1Play(HandPlay):
         tgt = jnp.clip(q @ jnp.asarray(c["read"]).T, jnp.asarray(c["lo"]), jnp.asarray(c["hi"]))
         aux = {"tgt": tgt, **gfields, "goal_angle": zero, "tipc": jnp.zeros((B, len(L["tip_bodies"])), F32),
                "hold": zero, "succ": zero, "lifted": zero, "regrasp": zero,
-               "rest_z": jnp.asarray(c["pool"]["rest_z"])[oid], **extra}
+               "rest_z": rest_start, **extra}
         if cfg.w_band > 0 or cfg.grip_r0 > 0:
             aux["hforce"] = zero
         if cfg.critic_extra == "contact":
@@ -529,7 +530,7 @@ class G1Play(HandPlay):
         o = L["obj_q"]
         p0, q0 = self._start(a)
         qpos = ts.qpos.at[:, o:o + 3].set(p0).at[:, o + 3:o + 7].set(q0)
-        aux = {**a, **self._goal_fields(a)}
+        aux = {**a, **self._goal_fields(a), "rest_z": jnp.maximum(p0[:, 2] - 5e-4, 1e-3)}
         # Always reset arms & targets to clean eval start pose so g1_midair_p / varieties / g1_home_z never leak into eval
         if c.get("home_q_grid") is not None:
             eval_z = float(self.cfg.g1_eval_z) if self.cfg.g1_eval_z > 0 else 0.30
@@ -606,8 +607,11 @@ class G1Play(HandPlay):
             d["object_kind"] = jnp.asarray(c["pool"]["kind"])[oid]
         if self.cfg.obs_objvel:
             d["object_vel"] = jnp.concatenate([s.qvel[:, ov:ov + 3], 0.1 * s.qvel[:, ov + 3:ov + 6]], -1)
-        if self.cfg.obs_effort:
-            d["servo_effort"] = self._finger_load(env, c, s)
+        if self.cfg.effort_hist == 0:
+            if self.cfg.obs_effort:
+                d["servo_effort"] = self._finger_load(env, c, s)
+            if self.cfg.obs_arm_effort:
+                d["arm_effort"] = self._servo_effort_obs(env, c, s, fingers=False, arm=True)
         if self.cfg.obs_mass:
             d["object_mass"] = jnp.log(jnp.asarray(c["pool"]["inert"])[oid, :1] / 0.1)
         if self.cfg.obs_barrier:

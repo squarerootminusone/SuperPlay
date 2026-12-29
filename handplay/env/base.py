@@ -9,7 +9,7 @@ from nablaengine.envs.dmc import Spec
 
 from .. import geom, scene
 from ..ball_play import BALL_GOALS, BallPlayMixin
-from ..so3 import F32, mat2quat, mm, mv, norm, quat_mat, rodrigues
+from ..so3 import F32, mat2quat, mm, mv, norm, quat_mat, quat_mul, rodrigues
 from .constants import GOAL_DRAWS, KP, KP_P2P, P2P_BOX_Y, P2P_FALL, P2P_VOL_HI, P2P_VOL_LO
 from .contacts import ContactsMixin
 from .goals import GoalsMixin
@@ -299,6 +299,9 @@ class HandPlay(ContactsMixin, GoalsMixin, RewardsMixin, BallPlayMixin, Spec):
                         kp_obs=(0.75 * p2p_objects.OBJECT_BASE_SIZE * P["scale"][:, None, :] * KP_P2P[None]).astype(np.float32),
                         kp_scaled=cfg.obj_kp_reward == "scaled",
                         cache={})
+            if "rest_quat" in P and "rest_z_k" in P:
+                pool["rest_quat"] = P["rest_quat"].astype(np.float32)
+                pool["rest_z_k"] = P["rest_z_k"].astype(np.float32)
         models = None if self.sizes is None else scene.sized_models(m, self.sizes, cfg.mass, cfg.inertia != "fixed")
         clear = None
         if cfg.reset_clear > 0:
@@ -329,10 +332,17 @@ class HandPlay(ContactsMixin, GoalsMixin, RewardsMixin, BallPlayMixin, Spec):
         yaw = rnd.uniform((KC, B) if KC else (B,), -math.radians(cfg.start_yaw), math.radians(cfg.start_yaw))
         zero = jnp.zeros((B,), F32)
         extra = {}
+        q_rest = None
         if c["pool"] is not None:                       # pool objects in turn along the batch, from a random first one
             N = len(c["pool"]["rest_z"])
             oid = (jnp.arange(B) + jnp.floor(rnd.uniform((), 0.0, N)).astype(jnp.int32)) % N
-            rest = jnp.asarray(c["pool"]["rest_z"])[oid]
+            if "rest_quat" in c["pool"]:
+                K_r = c["pool"]["rest_quat"].shape[1]
+                rk = jnp.floor(rnd.uniform((B,), 0.0, float(K_r))).astype(jnp.int32)
+                q_rest = jnp.asarray(c["pool"]["rest_quat"])[oid, rk]
+                rest = jnp.asarray(c["pool"]["rest_z_k"])[oid, rk]
+            else:
+                rest = jnp.asarray(c["pool"]["rest_z"])[oid]
             extra = {"oid": oid.astype(F32)}
         elif c["sizes"] is None:
             rest = jnp.full((B,), c["rest_z"], F32)
@@ -343,9 +353,13 @@ class HandPlay(ContactsMixin, GoalsMixin, RewardsMixin, BallPlayMixin, Spec):
             rest = size[:, 2]
             extra = {"osize": size, "oid": oid.astype(F32)}
         a = L["obj_q"]
+        dz_rest = 5e-4 if q_rest is not None else 1e-3
         if not KC:
-            opos = jnp.concatenate([oxy, rest[:, None] + 1e-3], -1)
+            opos = jnp.concatenate([oxy, rest[:, None] + dz_rest], -1)
             oquat = jnp.stack([jnp.cos(yaw / 2), zero, zero, jnp.sin(yaw / 2)], -1)
+            if q_rest is not None:
+                oquat = quat_mul(oquat, q_rest)
+                oquat = oquat * jnp.where(oquat[:, :1] < 0, -1.0, 1.0)
             q = q.at[:, a:a + 3].set(opos).at[:, a + 3:a + 7].set(oquat)
         bq = jnp.asarray(L["base_q"])
         if L["arm"]:                                   # the arm near its start pose: the palm within a few cm of it
@@ -357,9 +371,12 @@ class HandPlay(ContactsMixin, GoalsMixin, RewardsMixin, BallPlayMixin, Spec):
             base = jnp.concatenate([site - jnp.asarray(c["site0"]), rnd.uniform((B, 3), -0.05, 0.05)], -1)
             q = q.at[:, bq].set(base)
         if KC:                                         # task.reset_clear: the placement, now that the hand is placed
-            oxy, yaw = self._clear_pick(env, c, q, oxy, yaw, rest, oid)
-            opos = jnp.concatenate([oxy, rest[:, None] + 1e-3], -1)
+            oxy, yaw = self._clear_pick(env, c, q, oxy, yaw, rest, oid, q_rest=q_rest)
+            opos = jnp.concatenate([oxy, rest[:, None] + dz_rest], -1)
             oquat = jnp.stack([jnp.cos(yaw / 2), zero, zero, jnp.sin(yaw / 2)], -1)
+            if q_rest is not None:
+                oquat = quat_mul(oquat, q_rest)
+                oquat = oquat * jnp.where(oquat[:, :1] < 0, -1.0, 1.0)
             q = q.at[:, a:a + 3].set(opos).at[:, a + 3:a + 7].set(oquat)
         tgt = jnp.clip(q @ jnp.asarray(c["read"]).T, jnp.asarray(c["lo"]), jnp.asarray(c["hi"]))
         # goal: a point above the table and the start orientation turned by the goal angle about a random axis
@@ -535,8 +552,11 @@ class HandPlay(ContactsMixin, GoalsMixin, RewardsMixin, BallPlayMixin, Spec):
                  "object_rot": size["p2p_obj_rot"], "fingertip_pos_rel_palm": size["p2p_tips_palm"],
                  "keypoints_rel_palm": size["kp_obs_rel"], "keypoints_rel_goal": -size["kp_obs_err"],
                  "object_scales": size["obj_scale"], **vel}
-            if self.cfg.obs_effort:                    # each finger servo's push over its limit
-                d = {**d, "servo_effort": self._finger_load(env, c, s)}
+            if self.cfg.effort_hist == 0:
+                if self.cfg.obs_effort:                # each finger servo's push over its limit
+                    d = {**d, "servo_effort": self._finger_load(env, c, s)}
+                if self.cfg.obs_arm_effort:            # each active arm servo's clamped torque fraction
+                    d = {**d, "arm_effort": self._servo_effort_obs(env, c, s, fingers=False, arm=True)}
             if self.cfg.obs_mass:                      # the tool's mass, as log(m / 100 g)
                 d = {**d, "object_mass": jnp.log(jnp.asarray(c["pool"]["inert"])[oid, :1] / 0.1)}
             if self.cfg.obs_barrier:  # each piece once, then a plain join

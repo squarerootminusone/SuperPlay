@@ -45,6 +45,15 @@ class ObsConfig:
                               "(2 general groups: goals==0 vs goals>=1)", choices=("kind", "progress"), bitwise=True)
     obs_effort: bool = opt(False, "obs_set=p2p: the policy also sees each finger servo's effort, kp (target - angle) / force "
                            "limit (the real hand can estimate it from motor current)", bitwise=True)
+    obs_arm_effort: bool = opt(False, "obs_set=p2p: the policy also sees each active arm servo's clamped torque fraction "
+                               "clip(kp (target - angle) - kd qvel, -lim, lim) / lim (joint torque sensor / motor current proxy)",
+                               bitwise=True)
+    effort_hist: int = opt(0, "> 0: stack the last this many frames of enabled servo effort (obs_effort and/or obs_arm_effort, "
+                           "newest first, clipped to [-1, 1], delayed by delay_obs with optional noise_effort); replaces the "
+                           "single-frame effort inside obs() so there is no duplication", min=0, bitwise=True)
+    noise_effort: float = opt(0.0, "Gaussian sensor noise std (fraction of full-scale actuator torque limit, e.g. 0.02 = 2% FS) "
+                              "added to policy servo effort observations (with effort_hist > 0; critic sees clean effort)",
+                              min=0.0, bitwise=True)
     obs_mass: bool = opt(False, "obs_set=p2p: the policy and the critic also see the tool's mass, as log(m / 100 g)", bitwise=True)
     memory: int = opt(0, "> 0: an LSTM of this many units in front of the actor's MLP (Play2Perfect: 1024); supported "
                          "natively by squarerootminusone/NablaPO", min=0, bitwise=True)

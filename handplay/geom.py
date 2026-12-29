@@ -165,6 +165,20 @@ def act_read_matrix(m):
     return read
 
 
+def act_vel_read_matrix(m):
+    """(nu, nv) float32 matrix mapping qvel -> actuator velocity (supports joint and fixed-tendon actuators)."""
+    import mujoco
+    vread = np.zeros((m.nu, m.nv), np.float32)
+    for i in range(m.nu):
+        if int(m.actuator_trntype[i]) == int(mujoco.mjtTrn.mjTRN_TENDON):
+            t = int(m.actuator_trnid[i, 0])
+            for w in range(m.tendon_adr[t], m.tendon_adr[t] + m.tendon_num[t]):
+                vread[i, m.jnt_dofadr[m.wrap_objid[w]]] = m.wrap_prm[w]
+        else:
+            vread[i, m.jnt_dofadr[m.actuator_trnid[i, 0]]] = 1.0
+    return vread
+
+
 def finger_pose0(m, joint_names, hand="sharpa"):
     """Start qpos before noise: qpos0 with the four fingers slightly bent and the thumb(s) opposed."""
     q = np.array(m.qpos0, np.float32)

@@ -19,6 +19,118 @@ KINDS = dict(hammer=("claw_hammer", "mallet"), screwdriver=("long_screwdriver", 
 TOOLS = tuple(t for ts in KINDS.values() for t in ts)
 GEOMS = ("obj_handle", "obj_head")
 CLEAR = 0.004   # goals keep the tool this far above the table, m
+K_REST = 4      # statically stable resting facets stored per scanned tool (tiled if fewer)
+
+
+def _quat_mul_np(p, q):
+    """Hamilton product (..., 4) of quaternions (w, x, y, z) in NumPy."""
+    p, q = np.asarray(p, np.float64), np.asarray(q, np.float64)
+    w1, v1 = p[..., :1], p[..., 1:]
+    w2, v2 = q[..., :1], q[..., 1:]
+    return np.concatenate([w1 * w2 - np.sum(v1 * v2, axis=-1, keepdims=True),
+                           w1 * v2 + w2 * v1 + np.cross(v1, v2)], axis=-1)
+
+
+def _normal_to_down_quat(n):
+    """Minimum-angle unit quaternion (w, x, y, z) rotating outward face normal n -> [0, 0, -1]."""
+    n = np.asarray(n, np.float64)
+    n = n / max(np.linalg.norm(n), 1e-12)
+    tgt = np.array([0.0, 0.0, -1.0])
+    c = float(np.dot(n, tgt))
+    if c > 1.0 - 1e-10:
+        return np.array([1.0, 0.0, 0.0, 0.0], np.float64)
+    if c < -1.0 + 1e-10:
+        return np.array([0.0, 1.0, 0.0, 0.0], np.float64)
+    v = np.cross(n, tgt)
+    q = np.array([1.0 + c, v[0], v[1], v[2]], np.float64)
+    q /= np.linalg.norm(q)
+    return q if q[0] >= 0 else -q
+
+
+def stable_rest_poses(hull_m, com_m, max_k=K_REST):
+    """Find up to max_k distinct statically stable resting orientations (wxyz quats, rest_z in m) for a convex hull
+    and centre of mass (both in metres). Filters out tip-balancing facets and tiles round-robin to length max_k."""
+    from scipy.spatial import ConvexHull
+    from handplay.geom import quat_to_mat
+    H = np.asarray(hull_m, np.float64)
+    c = np.asarray(com_m, np.float64)
+    hull = ConvexHull(H)
+    eq, simplices = hull.equations, hull.simplices
+    used = np.zeros(len(eq), bool)
+    facets = []
+    for i in range(len(eq)):
+        if used[i]:
+            continue
+        n0, d0 = eq[i, :3], eq[i, 3]
+        grp = np.flatnonzero((~used) & ((eq[:, :3] @ n0) > 0.992) & (np.abs(eq[:, 3] - d0) < 1.5e-3))
+        used[grp] = True
+        pts = H[np.unique(simplices[grp].ravel())]
+        tri = H[simplices[grp]]
+        cr = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+        tot_area = float((0.5 * np.linalg.norm(cr, axis=1)).sum())
+        n = (cr * 0.5).sum(0)
+        ln = np.linalg.norm(n)
+        if ln < 1e-12:
+            continue
+        n = n / ln
+        if np.dot(n, c - pts.mean(0)) > 0:
+            n = -n
+        ref = np.array([1.0, 0.0, 0.0]) if abs(n[0]) < 0.9 else np.array([0.0, 1.0, 0.0])
+        u = np.cross(n, ref); u /= np.linalg.norm(u)
+        v = np.cross(n, u)
+        P2 = np.stack([(pts - c) @ u, (pts - c) @ v], 1)
+        if len(P2) < 3:
+            continue
+        try:
+            h2 = ConvexHull(P2)
+        except Exception:
+            continue
+        margin = float(np.min(-h2.equations[:, 2]))
+        if margin <= 3e-4:  # CoM projection must lie strictly inside support polygon (>= 0.3 mm)
+            continue
+        h_com = float(np.max((H - c) @ n))
+        stab_deg = float(np.degrees(np.arctan2(margin, max(h_com, 1e-3))))
+        if stab_deg < 5.0:
+            continue
+        facets.append((stab_deg, tot_area, h_com, n))
+    if not facets:
+        q = np.array([1.0, 0.0, 0.0, 0.0], np.float32)
+        rz = float(-H[:, 2].min())
+        return np.repeat(q[None], max_k, axis=0), np.full(max_k, rz, np.float32)
+    # Prefer broad low-CoM resting sides (reject tall tip-balancing facets if low broad ones exist)
+    min_h = min(f[2] for f in facets)
+    broad = [f for f in facets if f[0] >= 12.0 and f[2] <= 2.2 * max(min_h, 5e-3)]
+    cand = broad if broad else facets
+    cand.sort(key=lambda x: -(x[0] * np.sqrt(max(x[1] * 1e6, 1.0))))
+    kept = []
+    for f in cand:
+        if all(np.dot(f[3], k[3]) < np.cos(np.radians(25.0)) for k in kept):
+            kept.append(f)
+            if len(kept) >= max_k:
+                break
+    quats, rzs = [], []
+    for f in kept:
+        q = _normal_to_down_quat(f[3])
+        R = quat_to_mat(q)
+        rz = float(-(R[2, :] @ H.T).min())
+        quats.append(q.astype(np.float32))
+        rzs.append(rz)
+    # Tile round-robin to fixed width max_k so uniform sampling selects equally among distinct stable faces
+    out_q = np.stack([quats[j % len(quats)] for j in range(max_k)], axis=0)
+    out_z = np.array([rzs[j % len(rzs)] for j in range(max_k)], np.float32)
+    return out_q, out_z
+
+
+@functools.cache
+def _rest_table(file, original):
+    """Cached per-tool statically stable resting orientations (rest_quat (N, K, 4), rest_z_k (N, K))."""
+    B, idx = _bank(file), tools_of(file, original)
+    if "rest_quat" in B and "rest_z_k" in B:
+        return B["rest_quat"][idx].astype(np.float32), B["rest_z_k"][idx].astype(np.float32)
+    H_all = B["hull"][idx].astype(np.float64) * 1e-3
+    C_all = B["body"][idx, 1:4].astype(np.float64) * 1e-3
+    qs, zs = zip(*(stable_rest_poses(H_all[k], C_all[k]) for k in range(len(idx))))
+    return np.stack(qs, axis=0), np.stack(zs, axis=0)
 
 
 @functools.cache
@@ -68,13 +180,19 @@ def swap(P, bank):
     P["com_x"], P["inertia"] = info[:, 4] + 1e-3, info[:, 1:4]
     bank = dict(bank)
     sp, gp = bank["start_pos"].astype(np.float64), bank["pos"].astype(np.float64)
+    sq = bank["start_quat"].astype(np.float64).copy()
     for i, t in enumerate(tool):
         X = F[f"{t}/hull"] * 1e-3
+        com = F[f"{t}/solid"][1:4] * 1e-3
+        rq, rz = stable_rest_poses(X, com)
+        c_idx = np.arange(sq.shape[1]) % len(rq)
+        sq[i] = _quat_mul_np(sq[i], rq[c_idx])
+        sq[i] *= np.where(sq[i, :, :1] < 0, -1.0, 1.0)
         low = lambda q: -(quat_to_mat(q)[..., 2, :] @ X.T).min(-1)
-        sp[i, ..., 2] = low(bank["start_quat"][i].astype(np.float64)) + 5e-4
+        sp[i, ..., 2] = low(sq[i]) + 5e-4
         gp[i, ..., 2] = np.maximum(gp[i, ..., 2], low(bank["quat"][i].astype(np.float64)) + CLEAR)
-        P["rest_z"][i] = -X[:, 2].min()
-    bank["start_pos"], bank["pos"] = sp.astype(np.float16), gp.astype(np.float16)
+        P["rest_z"][i] = float(rz[0])
+    bank["start_pos"], bank["start_quat"], bank["pos"] = sp.astype(np.float16), sq.astype(np.float16), gp.astype(np.float16)
     return P, bank
 
 
@@ -94,7 +212,8 @@ def bounds(P, b):
 @functools.cache
 def _bank(file):
     with np.load(file) as z:
-        return {k: z[k] for k in ("tools", "kind", "size", "body", "hull", "low", "part_meta")}
+        keys = [k for k in ("tools", "kind", "size", "body", "hull", "low", "part_meta", "rest_quat", "rest_z_k") if k in z.files]
+        return {k: z[k] for k in keys}
 
 
 def tools_of(file, original=False):
@@ -115,10 +234,12 @@ def pool(file, original=False):
     names = po.TYPES + tuple(sorted(set(B["kind"].tolist()) - set(po.TYPES)))
     kind = np.array([names.index(k) for k in B["kind"][i]], np.int32)
     inertia, com = b[:, 4:7] * 1e-6, b[:, 1:4] * 1e-3
+    rest_quat, rest_z_k = _rest_table(file, original)
     P = dict(cyl=np.zeros(N, bool), cyl_size=np.zeros((N, 2)), box=half[:, 0].copy(), head_on=on[:, 1],
                 head=np.where(on[:, 1:], half[:, 1], 0.0), head_x=rows[:, 1, 3].copy(), mass=b[:, 0].copy(), inertia=inertia,
                 com_x=com[:, 0], dist=kind.copy(), type=kind, type_names=np.array(names), scale=2 * half[:, 0] / po.OBJECT_BASE_SIZE,
-                rest_z=-B["low"][i] * 1e-3, tool_rows=rows.reshape(N, 14), hull=B["hull"][i].astype(np.float64) * 1e-3,
+                rest_z=rest_z_k[:, 0].copy(), rest_quat=rest_quat.copy(), rest_z_k=rest_z_k.copy(),
+                tool_rows=rows.reshape(N, 14), hull=B["hull"][i].astype(np.float64) * 1e-3,
                 tool_inert=np.concatenate([b[:, :1], inertia, com - np.array([1e-3, 0, 0])], 1),     # (scene_objects.P2P_IPOS0)
                 tool=i.astype(np.int32))
     if original:
@@ -143,16 +264,24 @@ def take(R, P, keep):
 
 
 def place(R, P, bank):
-    """The pool P and its goal bank (one row per tool of R, take) with R's tools: the starts on the table, the goals clear of it."""
+    """The pool P and its goal bank (one row per tool of R, take) with R's tools: each chain's start composed with one
+    of the tool's statically stable resting facets (preserving full XY + yaw + multi-facet variety, zero wobble), and
+    the goals clear of the table."""
     from handplay.geom import quat_to_mat
     P = {**P, **R, "r_reward": R["box"][:, 0].copy()}
     bank = dict(bank)
     low = lambda q, X: -(quat_to_mat(q.astype(np.float64))[..., 2, :] @ X.T).min(-1)
     sp, gp = bank["start_pos"].astype(np.float64), bank["pos"].astype(np.float64)
+    sq = bank["start_quat"].astype(np.float64).copy()
+    rq_all = R.get("rest_quat")
     for i, X in enumerate(R["hull"]):
-        sp[i, ..., 2] = low(bank["start_quat"][i], X) + 5e-4
+        if rq_all is not None:
+            c_idx = np.arange(sq.shape[1]) % rq_all.shape[1]
+            sq[i] = _quat_mul_np(sq[i], rq_all[i, c_idx])
+            sq[i] *= np.where(sq[i, :, :1] < 0, -1.0, 1.0)
+        sp[i, ..., 2] = low(sq[i], X) + 5e-4
         gp[i, ..., 2] = np.maximum(gp[i, ..., 2], low(bank["quat"][i], X) + CLEAR)
-    bank["start_pos"], bank["pos"] = sp.astype(np.float16), gp.astype(np.float16)
+    bank["start_pos"], bank["start_quat"], bank["pos"] = sp.astype(np.float16), sq.astype(np.float16), gp.astype(np.float16)
     return P, bank
 
 
