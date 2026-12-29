@@ -13,7 +13,23 @@ Related layer docs:
 
 ## 1. Current E2E Training Throughput
 
-### Play2Perfect Tools (`configs/p2p_tools*.yaml`, 36 dofs, 32-step window)
+### Scanned Tools (exact hands, tools as exact surfaces)
+Measured on 29 December 2026 with `NablaEngine m45` plus large surface tables in a file beside the library, and SuperPlay `main` plus the scanned tools (`task.tool_file`); neither addition is on `main` yet. Configs as in the next table, every setting at its default, JAX 0.12.2, new trainings, one run each. One hand plays with 1,200 tools, the G1 with the 110 original sizes and no balls or boxes.
+
+| Setup | Hardware | Worlds | Sec / update | Throughput | Updates | Against Play2Perfect's tools |
+|---|---|---:|---:|---:|---:|---|
+| One hand | 1× GH200 | 1,024 | **0.117 s** | **281k samples/s** | 600 to 1,290 | 10% more time |
+| One hand | 1× GH200 | 2,048 | **0.171 s** | **383k samples/s** | 170 to 940 | 20% more |
+| One hand | 4× GH200 | 4×1,024 | **0.124 s** | **1.06M samples/s** | 170 to 490 | 14% more |
+| One hand | 4× GH200 | 4×2,048 | **0.174 s** | **1.51M samples/s** | 170 to 390 | 16% more |
+| One hand | 1× B200 | 2,048 | **0.153 s** | **428k samples/s** | 170 to 690 | — |
+| One hand | 1× B200 | 4,096 | **0.267 s** | **491k samples/s** | 170 to 410 | — |
+| G1 | 1× GH200 | 1,024 | **0.267 s** | **245k samples/s** | 170 to 510 | same as its mix of tools, balls and boxes |
+| G1 | 1× GH200 | 2,048 | **0.426 s** | **308k samples/s** | 170 to 320 | same |
+
+The first row starts at update 600 because two other programs were compiling on the same GPUs until then.
+
+### Play2Perfect's Own Tools (`configs/p2p_tools*.yaml`, 36 dofs, 32-step window)
 Every setting at its default on `main` of 29 December 2026: `NablaEngine m45`, exact hand shapes, `remat: true`, `task.engine_knobs: DK_DEFER_BOX=1`, JAX 0.12.2. New trainings with `p2p_tools_readme.yaml`, one run each, mean over updates 170 to 890 (to 510 at 4,096 worlds, to 690 at 4×2,048). The B200 row is older. The Nsight times are the mean of 3 updates shortly after update 120; they took 116 ms each under the profiler, and the GPU idled 13 of them.
 
 | Hardware | Worlds | Sec / update | Throughput | Nsight GPU breakdown (engine / matmul / XLA / copies) |
