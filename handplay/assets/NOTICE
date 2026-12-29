@@ -17,3 +17,6 @@ joints renamed, collision meshes replaced by boxes and capsules, servo gains add
 sharpa_w02/, dex5s/ and dex5_1/) are not in this repository.
 
 <hand>_shapes.json: contact shapes fitted to those hands' visual meshes by tools/hand_shapes.
+
+real_tools.npz holds twelve scanned tools of SimToolReal's DexToolBench (tylerlum/simtoolreal, MIT, LICENSE.simtoolreal) as distance
+grids, made from its textured meshes: smoothed, handle and head closed where they meet, a brush's bristles as one block.
