@@ -105,6 +105,8 @@ def obj_drop(P, oid, up, capsule=True, xp=np):
     """
     f32 = xp.float32
     idx = oid.astype(xp.int32)
+    if "hull" in P:      # scanned tools (real_tools.pool): the lowest point of the convex hull
+        return xp.max(-xp.einsum("...j,...kj->...k", up, xp.asarray(np.asarray(P["hull"], np.float32), f32)[idx]), -1)
     get = lambda k: xp.asarray(np.asarray(P[k], np.float32), f32)[idx]
     cs = get("cyl_size")
     r, hl = cs[..., 0], cs[..., 1]
@@ -161,6 +163,20 @@ def act_read_matrix(m):
         else:
             read[i, m.jnt_qposadr[m.actuator_trnid[i, 0]]] = 1.0
     return read
+
+
+def act_vel_read_matrix(m):
+    """(nu, nv) float32 matrix mapping qvel -> actuator velocity (supports joint and fixed-tendon actuators)."""
+    import mujoco
+    vread = np.zeros((m.nu, m.nv), np.float32)
+    for i in range(m.nu):
+        if int(m.actuator_trntype[i]) == int(mujoco.mjtTrn.mjTRN_TENDON):
+            t = int(m.actuator_trnid[i, 0])
+            for w in range(m.tendon_adr[t], m.tendon_adr[t] + m.tendon_num[t]):
+                vread[i, m.jnt_dofadr[m.wrap_objid[w]]] = m.wrap_prm[w]
+        else:
+            vread[i, m.jnt_dofadr[m.actuator_trnid[i, 0]]] = 1.0
+    return vread
 
 
 def finger_pose0(m, joint_names, hand="sharpa"):

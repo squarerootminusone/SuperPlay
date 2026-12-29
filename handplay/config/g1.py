@@ -13,6 +13,8 @@ class G1Config:
                        "a file in handplay/data", bitwise=True)
     g1_kinds: str = opt("ball,bigbox,tool", "robot=g1: the object kinds in play (two_hand_objects.KINDS; the bank's "
                         "objects of other kinds are left out)", bitwise=True)
+    g1_tools: str = opt("p2p", "robot=g1: the tools' shapes: Play2Perfect's boxes and cylinders, or real (twelve scanned "
+                        "tools as exact smooth surfaces, handplay.real_tools; with g1_kinds=tool)", choices=("p2p", "real"), bitwise=True)
     g1_hands: str = opt("both", "robot=g1: both hands, or left: the right arm parked behind the table's near edge with "
                         "its hand still (its actions do nothing)", choices=("both", "left"), bitwise=True)
     g1_rim: float = opt(0.02, "robot=g1: height (m) of the 1 cm rim round the table, 0 for none (rounds 1 and 2: "
@@ -60,3 +62,23 @@ class G1Config:
                                  "exclusive zones |y|>=0.44m that physically force real handovers", min=0.3, bitwise=True)
     g1_torso_col: bool = opt(False, "robot=g1: enable forearm/wrist/hand collision with torso/pelvis/head so arms "
                              "cannot clip through the chest to cheat cross-table handovers", bitwise=True)
+    g1_elbow_down: bool = opt(False, "robot=g1: natural human elbow-down home IK (HOME x=+0.05 instead of -0.08, "
+                              "elbow-down seed, bottom-up z table) eliminating the inverted overhead elbow-up branch "
+                              "and shoulder_roll limit saturation", bitwise=True)
+    g1_adapt_sample: bool = opt(False, "robot=g1: automatic headroom-weighted group reset sampling: smoothly shifts "
+                                "batch resets from solved groups (gema >= g1_adapt_sat) to unsolved groups with "
+                                "w_g = floor + (1 - floor)*(1 - clip(gema_g/sat, 0, 1))^2, keeping >= floor rehearsal "
+                                "per group and uniform eval", bitwise=True)
+    g1_adapt_floor: float = opt(0.08, "g1_adapt_sample: minimum unnormalized rehearsal weight floor for solved groups",
+                                min=0.01, max=1.0, bitwise=True)
+    g1_adapt_sat: float = opt(25.0, "g1_adapt_sample: per-group gema goal rate treated as solved (>0: quadratic headroom; "
+                              "<0: scale-free inverse-progress priority w_g = 1 / (gema_g + |sat|))",
+                              min=-50.0, bitwise=True)
+    g1_arm_kp: float = opt(5.0, "robot=g1: multiplier on G1_GAINS arm kp (kv scaled by sqrt) when g1_arm_gains='default'",
+                           min=0.2, max=10.0, bitwise=True)
+    g1_arm_gains: str = opt("default", "robot=g1: arm PD gain source ('default'=G1_GAINS*g1_arm_kp, 'sdk'=unitree_sdk2_python "
+                            "60/1.5, 'rllab'=unitree_rl_lab 40/20 kd=1.0, 'mjlab'=mjlab 14.25/16.78, "
+                            "'viral'=VIRAL 50Hz RL heavy-hand 100/40/20 kd=5/2/2)",
+                            choices=("default", "sdk", "rllab", "mjlab", "viral"), bitwise=True)
+    g1_cross: str = opt("tips", "robot=g1: cross-side left-vs-right collision scope ('tips', 'all', or 'none')",
+                        choices=("tips", "all", "none"), bitwise=True)

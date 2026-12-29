@@ -35,6 +35,16 @@ G1_GAINS = (
     ("wrist_roll", 60.0, 3.0, 0.0036, 25.0), ("wrist", 40.0, 2.0, 0.0043, 5.0),
 )
 ARM_KP = 5.0                     # arm servos this much stiffer than G1_GAINS (kv by its root), limits as the G1's
+# Official Unitree G1 29-DoF arm gain presets:
+# - 2-tuple: ((N5020 kp, kv), (W4010 kp, kv))
+# - "viral": real-world 50 Hz RL heavy-hand tuning (VIRAL arXiv:2511.15200 Table 4: Sh P/R 100/5, Sh Y & Elbow 40/2, Wrists 20/2)
+G1_ARM_PRESETS = {
+    "sdk": ((60.0, 1.5), (60.0, 1.5)),           # unitree_sdk2_python g1_arm7_sdk_dds_example.py
+    "rllab": ((40.0, 1.0), (20.0, 1.0)),         # unitree_rl_lab UNITREE_G1_29DOF_CFG
+    "mjlab": ((14.2506, 0.9072), (16.7783, 1.0681)),  # mjlab g1_constants.py (10 Hz, zeta=2)
+    "viral": {"shoulder_pitch": (100.0, 5.0), "shoulder_roll": (100.0, 5.0), "shoulder_yaw": (40.0, 2.0),
+              "elbow": (40.0, 2.0), "wrist_roll": (20.0, 2.0), "wrist_pitch": (20.0, 2.0), "wrist_yaw": (20.0, 2.0)},
+}
 BASE6 = (("x", "slide", "1 0 0"), ("y", "slide", "0 1 0"), ("z", "slide", "0 0 1"),
          ("rz", "hinge", "0 0 1"), ("rx", "hinge", "1 0 0"), ("ry", "hinge", "0 1 0"))
 # the hand at the wrist's end: the Sharpa's root frame in wrist_yaw_link (the rubber hand's place); the hand's own z
@@ -153,8 +163,17 @@ def _strip_g1(root):
                 b.remove(el)
 
 
-def _gains(joint):
-    return next(g for g in G1_GAINS if g[0] in joint)
+def _gains(joint, preset="default", arm_kp=1.0):
+    nm, kp, kv, arma, lim = next(g for g in G1_GAINS if g[0] in joint)
+    if preset != "default" and preset in G1_ARM_PRESETS:
+        spec = G1_ARM_PRESETS[preset]
+        if isinstance(spec, dict):
+            kp, kv = next(v for k, v in spec.items() if k in joint)
+        else:
+            n5020, w4010 = spec
+            kp, kv = w4010 if ("wrist_pitch" in joint or "wrist_yaw" in joint) else n5020
+        return nm, kp, kv, arma, lim
+    return nm, kp * arm_kp, kv * (arm_kp ** 0.5), arma, lim
 
 
 def g1_xml(tool_body, base="puppet", timestep=0.02 / 3, iterations=50, cone="pyramidal", mu=1.0,

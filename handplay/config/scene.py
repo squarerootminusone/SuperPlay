@@ -31,6 +31,9 @@ class SceneConfig:
                        "(world i gets pool object (i + offset) % N; needs cone=pyramidal; reward and success on "
                        "Play2Perfect's fixed-size keypoints; the policy sees its object scale and scaled keypoints)",
                        choices=("", "p2p"), bitwise=True)
+    tool_file: str = opt("", "objects=p2p, or robot=g1 with g1_tools=real: scanned tools as exact smooth surfaces from this file "
+                         "(tools/build_tool_bank.py), each with its own mass; the KUKA takes every size, the G1 the original ones",
+                         bitwise=True)
     obj_per_type: int = opt(100, "objects: pool objects per distribution (Play2Perfect: 100 x 12 = 1,200)", min=1,
                             bitwise=True)
     obj_kp_reward: str = opt("scaled", "objects: the reward and success keypoints, scaled per world to the object "
@@ -70,6 +73,8 @@ class SceneConfig:
     hand_proxy: bool = opt(True, "hand_shapes=tight2/2c/3: contacts between the hand's own links, with the other hand and with "
                            "the torso use one shape per link (tight1's); off: every fitted shape, whose pairs grow with the "
                            "square of the shapes per link", bitwise=True)
+    hand_fine: bool = opt(False, "hand_shapes=exact: contacts between the hand's own links and with the other hand use the "
+                          "links' own surfaces instead of hand_proxy's shapes (those keep the torso)", bitwise=True)
     nativeccd: bool = opt(False, "MuJoCo's native CCD on in the scene (box-box by GJK/EPA); off: box-box by the "
                           "separating-axis routine, and MuJoCo C (the evaluator, the checks) collides cylinder pairs "
                           "with libccd, unlike the engine (native CCD); on is the setting that matches with cylinders",

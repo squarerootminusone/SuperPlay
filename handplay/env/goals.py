@@ -40,7 +40,7 @@ class GoalsMixin:
         corners), and per pool object its handle and head as boxes in the object's frame (a lying cylinder or capsule by
         its bounding box)."""
         import mujoco
-        sh = scene.sharpa_enclosing()
+        sh = scene.sharpa_enclosing(self.cfg.hand)
         pts, pb, pr, boxes = [], [], [], []
         for name, s in sh.items():
             b = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, name)
@@ -71,11 +71,13 @@ class GoalsMixin:
         cen = np.stack([np.zeros((N, 3)), np.stack([P["head_x"], np.zeros(N), np.zeros(N)], 1)], 1)
         half = np.stack([handle, P["head"]], 1)
         on = np.stack([np.ones(N, bool), P["head_on"].astype(bool)], 1)
+        if "tool_rows" in P:
+            cen = P["tool_rows"].reshape(N, 2, 7)[:, :, 3:6]
         f = lambda x: np.asarray(x, np.float32)
         return dict(pts=f(pts), pb=np.array(pb, np.int32), pr=f(pr),
                     boxes=[(b, f(c0), f(R), f(h)) for b, c0, R, h in boxes], cen=f(cen), half=f(half), on=on)
 
-    def _clear_pick(self, env, c, q, oxy, yaw, rest, oid):
+    def _clear_pick(self, env, c, q, oxy, yaw, rest, oid, q_rest=None):
         """The first of the K candidate placements (oxy (K, B, 2), yaw (K, B)) that keeps task.reset_clear between the
         hand at q (B, nq) and the object (the first one when none does): (B, 2), (B,)."""
         cl, gap = c["clear"], self.cfg.reset_clear
@@ -84,10 +86,21 @@ class GoalsMixin:
         pb = cl["pb"]
         X = xpos[:, pb] + jnp.einsum("bnij,nj->bni", xmat[:, pb], jnp.asarray(cl["pts"]))      # (B, Np, 3)
         K = oxy.shape[0]
-        opos = jnp.concatenate([oxy, jnp.broadcast_to(rest[None, :, None] + 1e-3, (K,) + rest.shape + (1,))], -1)
-        cs, sn = jnp.cos(yaw)[..., None], jnp.sin(yaw)[..., None]
+        dz = 1e-4 if q_rest is not None else 1e-3
+        opos = jnp.concatenate([oxy, jnp.broadcast_to(rest[None, :, None] + dz, (K,) + rest.shape + (1,))], -1)
+        cs, sn = jnp.cos(yaw), jnp.sin(yaw)                                                       # (K, B)
         d = X[None] - opos[:, :, None, :]                                                        # (K, B, Np, 3)
-        xo = jnp.stack([cs * d[..., 0] + sn * d[..., 1], -sn * d[..., 0] + cs * d[..., 1], d[..., 2]], -1)
+        if q_rest is not None:
+            R_rest = quat_mat(q_rest)                                                             # (B, 3, 3)
+            z0 = jnp.zeros_like(cs); o1 = jnp.ones_like(cs)
+            R_yaw = jnp.stack([jnp.stack([cs, -sn, z0], -1),
+                               jnp.stack([sn, cs, z0], -1),
+                               jnp.stack([z0, z0, o1], -1)], -2)                                  # (K, B, 3, 3)
+            R_obj = mm(R_yaw, R_rest[None])                                                       # (K, B, 3, 3)
+            xo = jnp.einsum("kbji,kbpj->kbpi", R_obj, d)                                          # (K, B, Np, 3)
+        else:
+            xo = jnp.stack([cs[..., None] * d[..., 0] + sn[..., None] * d[..., 1],
+                            -sn[..., None] * d[..., 0] + cs[..., None] * d[..., 1], d[..., 2]], -1)
         cen, half = jnp.asarray(cl["cen"])[oid], jnp.asarray(cl["half"])[oid]                     # (B, 2, 3)
         on = jnp.asarray(cl["on"])[oid]                                                            # (B, 2)
         rel = jnp.abs(xo[:, :, :, None, :] - cen[None, :, None]) - half[None, :, None]           # (K, B, Np, 2, 3)
@@ -95,9 +108,12 @@ class GoalsMixin:
         bad = jnp.any((out < jnp.asarray(cl["pr"])[None, None, :, None] + gap) & on[None, :, None, :], (2, 3))
         sg = np.stack(np.meshgrid(*[[-1.0, 1.0]] * 3, indexing="ij"), -1).reshape(-1, 3).astype(np.float32)
         co = cen[:, :, None, :] + half[:, :, None, :] * sg[None, None]                             # (B, 2, 8, 3)
-        cw = jnp.stack([cs[..., None] * co[None, ..., 0] - sn[..., None] * co[None, ..., 1],
-                        sn[..., None] * co[None, ..., 0] + cs[..., None] * co[None, ..., 1],
-                        jnp.broadcast_to(co[None, ..., 2], (K,) + co.shape[:-1])], -1) + opos[:, :, None, None, :]
+        if q_rest is not None:
+            cw = jnp.einsum("kbij,bpcj->kbpci", R_obj, co) + opos[:, :, None, None, :]
+        else:
+            cw = jnp.stack([cs[..., None, None] * co[None, ..., 0] - sn[..., None, None] * co[None, ..., 1],
+                            sn[..., None, None] * co[None, ..., 0] + cs[..., None, None] * co[None, ..., 1],
+                            jnp.broadcast_to(co[None, ..., 2], (K,) + co.shape[:-1])], -1) + opos[:, :, None, None, :]
         for b, c0, R, h in cl["boxes"]:                 # the object's corners inside the palm's or pinky_MC's box
             Cw = xpos[:, b] + jnp.einsum("bij,j->bi", xmat[:, b], jnp.asarray(c0))                # (B, 3)
             Rw = jnp.einsum("bij,jk->bik", xmat[:, b], jnp.asarray(R))                            # (B, 3, 3)
@@ -163,10 +179,11 @@ class GoalsMixin:
             return rot_deg * (math.pi / 180.0)
         return math.radians(self.cfg.p2p_rot_tol if self.cfg.p2p_rot_tol > 0 else self.cfg.p2p_rot_tol1)
 
-    def _near_goal(self, dmax, rot, tol):
-        """Play2Perfect's test (the farthest keypoint within 1.5 x the tolerance), and the angle limit if there is one."""
-        near = dmax <= 1.5 * tol
-        return near & (rot <= self._rot_tol_rad(tol)) if (self.cfg.p2p_rot_tol > 0 or self.cfg.p2p_rot_tol1 > 0) else near
+    def _near_goal(self, dmax, rot, tol, scale=1.0):
+        """Play2Perfect's test (the farthest keypoint within 1.5 x the tolerance), and the angle limit if there is one.
+        scale < 1.0 tightens the threshold (used for reward-only tightening via task.near_rew_scale)."""
+        near = dmax <= 1.5 * tol * scale
+        return near & (rot <= self._rot_tol_rad(tol) * scale) if (self.cfg.p2p_rot_tol > 0 or self.cfg.p2p_rot_tol1 > 0) else near
 
     def _chain(self, env, s2, a, dmax, rot, z, tgt, tipc, up):
         """after() with Play2Perfect's goals (cfg.goals = p2p): goal hits, the next goal, the tolerance curriculum."""

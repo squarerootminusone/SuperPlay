@@ -188,6 +188,8 @@ def p2p_block(P, geoms, dtype=np.float32):
     """Per pool object, the engine's object_size block (N, 7 K) for the scene's object geoms (size, centre, on)
     and the body_inertial row (N, 7): mass, principal moments, centre-of-mass offset from the build's
     (com_x - P2P_IPOS0, 0, 0)."""
+    if "tool_rows" in P:      # real tools (real_tools.swap)
+        return P["tool_rows"].astype(dtype), P["tool_inert"].astype(dtype)
     N = len(P["mass"])
     blk = []
     for gname in geoms:

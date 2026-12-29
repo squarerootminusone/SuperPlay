@@ -52,7 +52,7 @@ def _pool_rows(m, pool):
     oid = m["oid"].astype(int)
     typ, dist, cyl = pool["P"]["type"][oid], pool["P"]["dist"][oid], pool["P"]["cyl"][oid]
     out = {}
-    for k, t in enumerate(p2p_objects.TYPES):
+    for k, t in enumerate(pool["P"].get("type_names", p2p_objects.TYPES)):
         if (typ == k).any():
             out[f"success_{t}"] = float(np.mean(m["succ"][typ == k]))
             out[f"lifted_{t}"] = float(np.mean(m["lifted"][typ == k] > 0))
@@ -541,7 +541,7 @@ class ChainEvaluator:
         if pool is not None and "oid" in m:
             from handplay import p2p_objects
             typ = pool["P"]["type"][m["oid"].astype(int)]
-            for k, t in enumerate(p2p_objects.TYPES):
+            for k, t in enumerate(pool["P"].get("type_names", p2p_objects.TYPES)):
                 if (typ == k).any():
                     out[f"goals_{t}"] = f(g[typ == k])
         if touch is not None:                          # two hands: per object kind, handovers reached, hands on the object

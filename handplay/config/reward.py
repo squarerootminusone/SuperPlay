@@ -44,6 +44,9 @@ class RewardConfig:
     w_near: float = opt(0.0, "goals=p2p: reward of each step that counts towards a goal (keypoints within 1.5 x the "
                         "tolerance; hold_steps of them reach it). Play2Perfect: 100, half a metre of its progress reward",
                         min=0.0, bitwise=True)
+    near_rew_scale: float = opt(1.0, "goals=p2p: scale (< 1.0 tightens) the keypoint and angle threshold where w_near "
+                                "is paid, while keeping the goal-advancement threshold unchanged (e.g. 0.90 = 10% tighter "
+                                "reward core inside the goal zone)", min=0.1, max=1.0, bitwise=True)
     reward: str = opt("levels", "levels: every step pays for how good its state is (w_reach, w_lift, w_goal, w_bonus, w_far, "
                       "w_act). changes: every step pays for what it changed, c_reach x metres the fingertips got closer to the "
                       "tool (summed over the five), c_lift x the share of the goal height gained, c_goal x metres the "

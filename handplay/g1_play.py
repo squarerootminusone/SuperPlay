@@ -23,7 +23,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from . import bimanual, g1, geom, scene, sharpa, two_hand_objects as tho
+from . import bimanual, g1, geom, real_tools, scene, sharpa, two_hand_objects as tho
 from .env import F32, HandPlay, KP_P2P, mv, norm, quat_mat
 
 DATA = Path(__file__).resolve().parent / "data"
@@ -93,6 +93,12 @@ class G1Play(HandPlay):
             "task.robot=g1: ball objects require task.obj_capsule=true (cylinder balls collapse to 0.2 mm flat disks)"
         keep = np.flatnonzero(np.isin(P["kind"], [tho.KINDS.index(k) for k in kinds]))
         assert len(keep), f"task.g1_kinds={cfg.g1_kinds!r}: no such objects in the bank's pool"
+        file = cfg.tool_file if cfg.g1_tools == "real" else ""
+        assert file or not cfg.tool_file, "task.robot=g1: task.tool_file with task.g1_tools=real"
+        if file:
+            assert kinds == ["tool"], "task.tool_file: tools only (task.g1_kinds=tool)"
+            scans = real_tools.pool(file, original=True)
+            keep = real_tools.take(scans, P, keep)
         P = {k: v[keep] for k, v in P.items()}
         if cfg.obj_mass_scale != 1.0:
             for k in ("mass", "inertia"):
@@ -103,11 +109,16 @@ class G1Play(HandPlay):
         # the bank on the device in float16 (positions to 0.25 mm, rotations to 0.06 deg): half the program's constants
         self.goal_bank = {k: z[k][keep].astype(np.float16) for k in ("start_pos", "start_quat", "pos", "quat")}
         self.goal_bank["zone"] = z["zone"][keep].astype(np.int8)
+        if cfg.g1_tools == "real":
+            P, self.goal_bank = real_tools.place(scans, P, self.goal_bank) if file else real_tools.swap(P, self.goal_bank)
+            self.pool = P
         hand = geom.count_handovers(z["start_zone"][keep], z["zone"][keep])
         self.hand_cum = np.concatenate([np.zeros(hand.shape[:2] + (1,), int), np.cumsum(hand, -1)], -1)
         self.bank_info = dict(file=cfg.g1_bank, objects=int(len(keep)), chains=int(z["pos"].shape[1]),
                               n_eval=self.n_eval, goals=int(z["pos"].shape[2]))
         self.p2p_b = dict(scene.p2p_bounds(P), capsule=cfg.obj_capsule)
+        if cfg.g1_tools == "real":
+            self.p2p_b = real_tools.bounds(P, self.p2p_b)
         self.p2p_g = scene.p2p_geoms(self.p2p_b)
         self.xml = self._build()
 
@@ -142,7 +153,7 @@ class G1Play(HandPlay):
         c = self.cfg
         h = c.hand if c.hand != "shadow" else "sharpa"
         hand = scene.compose(timestep=c.timestep, mass=c.mass, mu=c.mu, self_pairs=c.self_pairs, self_margin=c.self_margin,
-                             hand_shapes=c.hand_shapes, hand_proxy=c.hand_proxy, hand_contact=c.hand_solimp + (";" + c.hand_solref if c.hand_solref else ""),
+                             hand_shapes=c.hand_shapes, hand_proxy=c.hand_proxy, hand_fine=c.hand_fine, hand_contact=c.hand_solimp + (";" + c.hand_solref if c.hand_solref else ""),
                              self_contact=c.self_solimp, hand_margin=c.hand_margin, hand_pad=c.hand_pad, cone=c.cone,
                              hand=h, nativeccd=c.nativeccd)
         mu = c.mu_rest if c.mu_rest > 0 else c.mu
@@ -153,11 +164,13 @@ class G1Play(HandPlay):
         solimp = c.obj_solimp + (";" + c.obj_solref if c.obj_solref or c.obj_solmix else "") + (
             f";{c.obj_solmix:g}" if c.obj_solmix else "")
         tbl = dict(g1.TABLE, half_y=c.g1_table_half_y) if abs(c.g1_table_half_y - g1.TABLE["half_y"]) > 1e-6 else None
-        xml = g1.build(scene.p2p_body(self.p2p_b, mu, solimp), hand, mu=mu, table=tbl, cross="tips", rim=c.g1_rim,
-                       mount_roll=c.g1_mount_roll, torso_col=c.g1_torso_col, hand=h)
+        xml = g1.build(scene.p2p_body(self.p2p_b, mu, solimp), hand, mu=mu, fine=c.hand_fine, table=tbl, cross=c.g1_cross, rim=c.g1_rim,
+                       arm_kp=c.g1_arm_kp, arm_gains=c.g1_arm_gains, mount_roll=c.g1_mount_roll, torso_col=c.g1_torso_col, hand=h)
         if c.obj_condim != 3:
             xml = scene.set_obj_condim(xml, c.obj_condim, c.obj_torsion, c.obj_rolling)
         xml = sharpa.with_surfaces(xml, h, c.hand_shapes)
+        if c.g1_tools == "real":
+            xml = real_tools.with_surfaces(xml, c.tool_file, original=True)
         return geom.patch_option(xml, c.ccd_tol, c.ccd_iters, c.impratio)
 
     def visual_xml(self, g1_meshes=True):
@@ -174,10 +187,9 @@ class G1Play(HandPlay):
         return tuple(g1.hand_root(s, hand=h) for s in g1.SIDES)
 
     def arm_gains(self):
-        """The arm servos' kp and kd (14 each) as g1.build makes them (G1's gains, kp x ARM_KP, kd x sqrt(ARM_KP))."""
-        k = bimanual.ARM_KP
-        g = [bimanual._gains(n) for n in self.arm_joints()]
-        return [x[1] * k for x in g], [x[2] * k ** 0.5 for x in g]
+        """The arm servos' kp and kd (14 each) as g1.build makes them."""
+        g = [bimanual._gains(n, preset=self.cfg.g1_arm_gains, arm_kp=float(self.cfg.g1_arm_kp)) for n in self.arm_joints()]
+        return [x[1] for x in g], [x[2] for x in g]
 
     def _servo(self, xml):
         return xml
@@ -218,10 +230,11 @@ class G1Play(HandPlay):
             arm_v = fing_v = None
         # the start pose: fingers bent a little and the thumbs opposed (scene.pose0), the palms at g1.HOME by IK
         pose0 = geom.finger_pose0(m, L["joint_names"], cfg.hand if cfg.hand != "shadow" else "sharpa")
-        target = dict(g1.HOME, **({"right": PARK} if cfg.g1_hands == "left" else {}))
+        home_base = g1.HOME_ELBOW_DOWN if cfg.g1_elbow_down else g1.HOME
+        target = dict(home_base, **({"right": PARK} if cfg.g1_hands == "left" else {}))
         d = mujoco.MjData(m)
         d.qpos[:] = pose0
-        g1.home(m, d, target)
+        g1.home(m, d, target, iters=120 if cfg.g1_elbow_down else 80, elbow_down=cfg.g1_elbow_down)
         pose0[L["base_q"]] = d.qpos[L["base_q"]]
         err = {s: float(np.linalg.norm(d.site_xpos[L["palm_sites"][i]] - np.array(target[s]))) for i, s in enumerate(g1.SIDES)}
         # (g1.home holds the palm exactly palm down and gives up a few cm of position for it: 2.5 cm at g1.HOME)
@@ -243,18 +256,29 @@ class G1Play(HandPlay):
                 d_z = mujoco.MjData(m)
                 d_z.qpos[:] = pose0
                 Rs = {s: g1.palm_orient(s, rolls[s]) for s in g1.SIDES}
-                for idx in range(len(home_z_grid) - 1, -1, -1):
+                if cfg.g1_elbow_down:
+                    # Seed from natural elbow-down posture and sweep bottom-up (0.15 -> 0.30) so every height stays
+                    # cleanly elbow-down with 0 mm IK error and zero inverted overhead branch contamination.
+                    for s in sides_ik:
+                        wr0 = (1.40 - float(rolls[s])) if s == "left" else -(1.40 - float(rolls[s]))
+                        d_z.qpos[arm_qadr[s]] = [0.0, 0.25 if s == "left" else -0.25, 0.0, -0.30,
+                                                 float(np.clip(wr0, -1.5, 1.5)), 0.0, 0.0]
+                    mujoco.mj_forward(m, d_z)
+                    order = range(len(home_z_grid))
+                else:
+                    order = range(len(home_z_grid) - 1, -1, -1)
+                for idx in order:
                     z_val = float(home_z_grid[idx])
                     for s_i, s in enumerate(sides_ik):
                         yy = y_abs if s == "left" else -y_abs
-                        tgt_p = np.array([g1.HOME[s][0], yy, z_val], float)
-                        q_arm = bimanual.ik(m, d_z, arm_dofs[s], L["palm_sites"][s_i], tgt_p, Rs[s], iters=100)
+                        tgt_p = np.array([home_base[s][0], yy, z_val], float)
+                        q_arm = bimanual.ik(m, d_z, arm_dofs[s], L["palm_sites"][s_i], tgt_p, Rs[s], iters=120 if cfg.g1_elbow_down else 100)
                         d_z.qpos[arm_qadr[s]] = q_arm
                     mujoco.mj_forward(m, d_z)
                     for s_i, s in enumerate(sides_ik):
                         yy = y_abs if s == "left" else -y_abs
                         e_z = float(np.linalg.norm(d_z.site_xpos[L["palm_sites"][s_i]]
-                                                   - np.array([g1.HOME[s][0], yy, z_val])))
+                                                   - np.array([home_base[s][0], yy, z_val])))
                         assert e_z < tol, f"IK table rolls={rolls} z={z_val:.2f} {s}: err={e_z:.3f} m"
                     tbl[idx] = d_z.qpos[L["base_q"]]
                 return tbl
@@ -314,7 +338,7 @@ class G1Play(HandPlay):
             for p_tgt, R_tgt in mid_specs:
                 d_m = mujoco.MjData(m)
                 d_m.qpos[:] = pose0
-                g1.home(m, d_m, p_tgt, palm_R=R_tgt, iters=120)
+                g1.home(m, d_m, p_tgt, palm_R=R_tgt, iters=120, elbow_down=cfg.g1_elbow_down)
                 for side in g1.SIDES:
                     sid = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, g1.palm_site(side))
                     err = float(np.linalg.norm(d_m.site_xpos[sid] - np.asarray(p_tgt[side])))
@@ -427,7 +451,14 @@ class G1Play(HandPlay):
         c, cfg = self.consts(env), self.cfg
         L = c["L"]
         N = len(c["pool"]["rest_z"])
-        oid = (jnp.arange(B) + jnp.floor(rnd.uniform((), 0.0, N)).astype(jnp.int32)) % N
+        oid_probs = getattr(self, "_oid_probs_live", None)
+        if oid_probs is not None:
+            cdf = jnp.cumsum(oid_probs)
+            cdf = cdf / jnp.maximum(cdf[-1], 1e-12)
+            u = rnd.uniform((B,), 0.0, 1.0)
+            oid = jnp.clip(jnp.sum(u[:, None] >= cdf[None, :-1], axis=-1), 0, N - 1).astype(jnp.int32)
+        else:
+            oid = (jnp.arange(B) + jnp.floor(rnd.uniform((), 0.0, N)).astype(jnp.int32)) % N
         q = jnp.broadcast_to(jnp.asarray(c["pose0"]), (B, env.nq))
         if cfg.g1_home_z or cfg.g1_home_pose:
             zh = self._reset_home_z(c, rnd, oid, B) if cfg.g1_home_z else jnp.full((B,), 0.30, F32)
@@ -456,6 +487,7 @@ class G1Play(HandPlay):
         extra = {"oid": oid.astype(F32), "since": zero, "goals": zero, "near": zero, "tol": zero - 1.0, "gema": zero - 1.0,
                  "clk": zero, "gseed": rnd.uniform((B,), 0.0, 2.0 ** 24)}
         p0, q0 = self._start(extra)
+        rest_start = jnp.maximum(p0[:, 2] - 1e-4, 1e-3)
         gfields = self._goal_fields(extra)
         if cfg.g1_midair_p > 0 and c.get("home_midair_q") is not None:
             is_mid = rnd.uniform((B,), 0.0, 1.0) < float(cfg.g1_midair_p)
@@ -482,7 +514,7 @@ class G1Play(HandPlay):
         tgt = jnp.clip(q @ jnp.asarray(c["read"]).T, jnp.asarray(c["lo"]), jnp.asarray(c["hi"]))
         aux = {"tgt": tgt, **gfields, "goal_angle": zero, "tipc": jnp.zeros((B, len(L["tip_bodies"])), F32),
                "hold": zero, "succ": zero, "lifted": zero, "regrasp": zero,
-               "rest_z": jnp.asarray(c["pool"]["rest_z"])[oid], **extra}
+               "rest_z": rest_start, **extra}
         if cfg.w_band > 0 or cfg.grip_r0 > 0:
             aux["hforce"] = zero
         if cfg.critic_extra == "contact":
@@ -498,7 +530,7 @@ class G1Play(HandPlay):
         o = L["obj_q"]
         p0, q0 = self._start(a)
         qpos = ts.qpos.at[:, o:o + 3].set(p0).at[:, o + 3:o + 7].set(q0)
-        aux = {**a, **self._goal_fields(a)}
+        aux = {**a, **self._goal_fields(a), "rest_z": jnp.maximum(p0[:, 2] - 1e-4, 1e-3)}
         # Always reset arms & targets to clean eval start pose so g1_midair_p / varieties / g1_home_z never leak into eval
         if c.get("home_q_grid") is not None:
             eval_z = float(self.cfg.g1_eval_z) if self.cfg.g1_eval_z > 0 else 0.30
@@ -575,8 +607,11 @@ class G1Play(HandPlay):
             d["object_kind"] = jnp.asarray(c["pool"]["kind"])[oid]
         if self.cfg.obs_objvel:
             d["object_vel"] = jnp.concatenate([s.qvel[:, ov:ov + 3], 0.1 * s.qvel[:, ov + 3:ov + 6]], -1)
-        if self.cfg.obs_effort:
-            d["servo_effort"] = self._finger_load(env, c, s)
+        if self.cfg.effort_hist == 0:
+            if self.cfg.obs_effort:
+                d["servo_effort"] = self._finger_load(env, c, s)
+            if self.cfg.obs_arm_effort:
+                d["arm_effort"] = self._servo_effort_obs(env, c, s, fingers=False, arm=True)
         if self.cfg.obs_mass:
             d["object_mass"] = jnp.log(jnp.asarray(c["pool"]["inert"])[oid, :1] / 0.1)
         if self.cfg.obs_barrier:

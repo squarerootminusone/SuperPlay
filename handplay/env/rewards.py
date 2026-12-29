@@ -68,6 +68,48 @@ class RewardsMixin:
         q = s2.qpos @ jnp.asarray(c["read"]).T
         return (s2.aux["tgt"] - q)[:, jnp.asarray(idx)] * jnp.asarray(k)
 
+    def _servo_effort_spec(self, env, c, fingers=None, arm=None):
+        """Cache and return exact MuJoCo actuator torque-fraction readouts (idx, gain0, bias0, bias1, bias2, lim, vread)
+        for active finger and/or arm actuators (realistic motor current / joint torque sensor proxy)."""
+        cfg = self.cfg
+        if fingers is None:
+            fingers = bool(cfg.obs_effort)
+        if arm is None:
+            arm = bool(cfg.obs_arm_effort)
+        key = ("_seff", fingers, arm)
+        if c.get(key) is None:
+            m = env.original
+            dpos = np.asarray(c["dscale"]) > 0
+            is_arm = np.isin(np.arange(m.nu), c["L"]["base_act"])
+            sel = np.zeros(m.nu, bool)
+            if fingers:
+                sel |= dpos & ~is_arm
+            if arm:
+                sel |= dpos & is_arm
+            idx = np.nonzero(sel)[0]
+            lim = np.where(m.actuator_forcelimited[idx], np.abs(m.actuator_forcerange[idx]).max(-1), 1.0).astype(np.float32)
+            lim = np.maximum(lim, 1e-6)
+            vread = geom.act_vel_read_matrix(m)[idx]
+            read_i = np.asarray(c["read"], np.float32)[idx]
+            g0 = m.actuator_gainprm[idx, 0].astype(np.float32)
+            b0 = m.actuator_biasprm[idx, 0].astype(np.float32)
+            b1 = m.actuator_biasprm[idx, 1].astype(np.float32)
+            b2 = m.actuator_biasprm[idx, 2].astype(np.float32)
+            c[key] = (idx, read_i, vread, g0, b0, b1, b2, lim)
+        return c[key]
+
+    def _servo_effort_dim(self, env):
+        c = self.consts(env)
+        return int(len(self._servo_effort_spec(env, c)[0]))
+
+    def _servo_effort_obs(self, env, c, s2, fingers=None, arm=None):
+        """(B, K) exact clamped actuator torque fraction clip((gain0*tgt + bias0 + bias1*q + bias2*qvel)/lim, -1, 1)."""
+        idx, read_i, vread, g0, b0, b1, b2, lim = self._servo_effort_spec(env, c, fingers=fingers, arm=arm)
+        q_a = s2.qpos @ jnp.asarray(read_i).T
+        v_a = s2.qvel @ jnp.asarray(vread).T
+        tau = s2.aux["tgt"][:, jnp.asarray(idx)] * jnp.asarray(g0) + jnp.asarray(b0) + q_a * jnp.asarray(b1) + v_a * jnp.asarray(b2)
+        return jnp.clip(tau / jnp.asarray(lim), -1.0, 1.0)
+
     def _speed_cost(self, c, s2):
         """Play2Perfect's joint-speed penalty (its reward_utils.action_penalty: an L1 norm of the joint velocities),
         with the corner at zero rounded (quadratic below 0.05 rad/s) so that its slope is defined at rest."""
@@ -98,7 +140,7 @@ class RewardsMixin:
         terms["act"] = -self._speed_cost(c, s2)
         if cfg.goals == "p2p" and cfg.w_near > 0:
             step_tol = jnp.where(s.aux["tol"] > 0, s.aux["tol"], s2.aux["tol"])
-            near = self._near_goal(*(jax.lax.stop_gradient(x) for x in (*err, step_tol)))
+            near = self._near_goal(*(jax.lax.stop_gradient(x) for x in (*err, step_tol)), scale=cfg.near_rew_scale)
             terms["near"] = cfg.w_near * near.astype(F32)
         return sum(terms.values()), terms
 
@@ -129,7 +171,7 @@ class RewardsMixin:
         goal = {g: s.aux[g] for g in ("goal_pos", "goal_R", "goal_kp")}
         _, d_max, _, rot = self.errors(env, s2._replace(aux={**s2.aux, **goal}), F)
         step_tol = jnp.where(s.aux["tol"] > 0, s.aux["tol"], s2.aux["tol"])
-        near = self._near_goal(*(jax.lax.stop_gradient(x) for x in (d_max, rot, step_tol)))
+        near = self._near_goal(*(jax.lax.stop_gradient(x) for x in (d_max, rot, step_tol)), scale=self.cfg.near_rew_scale)
         terms = {"reach": k * 50.0 * tip * (1.0 - up),
                  "lift": k * 20.0 * jnp.clip(0.05 + op[:, 2] - s.aux["rest_z"], 0.0, 0.5) * (1.0 - up),
                  "lifted": k * 300.0 * (up - s.aux["rec_lift"]), "closer": k * 200.0 * kp * up,
@@ -315,7 +357,7 @@ class RewardsMixin:
         near = None
         step_tol = jnp.where(s.aux["tol"] > 0, s.aux["tol"], s2.aux["tol"]) if cfg.goals == "p2p" else None
         if cfg.goals == "p2p" and cfg.w_near > 0:
-            near = self._near_goal(*(jax.lax.stop_gradient(x) for x in (d_max, rot, step_tol)))
+            near = self._near_goal(*(jax.lax.stop_gradient(x) for x in (d_max, rot, step_tol)), scale=cfg.near_rew_scale)
             terms["near"] = cfg.w_near * near.astype(F32)
             if cfg.near_rot > 0:                       # pays the change of g: holding still earns nothing, closing the angle does
                 rtol = self._rot_tol_rad(step_tol)

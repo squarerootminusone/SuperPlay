@@ -108,6 +108,12 @@ task:
   push_p_lo: 0.00025
   push_p_hi: 0.025
   act_hist: 4
+  # Realistic servo-effort feedback (clamped actuator torque fraction with 2% FS Gaussian noise + delay_obs lag):
+  # 8 frames (160 ms) of finger + arm torque history (2 h GH200 ablation: +2.1 to +3.0 goals, 3x ==50, 99.6% lift).
+  obs_effort: true
+  obs_arm_effort: true
+  effort_hist: 8
+  noise_effort: 0.02
   # Since 24 Dec the policy and the critic are told the tool's mass. By itself this adds a little performance; we use it in the
   # hope of optimizing a network that knows the weight and later does its own identification of it (estimates the weight from
   # what it feels, instead of being given it). With w_grip = 16 tools under 50 g are held with about 10 N instead of 16 N,

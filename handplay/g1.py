@@ -51,8 +51,13 @@ MOUNT_ROLL = -np.pi / 2
 RIM, RIM_T = 0.02, 0.01                  # a 2 cm rim, 1 cm thick, round the table (no rolling friction:
                                          # a ball let go anywhere would roll off a bare table)
 HOME = {"left": (-0.08, 0.24, 0.30), "right": (-0.08, -0.24, 0.30)}   # palms at the start: above any object
+HOME_ELBOW_DOWN = {"left": (0.05, 0.24, 0.30), "right": (0.05, -0.24, 0.30)}
 # the start pose of the arms before the palms are placed (hoiscript's G1_POSE)
 POSE = {"shoulder_pitch": -0.45, "left_shoulder_roll": 0.15, "right_shoulder_roll": -0.15, "elbow": 1.0}
+# natural human elbow-down IK seed (elbows 13-17 cm below shoulders, wrist_roll pre-rotated near palm_down under -pi/2)
+POSE_ELBOW_DOWN = {"shoulder_pitch": 0.0, "left_shoulder_roll": 0.25, "right_shoulder_roll": -0.25,
+                   "shoulder_yaw": 0.0, "elbow": -0.30, "left_wrist_roll": 1.40, "right_wrist_roll": -1.40,
+                   "wrist_pitch": 0.0, "wrist_yaw": 0.0}
 CROSS_BODIES = ("hand_C_MC", "_DP", "wrist_yaw_link", "wrist_pitch_link")   # cross="tips": these bodies' shapes
 
 
@@ -197,7 +202,7 @@ def _side(name):
 
 
 def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT_Z, cross="tips", arm_kp=bimanual.ARM_KP,
-          mount_roll=MOUNT_ROLL, lean=LEAN, rim=RIM, visual=False, torso_col=False, hand="sharpa"):
+          mount_roll=MOUNT_ROLL, lean=LEAN, rim=RIM, visual=False, torso_col=False, hand="sharpa", fine=False, arm_gains="default"):
     """MJCF text of the G1 with two Sharpa hands at the table with one object.
 
     obj_body: the object's MJCF <body name="obj"> (text or element), placed by the caller's state (here on the table at
@@ -232,7 +237,7 @@ def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT
                 g.set("conaffinity", "2")
             else:
                 g.set("contype", "1")
-                arm_hit = torso_col and any(k in name for k in ("elbow", "wrist", "hand_C_MC"))
+                arm_hit = torso_col and any(k in name for k in ("shoulder_yaw", "elbow", "wrist", "hand_C_MC"))
                 g.set("conaffinity", "64" if arm_hit else "0")
     # the hands
     roll = np.array([np.cos(mount_roll / 2), np.sin(mount_roll / 2), 0, 0])
@@ -278,11 +283,11 @@ def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT
     meta_h = scene.hand_meta(hand)
     if hand == "sharpa":
         cross_keys = CROSS_BODIES
-        torso_keys = ("elbow", "wrist", "hand_C_MC", "_DP")
+        torso_keys = ("shoulder_yaw", "elbow", "wrist", "hand_C_MC", "_DP")
     else:
         hb = [n[len("left_"):] if n.startswith("left_") else n for n in meta_h.get("cross_bodies", [meta_h["root"]] + meta_h["tips"])]
         cross_keys = tuple(hb) + ("wrist_yaw_link", "wrist_pitch_link")
-        torso_keys = ("elbow", "wrist") + tuple(hb)
+        torso_keys = ("shoulder_yaw", "elbow", "wrist") + tuple(hb)
 
     def _walk_cross(body, inherited_cls):
         cur_cls = body.get("childclass") or inherited_cls
@@ -295,9 +300,14 @@ def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT
                 proxy = any((g.get("name") or "").endswith("_x") for g in body.findall("geom"))
                 for g in body.findall("geom"):
                     if proxy:                                       # (hand_proxy) only the link's one proxy shape
-                        if (g.get("name") or "").endswith("_x"):
-                            g.set("contype", str(ct if do_cross else 0))
-                            g.set("conaffinity", str((ca if do_cross else 0) | (64 if do_torso else 0)))
+                        one, x = (g.get("name") or "").endswith("_x"), do_cross and not fine
+                        if one:
+                            g.set("contype", str(ct if x else 0))
+                            g.set("conaffinity", str((ca if x else 0) | (64 if do_torso else 0)))
+                        elif fine and do_cross:                     # (hand_fine) the other hand meets the link's own shapes
+                            own = con_defaults.get(g.get("class") or cur_cls, (1, 1))[0]
+                            g.set("contype", str(int(g.get("contype", own)) | ct))
+                            g.set("conaffinity", str(ca))
                         continue
                     gcls = g.get("class") or cur_cls
                     dct, dca = con_defaults.get(gcls, (1, 1))
@@ -319,8 +329,7 @@ def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT
     for side in SIDES:
         for n in arm_joints(side):
             j = next(x for x in pelvis.iter("joint") if x.get("name") == n)
-            _, kp, kv, arma, lim = bimanual._gains(n)
-            kp, kv = kp * arm_kp, kv * arm_kp ** 0.5
+            _, kp, kv, arma, lim = bimanual._gains(n, preset=arm_gains, arm_kp=arm_kp)
             j.set("armature", str(arma))
             ET.SubElement(act, "position", name=f"A_{n}", joint=n, kp=f"{kp:g}", kv=f"{kv:g}",
                           forcerange=f"{-lim} {lim}", ctrlrange=j.get("range") or "-3.14 3.14")
@@ -439,15 +448,24 @@ def counts(m):
                 npair=int(m.npair))
 
 
-def home(m, d, palm_pos, palm_R=None, iters=80):
-    """In place: the arms' joints of d (start pose POSE, then damped least squares per arm) placing each palm site at
-    palm_pos[side] (with orientation palm_R[side] if given, else palm down with the fingers away from the robot)."""
+def home(m, d, palm_pos, palm_R=None, iters=80, elbow_down=False):
+    """In place: the arms' joints of d (start pose POSE or POSE_ELBOW_DOWN, then damped least squares per arm) placing
+    each palm site at palm_pos[side] (with orientation palm_R[side] if given, else palm down with the fingers away from
+    the robot)."""
     import mujoco
+    seed = POSE_ELBOW_DOWN if elbow_down else POSE
     for j in range(m.njnt):
         n = m.joint(j).name
-        for key, val in POSE.items():
-            if key in n and not bimanual._is_hand_joint(n):
-                d.qpos[m.jnt_qposadr[j]] = val
+        if bimanual._is_hand_joint(n):
+            continue
+        for key, val in seed.items():
+            if key in n:
+                # When custom palm_R is supplied with elbow_down, keep wrist_roll neutral (0.0) so palm_in/palm_up
+                # don't twist past wrist_roll limits.
+                if elbow_down and palm_R is not None and "wrist_roll" in key:
+                    d.qpos[m.jnt_qposadr[j]] = 0.0
+                else:
+                    d.qpos[m.jnt_qposadr[j]] = val
     for side in SIDES:
         jid = [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n) for n in arm_joints(side)]
         dofs = [int(m.jnt_dofadr[j]) for j in jid]

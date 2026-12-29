@@ -9,7 +9,7 @@ from nablaengine.envs.dmc import Spec
 
 from .. import geom, scene
 from ..ball_play import BALL_GOALS, BallPlayMixin
-from ..so3 import F32, mat2quat, mm, mv, norm, quat_mat, rodrigues
+from ..so3 import F32, mat2quat, mm, mv, norm, quat_mat, quat_mul, rodrigues
 from .constants import GOAL_DRAWS, KP, KP_P2P, P2P_BOX_Y, P2P_FALL, P2P_VOL_HI, P2P_VOL_LO
 from .contacts import ContactsMixin
 from .goals import GoalsMixin
@@ -51,14 +51,22 @@ class HandPlay(ContactsMixin, GoalsMixin, RewardsMixin, BallPlayMixin, Spec):
             assert cfg.invweight in ("per_world", "per_world_mass"), (
                 "task.objects=p2p: task.invweight=per_world (or per_world_mass); with 'model' every world's contact "
                 "weights come from the build body's placeholder inertial")
-            self.pool = p2p_objects.pool(per_type=cfg.obj_per_type, cylinders=cfg.obj_cyl,
-                                         types=p2p_objects.TYPES if cfg.obj_cuboids else p2p_objects.P2P_TYPES)
+            if cfg.tool_file:
+                from handplay import real_tools
+                assert not (cfg.obj_mass or cfg.obj_cuboids), "task.tool_file: the tools have their own masses and shapes"
+                self.pool = real_tools.pool(cfg.tool_file)
+            else:
+                self.pool = p2p_objects.pool(per_type=cfg.obj_per_type, cylinders=cfg.obj_cyl,
+                                             types=p2p_objects.TYPES if cfg.obj_cuboids else p2p_objects.P2P_TYPES)
             if cfg.obj_mass == "real":
                 p2p_objects.real_mass(self.pool)
             if cfg.obj_mass_scale != 1.0:
+                assert not cfg.tool_file, "task.tool_file: not with task.obj_mass_scale"
                 for k in ("mass", "inertia"):
                     self.pool[k] = self.pool[k] * cfg.obj_mass_scale
             self.p2p_b = dict(scene.p2p_bounds(self.pool), capsule=cfg.obj_capsule)
+            if cfg.tool_file:
+                self.p2p_b = real_tools.bounds(self.pool, self.p2p_b)
             self.p2p_g = scene.p2p_geoms(self.p2p_b)
             box = dict(half=cfg.half, shape="p2p", p2p=self.p2p_b)
         if self.sizes is not None:
@@ -80,9 +88,12 @@ class HandPlay(ContactsMixin, GoalsMixin, RewardsMixin, BallPlayMixin, Spec):
                                arm=cfg.arm, arm_x=cfg.arm_x, arm_z=cfg.arm_z, cone=cfg.cone,
                                obj_solimp=cfg.obj_solimp + (";" + cfg.obj_solref if cfg.obj_solref or cfg.obj_solmix else "") + (f";{cfg.obj_solmix:g}" if cfg.obj_solmix else ""), hand=cfg.hand, arm_table=cfg.arm_table,
                                nativeccd=cfg.nativeccd, **box)
+        assert self.pool is not None or not cfg.tool_file, "task.tool_file: with task.objects=p2p"
         self._kd = None                                # the arm's dampings where task.arm_damping_ratio sets them
         self.xml = geom.patch_option(self._servo(self._table(scene.compose(**self.compose_kw))),
                                      cfg.ccd_tol, cfg.ccd_iters, cfg.impratio)
+        if cfg.tool_file:
+            self.xml = real_tools.with_surfaces(self.xml, cfg.tool_file)
         self._c = None
 
     def params(self):
@@ -91,7 +102,7 @@ class HandPlay(ContactsMixin, GoalsMixin, RewardsMixin, BallPlayMixin, Spec):
         if self.pool is not None:
             b = self.p2p_b
             mx = {"obj_handle": b["box"], "obj_hcyl": (b["cyl"] or (0, 0)) + (0.0,), "obj_head": b["head"]}
-            pm = {"obj_handle": 0.0, "obj_hcyl": 0.0, "obj_head": b["head_x"]}
+            pm = b.get("pos_max") or {"obj_handle": 0.0, "obj_hcyl": 0.0, "obj_head": b["head_x"]}
             push = self.cfg.push_force > 0 or self.cfg.push_torque > 0
             assert not (self.cfg.push_decay > 0 and (self.cfg.push_force > 5 or self.cfg.push_torque > 0.5)), \
                 "task.push_decay > 0 with a one-step push's size (Play2Perfect's 16.7 N/kg, 1.67 N m/kg): set task.push_decay=0"
@@ -122,7 +133,7 @@ class HandPlay(ContactsMixin, GoalsMixin, RewardsMixin, BallPlayMixin, Spec):
 
     def hand_roots(self):
         """The hands' root bodies: the finger chains end there (HandTask.finger_servos, hand_force)."""
-        return ("rh_palm",) if self.cfg.hand == "shadow" else ("left_hand_C_MC",)
+        return ("rh_palm",) if self.cfg.hand == "shadow" else (scene.hand_meta(self.cfg.hand)["root"],)
 
     def arm_d(self):
         """task.arm_d as seven numbers, None where empty."""
@@ -135,12 +146,12 @@ class HandPlay(ContactsMixin, GoalsMixin, RewardsMixin, BallPlayMixin, Spec):
 
     def _table(self, xml):
         if self.cfg.mu_rest > 0:
-            assert self.cfg.hand == "sharpa", "task.mu_rest: needs task.hand=sharpa"
-            xml = scene.set_friction(xml, self.cfg.mu_rest, self.cfg.mu_tip)
+            assert self.cfg.hand != "shadow", "task.mu_rest: not with task.hand=shadow"
+            xml = scene.set_friction(xml, self.cfg.mu_rest, self.cfg.mu_tip, hand=self.cfg.hand)
         xml = scene.p2p_table(xml) if self.cfg.table == "p2p" else xml
         if self.cfg.tip_pad:
-            assert self.cfg.hand == "sharpa", "task.tip_pad: needs task.hand=sharpa"
-            xml = scene.set_tip_pad(xml, [float(x) for x in self.cfg.tip_pad.replace(";", ",").split(",")])
+            assert self.cfg.hand != "shadow", "task.tip_pad: not with task.hand=shadow"
+            xml = scene.set_tip_pad(xml, [float(x) for x in self.cfg.tip_pad.replace(";", ",").split(",")], hand=self.cfg.hand)
         if self.cfg.obj_condim != 3:
             xml = scene.set_obj_condim(xml, self.cfg.obj_condim, self.cfg.obj_torsion, self.cfg.obj_rolling)
         if self.cfg.goals == "socket":
@@ -187,7 +198,7 @@ class HandPlay(ContactsMixin, GoalsMixin, RewardsMixin, BallPlayMixin, Spec):
             return xml
         assert self.cfg.arm, "task.arm_servo: needs task.arm"
         if ratio > 0 and self._kd is None:
-            I = scene.arm_inertia(xml, 0.5 * (self.cfg.hand_z_lo + self.cfg.hand_z_hi), self._arm_pose())[0]
+            I = scene.arm_inertia(xml, 0.5 * (self.cfg.hand_z_lo + self.cfg.hand_z_hi), self._arm_pose(), self.cfg.hand)[0]
             self._kd = [round(float(2 * ratio * np.sqrt(k * i)), 4) for k, i in zip(self.arm_set("arm_kp") or scene.P2P_ARM_KP, np.diag(I))]
             n = self.cfg.arm_damping_joints
             assert n <= 7, "task.arm_damping_joints: the arm has 7 joints"
@@ -213,7 +224,7 @@ class HandPlay(ContactsMixin, GoalsMixin, RewardsMixin, BallPlayMixin, Spec):
         import mujoco
         m, cfg = env.original, self.cfg
         assert m.nq == env.nq and m.nv == env.nv and m.nu == env.nu, "the converted model changed the state layout"
-        L = scene.layout(m)
+        L = scene.layout(m, cfg.hand)
         site0, site_mat = scene.rest(m, L)
         lo, hi = np.array(m.actuator_ctrlrange, np.float32).T
         dscale = np.full(m.nu, cfg.d_fing, np.float32)
@@ -288,11 +299,14 @@ class HandPlay(ContactsMixin, GoalsMixin, RewardsMixin, BallPlayMixin, Spec):
                         kp_obs=(0.75 * p2p_objects.OBJECT_BASE_SIZE * P["scale"][:, None, :] * KP_P2P[None]).astype(np.float32),
                         kp_scaled=cfg.obj_kp_reward == "scaled",
                         cache={})
+            if "rest_quat" in P and "rest_z_k" in P:
+                pool["rest_quat"] = P["rest_quat"].astype(np.float32)
+                pool["rest_z_k"] = P["rest_z_k"].astype(np.float32)
         models = None if self.sizes is None else scene.sized_models(m, self.sizes, cfg.mass, cfg.inertia != "fixed")
         clear = None
         if cfg.reset_clear > 0:
-            assert L["arm"] and self.pool is not None and L["hand"] == "sharpa", \
-                "task.reset_clear: the Sharpa on the arm with Play2Perfect's objects"
+            assert L["arm"] and self.pool is not None and L["hand"] != "shadow", \
+                "task.reset_clear: a hand of scene.MULTI_HANDS on the arm with Play2Perfect's objects"
             clear = self._clear_geometry(m)
         self._c = dict(L=L, site0=site0.astype(np.float32), clear=clear, palm_normal=site_mat, lo=lo, hi=hi, dscale=dscale, fabs=fabs, arm_v=arm_v, arm_w=arm_w, fing_v=fing_v,
                        pose0=pose0, qlo=qlo, qhi=qhi, fingers=fingers, kp=kp, tips=tips, rest_z=rest_z,
@@ -318,10 +332,17 @@ class HandPlay(ContactsMixin, GoalsMixin, RewardsMixin, BallPlayMixin, Spec):
         yaw = rnd.uniform((KC, B) if KC else (B,), -math.radians(cfg.start_yaw), math.radians(cfg.start_yaw))
         zero = jnp.zeros((B,), F32)
         extra = {}
+        q_rest = None
         if c["pool"] is not None:                       # pool objects in turn along the batch, from a random first one
             N = len(c["pool"]["rest_z"])
             oid = (jnp.arange(B) + jnp.floor(rnd.uniform((), 0.0, N)).astype(jnp.int32)) % N
-            rest = jnp.asarray(c["pool"]["rest_z"])[oid]
+            if "rest_quat" in c["pool"]:
+                K_r = c["pool"]["rest_quat"].shape[1]
+                rk = jnp.floor(rnd.uniform((B,), 0.0, float(K_r))).astype(jnp.int32)
+                q_rest = jnp.asarray(c["pool"]["rest_quat"])[oid, rk]
+                rest = jnp.asarray(c["pool"]["rest_z_k"])[oid, rk]
+            else:
+                rest = jnp.asarray(c["pool"]["rest_z"])[oid]
             extra = {"oid": oid.astype(F32)}
         elif c["sizes"] is None:
             rest = jnp.full((B,), c["rest_z"], F32)
@@ -332,9 +353,13 @@ class HandPlay(ContactsMixin, GoalsMixin, RewardsMixin, BallPlayMixin, Spec):
             rest = size[:, 2]
             extra = {"osize": size, "oid": oid.astype(F32)}
         a = L["obj_q"]
+        dz_rest = 1e-4 if q_rest is not None else 1e-3
         if not KC:
-            opos = jnp.concatenate([oxy, rest[:, None] + 1e-3], -1)
+            opos = jnp.concatenate([oxy, rest[:, None] + dz_rest], -1)
             oquat = jnp.stack([jnp.cos(yaw / 2), zero, zero, jnp.sin(yaw / 2)], -1)
+            if q_rest is not None:
+                oquat = quat_mul(oquat, q_rest)
+                oquat = oquat * jnp.where(oquat[:, :1] < 0, -1.0, 1.0)
             q = q.at[:, a:a + 3].set(opos).at[:, a + 3:a + 7].set(oquat)
         bq = jnp.asarray(L["base_q"])
         if L["arm"]:                                   # the arm near its start pose: the palm within a few cm of it
@@ -346,9 +371,12 @@ class HandPlay(ContactsMixin, GoalsMixin, RewardsMixin, BallPlayMixin, Spec):
             base = jnp.concatenate([site - jnp.asarray(c["site0"]), rnd.uniform((B, 3), -0.05, 0.05)], -1)
             q = q.at[:, bq].set(base)
         if KC:                                         # task.reset_clear: the placement, now that the hand is placed
-            oxy, yaw = self._clear_pick(env, c, q, oxy, yaw, rest, oid)
-            opos = jnp.concatenate([oxy, rest[:, None] + 1e-3], -1)
+            oxy, yaw = self._clear_pick(env, c, q, oxy, yaw, rest, oid, q_rest=q_rest)
+            opos = jnp.concatenate([oxy, rest[:, None] + dz_rest], -1)
             oquat = jnp.stack([jnp.cos(yaw / 2), zero, zero, jnp.sin(yaw / 2)], -1)
+            if q_rest is not None:
+                oquat = quat_mul(oquat, q_rest)
+                oquat = oquat * jnp.where(oquat[:, :1] < 0, -1.0, 1.0)
             q = q.at[:, a:a + 3].set(opos).at[:, a + 3:a + 7].set(oquat)
         tgt = jnp.clip(q @ jnp.asarray(c["read"]).T, jnp.asarray(c["lo"]), jnp.asarray(c["hi"]))
         # goal: a point above the table and the start orientation turned by the goal angle about a random axis
@@ -524,8 +552,11 @@ class HandPlay(ContactsMixin, GoalsMixin, RewardsMixin, BallPlayMixin, Spec):
                  "object_rot": size["p2p_obj_rot"], "fingertip_pos_rel_palm": size["p2p_tips_palm"],
                  "keypoints_rel_palm": size["kp_obs_rel"], "keypoints_rel_goal": -size["kp_obs_err"],
                  "object_scales": size["obj_scale"], **vel}
-            if self.cfg.obs_effort:                    # each finger servo's push over its limit
-                d = {**d, "servo_effort": self._finger_load(env, c, s)}
+            if self.cfg.effort_hist == 0:
+                if self.cfg.obs_effort:                # each finger servo's push over its limit
+                    d = {**d, "servo_effort": self._finger_load(env, c, s)}
+                if self.cfg.obs_arm_effort:            # each active arm servo's clamped torque fraction
+                    d = {**d, "arm_effort": self._servo_effort_obs(env, c, s, fingers=False, arm=True)}
             if self.cfg.obs_mass:                      # the tool's mass, as log(m / 100 g)
                 d = {**d, "object_mass": jnp.log(jnp.asarray(c["pool"]["inert"])[oid, :1] / 0.1)}
             if self.cfg.obs_barrier:  # each piece once, then a plain join
