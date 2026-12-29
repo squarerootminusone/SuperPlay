@@ -60,6 +60,9 @@ task:
   g1_eval_z: 0.30
   g1_obs_kind: false                  # pure geometric obs (no discrete object class ID)
   obs_effort: true
+  obs_arm_effort: true
+  effort_hist: 8
+  noise_effort: 0.02
   obs_mass: false
 
 learner:

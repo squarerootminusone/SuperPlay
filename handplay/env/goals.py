@@ -179,10 +179,11 @@ class GoalsMixin:
             return rot_deg * (math.pi / 180.0)
         return math.radians(self.cfg.p2p_rot_tol if self.cfg.p2p_rot_tol > 0 else self.cfg.p2p_rot_tol1)
 
-    def _near_goal(self, dmax, rot, tol):
-        """Play2Perfect's test (the farthest keypoint within 1.5 x the tolerance), and the angle limit if there is one."""
-        near = dmax <= 1.5 * tol
-        return near & (rot <= self._rot_tol_rad(tol)) if (self.cfg.p2p_rot_tol > 0 or self.cfg.p2p_rot_tol1 > 0) else near
+    def _near_goal(self, dmax, rot, tol, scale=1.0):
+        """Play2Perfect's test (the farthest keypoint within 1.5 x the tolerance), and the angle limit if there is one.
+        scale < 1.0 tightens the threshold (used for reward-only tightening via task.near_rew_scale)."""
+        near = dmax <= 1.5 * tol * scale
+        return near & (rot <= self._rot_tol_rad(tol) * scale) if (self.cfg.p2p_rot_tol > 0 or self.cfg.p2p_rot_tol1 > 0) else near
 
     def _chain(self, env, s2, a, dmax, rot, z, tgt, tipc, up):
         """after() with Play2Perfect's goals (cfg.goals = p2p): goal hits, the next goal, the tolerance curriculum."""

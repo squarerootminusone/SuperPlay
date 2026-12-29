@@ -140,7 +140,7 @@ class RewardsMixin:
         terms["act"] = -self._speed_cost(c, s2)
         if cfg.goals == "p2p" and cfg.w_near > 0:
             step_tol = jnp.where(s.aux["tol"] > 0, s.aux["tol"], s2.aux["tol"])
-            near = self._near_goal(*(jax.lax.stop_gradient(x) for x in (*err, step_tol)))
+            near = self._near_goal(*(jax.lax.stop_gradient(x) for x in (*err, step_tol)), scale=cfg.near_rew_scale)
             terms["near"] = cfg.w_near * near.astype(F32)
         return sum(terms.values()), terms
 
@@ -171,7 +171,7 @@ class RewardsMixin:
         goal = {g: s.aux[g] for g in ("goal_pos", "goal_R", "goal_kp")}
         _, d_max, _, rot = self.errors(env, s2._replace(aux={**s2.aux, **goal}), F)
         step_tol = jnp.where(s.aux["tol"] > 0, s.aux["tol"], s2.aux["tol"])
-        near = self._near_goal(*(jax.lax.stop_gradient(x) for x in (d_max, rot, step_tol)))
+        near = self._near_goal(*(jax.lax.stop_gradient(x) for x in (d_max, rot, step_tol)), scale=self.cfg.near_rew_scale)
         terms = {"reach": k * 50.0 * tip * (1.0 - up),
                  "lift": k * 20.0 * jnp.clip(0.05 + op[:, 2] - s.aux["rest_z"], 0.0, 0.5) * (1.0 - up),
                  "lifted": k * 300.0 * (up - s.aux["rec_lift"]), "closer": k * 200.0 * kp * up,
@@ -357,7 +357,7 @@ class RewardsMixin:
         near = None
         step_tol = jnp.where(s.aux["tol"] > 0, s.aux["tol"], s2.aux["tol"]) if cfg.goals == "p2p" else None
         if cfg.goals == "p2p" and cfg.w_near > 0:
-            near = self._near_goal(*(jax.lax.stop_gradient(x) for x in (d_max, rot, step_tol)))
+            near = self._near_goal(*(jax.lax.stop_gradient(x) for x in (d_max, rot, step_tol)), scale=cfg.near_rew_scale)
             terms["near"] = cfg.w_near * near.astype(F32)
             if cfg.near_rot > 0:                       # pays the change of g: holding still earns nothing, closing the angle does
                 rtol = self._rot_tol_rad(step_tol)
