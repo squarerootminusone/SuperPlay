@@ -11,50 +11,37 @@ Dexterous tool play and assembly with a Sharpa hand on a KUKA arm, built on
 
 Benchmarked on [Play2Perfect](https://arxiv.org/abs/2606.26428) with a 6.67 ms physics step (float32 on GH200; MuJoCo C in float64 on 288 CPU cores). Charts from [NablaEngine](https://github.com/squarerootminusone/NablaEngine).
 
-### Current Training Throughput (`configs/p2p_tools*.yaml`)
+### Training speed
 
-Engine `m45` with the exact hand shapes and 1,200 scanned real tools as exact surfaces, every setting at its default, measured
-on 29 December 2026 (`p2p_tools_readme.yaml` with [this](https://huggingface.co/datasets/squarerootminusone/superplay-scanned-tools) `task.tool_file`). The G1 with two hands and 110 scanned tools takes 0.370 s
-per update at 1,024 worlds (177k samples/s, 64-step window). Times with Play2Perfect's own box and capsule tools, the default:
-[PERFORMANCE.md](PERFORMANCE.md).
+One hand on the arm, with exact hand shapes and [1,200 scanned tools](https://huggingface.co/datasets/squarerootminusone/superplay-scanned-tools), engine `m45`.
+Other setups, such as the G1 with two hands: [PERFORMANCE.md](PERFORMANCE.md).
 
-| Hardware | Worlds | Sec / update | Throughput |
+| GPUs | Worlds | Time per update | Samples per second |
 |---|---:|---:|---:|
-| 1× GH200 | 1,024 | **0.117 s** | **281k samples/s** |
-| 1× GH200 | 2,048 | **0.171 s** | **383k samples/s** |
-| 4× GH200 (`jax.pmap`) | 4×1,024 | **0.124 s** | **1.06M samples/s** |
-| 4× GH200 (`jax.pmap`) | 4×2,048 | **0.174 s** | **1.51M samples/s** |
-| 1× B200 | 2,048 | **0.153 s** | **428k samples/s** |
-| 1× B200 | 4,096 | **0.267 s** | **491k samples/s** |
+| 1× GH200 | 1,024 | 0.117 s | 281k |
+| 1× GH200 | 2,048 | 0.171 s | 383k |
+| 4× GH200 | 4×1,024 | 0.124 s | 1.06M |
+| 4× GH200 | 4×2,048 | 0.174 s | 1.51M |
+| 1× B200 | 2,048 | 0.153 s | 428k |
+| 1× B200 | 4,096 | 0.267 s | 491k |
 
 ## Additions over Play2Perfect
 
-- **Differentiable engine & trainer:** policies learn through the simulator's gradients on
+- **Differentiable engine and trainer:** policies learn through the simulator's gradients, on
   [NablaEngine](https://github.com/squarerootminusone/NablaEngine) and
-  [NablaPO](https://github.com/squarerootminusone/NablaPO), heavily extended for hands, tools, and assembly.
+  [NablaPO](https://github.com/squarerootminusone/NablaPO), heavily extended for hands, tools and assembly.
 - **Simpler reward.**
 - **Heavy and deformable objects.**
-- **Hand self-contact:** the fingers can't pass through each other or the palm (Play2Perfect turns self-collision
-  off). 93 frictionless hand-hand pairs, chosen where the visible meshes overlapped in recorded episodes. On by default
-  since 18 Dec 2026 (`self_pairs`, `reset_clear` in `configs/p2p_tools.yaml`). In 60 min runs it cost about 15% more
-  time per update, goals stayed the same, and frames with the fingers more than 0.5 mm inside each other went from about
-  half to none.
-- **Exact hand shapes:** the object and the table touch each hand link's own mesh as one smooth surface
-  (`hand_shapes: exact`, the default since 28 Dec 2026; NablaEngine `m38`). Ball tasks still use simpler shapes that
-  enclose the meshes.
-- **Scanned real tools:** any number of tools as exact surfaces, a different one in each world (`task.tool_file`). The
-  [1,200 tools](https://huggingface.co/datasets/squarerootminusone/superplay-scanned-tools) of the timings above are on Hugging Face;
-  `tools/build_tool_bank.py` makes such a file from scans. Twelve tools come with this repository, for the G1
-  (`task.g1_tools: real`, `task.g1_kinds: tool`).
+- **Hand self-contact:** the fingers can't pass through each other or the palm.
+- **Scanned real tools:** [1,200 tools](https://huggingface.co/datasets/squarerootminusone/superplay-scanned-tools) in their real shapes, a different
+  one in each world, instead of boxes and capsules.
 - **Game playing** (future).
 
 ## Layout
 
-- `handplay/`: core simulation, tasks, scenes, evaluators, configs, and robot specs (Shadow, Sharpa, iiwa 14, Unitree G1).
-- `configs/`: YAML training configs (with `base` inheritance) and evaluation protocols.
-- `tools/`: reusable builders (`build_*`), parity/smoke checks (`check_*`), renderers (`render_*`), PhysicalAnalysis exporters (`export_*`), and training helpers.
-- `docs/codebase_timeline.html`, `docs/timeline.json`, `notes/`.
+- `handplay/`: the tasks: scenes, rewards, evaluation and robots (Sharpa and Shadow hands, KUKA iiwa 14, Unitree G1).
+- `configs/`: training configs and evaluation protocols.
+- `tools/`: scripts that build assets, check, render and export.
+- `docs/`, `notes/`: the codebase timeline and notes.
 
-## Contributing / Agent Hygiene
-
-See [AGENTS.md](AGENTS.md). Do **not** commit one-off diagnostic/probe scripts, per-experiment `.sbatch` / `arms_*.txt` sweep manifests, raw benchmark/eval outputs (`results/`, `*.out`, `*.jsonl`, unreferenced `.npz` dumps), or duplicated `build_codebase_timeline.py` scripts.
+Contributing: [AGENTS.md](AGENTS.md).
