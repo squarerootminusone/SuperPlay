@@ -41,7 +41,7 @@ Measured on `NablaEngine m39` (named contact table for remat + single-split kine
 ### Engine (`DK_*`) — Do NOT Copy Legacy `m28` Env Blocks
 Knobs like `DK_CONTACT_ROLL=1`, `DK_CCD_DOUBLE=1`, `DK_CY_POOL=1`, `DK_DEFER_CYL=1`, `DK_IW_HOIST=1`, `DK_FOREST_CHOL_WIDE=1`, `DK_FOREST_CCD_COOP=1`, and `DK_FOREST_FREE_GYRO=1` were **removed** in `m31+` and baked in as permanent defaults. Setting `DK_CONTACT_ROLL=1` now raises `ValueError` inside `nablaengine.config.frozen()`. Check `NablaEngine/docs/configuration.md` for live knobs.
 
-Don't copy speed switches from old runs. A task carries its own in its YAML file, `task.engine_knobs`; the one-hand tasks have `DK_DEFER_BOX=1` (`configs/_p2p_arm.yaml`: 113.7 to 106.2 ms per update). `DK_CCD_NT=2` and `DK_RF_DIV_OOL=1`, which older run scripts export, do nothing for one hand. For a new task, find the settings with the engine's script (guide: `NablaEngine/docs/speed.md`) and write its last line into the config:
+Don't copy speed switches from old runs. A task carries its own in its YAML file, `task.engine_knobs`; the one-hand tasks and `g1_play.yaml` have `DK_DEFER_BOX=1` (`configs/_p2p_arm.yaml`: 113.7 to 106.2 ms per update with one hand, 286.5 to 265.0 on the G1). `DK_CCD_NT=2` and `DK_RF_DIV_OOL=1`, which older run scripts export, do nothing for one hand and nothing reliable for the G1. For a new task, find the settings with the engine's script (guide: `NablaEngine/docs/speed.md`) and write its last line into the config:
 
 ```bash
 python ../NablaEngine/scripts/profile/tune.py -- -m nablapo.cli.train configs/NEW.yaml --out {out} --set run.updates=400

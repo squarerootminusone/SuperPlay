@@ -5,7 +5,7 @@ base: _learner_nm.yaml
 task:
   family: handplay
   remat_names: true
-  engine_knobs: DK_DEFER_BOX=1  # 6.6% less time per update on p2p_tools_readme.yaml (NablaEngine docs/speed.md)
+  engine_knobs: DK_DEFER_BOX=1  # 6.6% less time per update with one hand, 7.5% on the G1 (g1_play.yaml inherits it); NablaEngine docs/speed.md
   env: cube
   squash: clip
   clamp_grad: ste
