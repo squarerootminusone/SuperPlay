@@ -14,7 +14,7 @@ Related layer docs:
 ## 1. Current E2E Training Throughput
 
 ### Scanned Tools (exact hands, tools as exact surfaces)
-Measured on 29 December 2026 with `NablaEngine m45` (`main`, which keeps large surface tables in a file beside the library) and `task.tool_file`. Configs as in the next two tables, every setting at its default, JAX 0.12.2, new trainings, one run each. One hand plays with 1,200 tools, the G1 with the 110 original sizes and no balls or boxes.
+Measured on 29 December 2026 with `NablaEngine m45` (`main`, which keeps large surface tables in a file beside the library) and the [1,200 tools](https://huggingface.co/datasets/squarerootminusone/superplay-scanned-tools) as `task.tool_file`. Configs as in the next two tables, every setting at its default, JAX 0.12.2, new trainings, one run each. One hand plays with 1,200 tools, the G1 with the 110 original sizes and no balls or boxes.
 
 | Setup | Hardware | Worlds | Sec / update | Throughput | Updates | Against Play2Perfect's tools |
 |---|---|---:|---:|---:|---:|---|
