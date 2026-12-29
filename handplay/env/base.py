@@ -353,7 +353,7 @@ class HandPlay(ContactsMixin, GoalsMixin, RewardsMixin, BallPlayMixin, Spec):
             rest = size[:, 2]
             extra = {"osize": size, "oid": oid.astype(F32)}
         a = L["obj_q"]
-        dz_rest = 5e-4 if q_rest is not None else 1e-3
+        dz_rest = 1e-4 if q_rest is not None else 1e-3
         if not KC:
             opos = jnp.concatenate([oxy, rest[:, None] + dz_rest], -1)
             oquat = jnp.stack([jnp.cos(yaw / 2), zero, zero, jnp.sin(yaw / 2)], -1)

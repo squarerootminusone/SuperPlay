@@ -123,10 +123,17 @@ def stable_rest_poses(hull_m, com_m, max_k=K_REST):
 
 @functools.cache
 def _rest_table(file, original):
-    """Cached per-tool statically stable resting orientations (rest_quat (N, K, 4), rest_z_k (N, K))."""
+    """Cached per-tool statically stable resting orientations (rest_quat (N, K, 4), rest_z_k (N, K)).
+    Prefers exact physics-settled poses stored in the bank or in a sibling <stem>_rest.npz sidecar,
+    falling back to convex-hull facet analysis."""
     B, idx = _bank(file), tools_of(file, original)
     if "rest_quat" in B and "rest_z_k" in B:
         return B["rest_quat"][idx].astype(np.float32), B["rest_z_k"][idx].astype(np.float32)
+    p = Path(file)
+    sidecar = p.with_name(p.stem + "_rest.npz")
+    if sidecar.exists():
+        with np.load(sidecar) as z:
+            return z["rest_quat"][idx].astype(np.float32), z["rest_z_k"][idx].astype(np.float32)
     H_all = B["hull"][idx].astype(np.float64) * 1e-3
     C_all = B["body"][idx, 1:4].astype(np.float64) * 1e-3
     qs, zs = zip(*(stable_rest_poses(H_all[k], C_all[k]) for k in range(len(idx))))
@@ -274,12 +281,18 @@ def place(R, P, bank):
     sp, gp = bank["start_pos"].astype(np.float64), bank["pos"].astype(np.float64)
     sq = bank["start_quat"].astype(np.float64).copy()
     rq_all = R.get("rest_quat")
+    rz_all = R.get("rest_z_k")
     for i, X in enumerate(R["hull"]):
         if rq_all is not None:
             c_idx = np.arange(sq.shape[1]) % rq_all.shape[1]
             sq[i] = _quat_mul_np(sq[i], rq_all[i, c_idx])
             sq[i] *= np.where(sq[i, :, :1] < 0, -1.0, 1.0)
-        sp[i, ..., 2] = low(sq[i], X) + 5e-4
+            if rz_all is not None:
+                sp[i, ..., 2] = rz_all[i, c_idx] + 1e-4
+            else:
+                sp[i, ..., 2] = low(sq[i], X) + 5e-4
+        else:
+            sp[i, ..., 2] = low(sq[i], X) + 5e-4
         gp[i, ..., 2] = np.maximum(gp[i, ..., 2], low(bank["quat"][i], X) + CLEAR)
     bank["start_pos"], bank["start_quat"], bank["pos"] = sp.astype(np.float16), sq.astype(np.float16), gp.astype(np.float16)
     return P, bank

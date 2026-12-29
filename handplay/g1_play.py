@@ -487,7 +487,7 @@ class G1Play(HandPlay):
         extra = {"oid": oid.astype(F32), "since": zero, "goals": zero, "near": zero, "tol": zero - 1.0, "gema": zero - 1.0,
                  "clk": zero, "gseed": rnd.uniform((B,), 0.0, 2.0 ** 24)}
         p0, q0 = self._start(extra)
-        rest_start = jnp.maximum(p0[:, 2] - 5e-4, 1e-3)
+        rest_start = jnp.maximum(p0[:, 2] - 1e-4, 1e-3)
         gfields = self._goal_fields(extra)
         if cfg.g1_midair_p > 0 and c.get("home_midair_q") is not None:
             is_mid = rnd.uniform((B,), 0.0, 1.0) < float(cfg.g1_midair_p)
@@ -530,7 +530,7 @@ class G1Play(HandPlay):
         o = L["obj_q"]
         p0, q0 = self._start(a)
         qpos = ts.qpos.at[:, o:o + 3].set(p0).at[:, o + 3:o + 7].set(q0)
-        aux = {**a, **self._goal_fields(a), "rest_z": jnp.maximum(p0[:, 2] - 5e-4, 1e-3)}
+        aux = {**a, **self._goal_fields(a), "rest_z": jnp.maximum(p0[:, 2] - 1e-4, 1e-3)}
         # Always reset arms & targets to clean eval start pose so g1_midair_p / varieties / g1_home_z never leak into eval
         if c.get("home_q_grid") is not None:
             eval_z = float(self.cfg.g1_eval_z) if self.cfg.g1_eval_z > 0 else 0.30

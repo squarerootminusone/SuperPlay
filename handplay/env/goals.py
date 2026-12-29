@@ -86,7 +86,7 @@ class GoalsMixin:
         pb = cl["pb"]
         X = xpos[:, pb] + jnp.einsum("bnij,nj->bni", xmat[:, pb], jnp.asarray(cl["pts"]))      # (B, Np, 3)
         K = oxy.shape[0]
-        dz = 5e-4 if q_rest is not None else 1e-3
+        dz = 1e-4 if q_rest is not None else 1e-3
         opos = jnp.concatenate([oxy, jnp.broadcast_to(rest[None, :, None] + dz, (K,) + rest.shape + (1,))], -1)
         cs, sn = jnp.cos(yaw), jnp.sin(yaw)                                                       # (K, B)
         d = X[None] - opos[:, :, None, :]                                                        # (K, B, Np, 3)
