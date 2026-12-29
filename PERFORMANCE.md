@@ -14,17 +14,31 @@ Related layer docs:
 ## 1. Current E2E Training Throughput
 
 ### Play2Perfect Tools (`configs/p2p_tools*.yaml`, 36 dofs, 32-step window)
-GH200 runs with `NablaEngine m38` + exact hand shapes (`hand_shapes: exact`), `NablaPO main`, `remat: false`. (B200 row: `m31`, simple shapes; Nsight breakdown: `m33`, simple shapes.)
+Every setting at its default on `main` of 29 December 2026: `NablaEngine m45`, exact hand shapes, `remat: true`, `task.engine_knobs: DK_DEFER_BOX=1`, JAX 0.12.2. New trainings with `p2p_tools_readme.yaml`, one run each, mean over updates 170 to 890 (to 510 at 4,096 worlds, to 690 at 4×2,048). The B200 row is older. The Nsight times are the mean of 3 updates shortly after update 120; they took 116 ms each under the profiler, and the GPU idled 13 of them.
 
-| Hardware | Worlds | Sec / update | Throughput | Nsight GPU breakdown (engine / matmul / XLA / other) |
+| Hardware | Worlds | Sec / update | Throughput | Nsight GPU breakdown (engine / matmul / XLA / copies) |
 |---|---:|---:|---:|---|
-| 1× GH200 | 1,024 | **0.102 s** | **322k samples/s** *(4 runs/node)* | 45.9 / 14.5 / 23.6 / 2.2 ms *(overlaps counted once)* |
-| 1× GH200 | 2,048 | **0.146 s** | **450k samples/s** *(4 runs/node)* | — |
-| 4× GH200 (`jax.pmap`) | 4×1,024 | **0.106 s** | **1.23M samples/s** | — |
-| 4× GH200 (`jax.pmap`) | 4×2,048 | **0.150 s** | **1.74M samples/s** | — |
-| 1× B200 | 4,096 | **0.223 s** | **588k samples/s** *(613k @ 16k)* | 133.6 / 17.6 / 60.7 / 3.8 ms |
+| 1× GH200 | 1,024 | **0.106 s** | **309k samples/s** *(4 runs per node)* | 64.1 / 13.9 / 23.3 / 1.7 ms *(overlaps counted once)* |
+| 1× GH200 | 2,048 | **0.142 s** | **461k samples/s** *(4 runs per node)* | — |
+| 1× GH200 | 4,096 | **0.283 s** | **464k samples/s** *(4 runs per node)* | — |
+| 4× GH200 (`jax.pmap`) | 4×1,024 | **0.109 s** | **1.20M samples/s** | — |
+| 4× GH200 (`jax.pmap`) | 4×2,048 | **0.150 s** | **1.75M samples/s** | — |
+| 1× B200 *(engine `m31`, simple hand shapes)* | 4,096 | **0.223 s** | **588k samples/s** *(613k @ 16k)* | 133.6 / 17.6 / 60.7 / 3.8 ms |
 
-### G1 Two-Hand Manipulation (64 dofs, 64-step window, 1,024 worlds, 1× GH200)
+- **Against the rows of 28 December** (`m38`, `remat: false`, 0.102 s at 1,024 worlds): about the same speed. That setup (its four `DK_*` settings, JAX 0.12.0.1), run again over the same updates, takes 104.8 ms; today's defaults take 106.2.
+- **More worlds on one GPU:** 2,048 worlds give 1.5 times the samples per second of 1,024. 4,096 give no more than 2,048.
+- **Four GPUs:** 4×1,024 worlds give 3.9 times one GPU's samples per second.
+
+### G1 Two-Hand Manipulation (64 dofs, 64-step window, 1× GH200)
+`main` of 29 December 2026 (`NablaEngine m45`, defaults, `g1_play.yaml`, new trainings, 4 runs per node):
+
+| Worlds | Sec / update | Throughput | Updates |
+|---:|---:|---:|---|
+| 1,024 | **0.265 s** | **247k samples/s** | 160 to 390 |
+| 2,048 | **0.425 s** | **308k samples/s** | 170 to 290 |
+
+The older comparison below continues trained policies with other hands at 1,024 worlds, so its times can't be compared with these.
+
 Measured on `NablaEngine m39` (named contact table for remat + single-split kinematics) vs an early `feat/surface-pairs` snapshot (`9e1eba7`), with `remat: true` and an older NablaPO fork (see provenance note in `NablaEngine/PERFORMANCE.md`; moving G1 onto `NablaPO main` saves an additional ~20–30 ms/update):
 
 | Hands | Before (`9e1eba7`) | `m39` (contact table saved + kin split) | Speedup |
