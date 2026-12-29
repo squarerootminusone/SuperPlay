@@ -14,9 +14,9 @@ Benchmarked on [Play2Perfect](https://arxiv.org/abs/2606.26428) with a 6.67 ms p
 ### Current Training Throughput (`configs/p2p_tools*.yaml`)
 
 Engine `m45` with the exact hand shapes and 1,200 scanned real tools as exact surfaces, every setting at its default, measured
-on 29 December 2026. The scanned tools are not on `main` yet; the times with Play2Perfect's own box and capsule tools, which
-are, stand in [PERFORMANCE.md](PERFORMANCE.md). The G1 with two hands and 110 scanned tools takes 0.267 s per update at 1,024
-worlds (245k samples/s, 64-step window).
+on 29 December 2026 (`p2p_tools_readme.yaml` with `task.tool_file`). The G1 with two hands and 110 scanned tools takes 0.370 s
+per update at 1,024 worlds (177k samples/s, 64-step window). Times with Play2Perfect's own box and capsule tools, the default:
+[PERFORMANCE.md](PERFORMANCE.md).
 
 | Hardware | Worlds | Sec / update | Throughput |
 |---|---:|---:|---:|
@@ -42,6 +42,9 @@ worlds (245k samples/s, 64-step window).
 - **Exact hand shapes:** the object and the table touch each hand link's own mesh as one smooth surface
   (`hand_shapes: exact`, the default since 28 Dec 2026; NablaEngine `m38`). Ball tasks still use simpler shapes that
   enclose the meshes.
+- **Scanned real tools:** any number of tools as exact surfaces, a different one in each world (`task.tool_file`, a file made
+  from scans by `tools/build_tool_bank.py`; not in this repository). Twelve come with it, for the G1 (`task.g1_tools: real`,
+  `task.g1_kinds: tool`).
 - **Game playing** (future).
 
 ## Layout

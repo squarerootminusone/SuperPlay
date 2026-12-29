@@ -14,7 +14,7 @@ Related layer docs:
 ## 1. Current E2E Training Throughput
 
 ### Scanned Tools (exact hands, tools as exact surfaces)
-Measured on 29 December 2026 with `NablaEngine m45` plus large surface tables in a file beside the library, and SuperPlay `main` plus the scanned tools (`task.tool_file`); neither addition is on `main` yet. Configs as in the next table, every setting at its default, JAX 0.12.2, new trainings, one run each. One hand plays with 1,200 tools, the G1 with the 110 original sizes and no balls or boxes.
+Measured on 29 December 2026 with `NablaEngine m45` (`main`, which keeps large surface tables in a file beside the library) and `task.tool_file`. Configs as in the next two tables, every setting at its default, JAX 0.12.2, new trainings, one run each. One hand plays with 1,200 tools, the G1 with the 110 original sizes and no balls or boxes.
 
 | Setup | Hardware | Worlds | Sec / update | Throughput | Updates | Against Play2Perfect's tools |
 |---|---|---:|---:|---:|---:|---|
@@ -24,8 +24,8 @@ Measured on 29 December 2026 with `NablaEngine m45` plus large surface tables in
 | One hand | 4× GH200 | 4×2,048 | **0.174 s** | **1.51M samples/s** | 170 to 390 | 16% more |
 | One hand | 1× B200 | 2,048 | **0.153 s** | **428k samples/s** | 170 to 690 | — |
 | One hand | 1× B200 | 4,096 | **0.267 s** | **491k samples/s** | 170 to 410 | — |
-| G1 | 1× GH200 | 1,024 | **0.267 s** | **245k samples/s** | 170 to 510 | same as its mix of tools, balls and boxes |
-| G1 | 1× GH200 | 2,048 | **0.426 s** | **308k samples/s** | 170 to 320 | same |
+| G1 | 1× GH200 | 1,024 | **0.370 s** | **177k samples/s** | 170 to 410 | 14% more than its mix of tools, balls and boxes |
+| G1 | 1× GH200 | 2,048 | **0.588 s** | **223k samples/s** | 170 to 280 | 15% more |
 
 The first row starts at update 600 because two other programs were compiling on the same GPUs until then.
 
@@ -50,8 +50,10 @@ Every setting at its default on `main` of 29 December 2026: `NablaEngine m45`, e
 
 | Worlds | Sec / update | Throughput | Updates |
 |---:|---:|---:|---|
-| 1,024 | **0.265 s** | **247k samples/s** | 160 to 390 |
-| 2,048 | **0.425 s** | **308k samples/s** | 170 to 290 |
+| 1,024 | **0.324 s** | **202k samples/s** | 170 to 410 |
+| 2,048 | **0.512 s** | **256k samples/s** | 170 to 280 |
+
+`g1_play.yaml` changed on that day: elbows-down start, contacts between the two sides, twisting friction, one critic head per kind of object and more. The recipe before took 0.265 s and 0.425 s (0.267 s and 0.426 s with the scanned tools).
 
 The older comparison below continues trained policies with other hands at 1,024 worlds, so its times can't be compared with these.
 
@@ -71,7 +73,7 @@ Measured on `NablaEngine m39` (named contact table for remat + single-split kine
 ### Engine (`DK_*`) — Do NOT Copy Legacy `m28` Env Blocks
 Knobs like `DK_CONTACT_ROLL=1`, `DK_CCD_DOUBLE=1`, `DK_CY_POOL=1`, `DK_DEFER_CYL=1`, `DK_IW_HOIST=1`, `DK_FOREST_CHOL_WIDE=1`, `DK_FOREST_CCD_COOP=1`, and `DK_FOREST_FREE_GYRO=1` were **removed** in `m31+` and baked in as permanent defaults. Setting `DK_CONTACT_ROLL=1` now raises `ValueError` inside `nablaengine.config.frozen()`. Check `NablaEngine/docs/configuration.md` for live knobs.
 
-Don't copy speed switches from old runs. A task carries its own in its YAML file, `task.engine_knobs`; the one-hand tasks and `g1_play.yaml` have `DK_DEFER_BOX=1` (`configs/_p2p_arm.yaml`: 113.7 to 106.2 ms per update with one hand, 286.5 to 265.0 on the G1). `DK_CCD_NT=2` and `DK_RF_DIV_OOL=1`, which older run scripts export, do nothing for one hand and nothing reliable for the G1. For a new task, find the settings with the engine's script (guide: `NablaEngine/docs/speed.md`) and write its last line into the config:
+Don't copy speed switches from old runs. A task carries its own in its YAML file, `task.engine_knobs`; the one-hand tasks and `g1_play.yaml` have `DK_DEFER_BOX=1` (`configs/_p2p_arm.yaml`: 113.7 to 106.2 ms per update with one hand, 286.5 to 265.0 on the G1 with its recipe of then). `DK_CCD_NT=2` and `DK_RF_DIV_OOL=1`, which older run scripts export, do nothing for one hand and nothing reliable for the G1. For a new task, find the settings with the engine's script (guide: `NablaEngine/docs/speed.md`) and write its last line into the config:
 
 ```bash
 python ../NablaEngine/scripts/profile/tune.py -- -m nablapo.cli.train configs/NEW.yaml --out {out} --set run.updates=400
