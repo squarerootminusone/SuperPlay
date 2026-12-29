@@ -2,8 +2,16 @@
 
 [![codebase timeline](https://img.shields.io/badge/codebase%20timeline-interactive-3b82f6)](https://htmlpreview.github.io/?https://github.com/squarerootminusone/SuperPlay/blob/main/docs/codebase_timeline.html)
 
-Dexterous tool play and assembly with a Sharpa hand on a KUKA arm, built on
+Dexterous tool play and assembly with one hand on a KUKA arm or two hands on a Unitree G1, built on
 [Play2Perfect](https://arxiv.org/abs/2606.26428) ([code](https://github.com/kushal2000/play2perfect)).
+
+<p align="center"><img src="docs/assets/readme/g1-throws-hammer.webp" alt="A Unitree G1 with two hands throws a hammer from one hand to the other and brings it to green targets on both sides" width="880"></p>
+
+<p align="center"><img src="docs/assets/readme/kuka-tools.webp" alt="One hand on a KUKA arm turns a spatula and a spoon in its fingers to follow green targets" width="880"></p>
+
+Trained policies at real speed: the G1 throws a hammer from hand to hand to reach the next target (green), and one hand on a
+KUKA arm turns a spatula and a spoon in its fingers. The tools are scans of real ones, from
+[TACO](https://github.com/Satorinal/TACO) and [DexToolBench](https://github.com/tylerlum/simtoolreal).
 
 <p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/play2perfect-dark.svg"><img src="docs/assets/readme/play2perfect-light.svg" alt="Goals reached per episode against training time on Play2Perfect's tool play (NablaEngine m33, simple hand shapes). NablaEngine (fork) on 4 GH200s reaches 20.8 goals, the score of Play2Perfect's released policy after 7 days on one A6000 (about 4 days on a GH200), in 6.5 minutes and ends at 36.3 after 1.0 h; on 1 GH200 it reaches 20.8 in 29 minutes and ends at 24.6 after 1.0 h. Play2Perfect's own PPO from scratch stays at 0 for the same 1 h. Training throughput with NablaEngine m45, exact hand shapes and scanned tools: 1.06 M samples per second on 4 GPUs, 3.8 times the 281k on one" width="880"></picture></p>
 
