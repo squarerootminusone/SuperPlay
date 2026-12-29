@@ -20,6 +20,7 @@ class HandTask(EventSplitMixin, EngineTask):
 
     def __init__(self, spec, **kw):
         self.fk_closed = spec.cfg.robot == "g1"  # (NablaEngine: 2 to 3% per update on the G1, nothing on one arm)
+        self.knobs = dict(x.split("=", 1) for x in spec.cfg.engine_knobs.split())  # (the engine Task checks the names)
         self.P = spec.params()
         if self.P is None:
             super().__init__(spec, backend="jax", **kw)

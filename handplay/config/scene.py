@@ -165,4 +165,8 @@ class SceneConfig:
     hand_solref: str = opt("", "Sharpa: solref of every contact of the hand (with hand_solimp's priority) (empty: the model's)",
                           bitwise=True)
     self_solimp: str = opt("", "self_pairs: the pairs' solimp (empty: 0.5 0.99 0.0001)", bitwise=True)
+    engine_knobs: str = opt("", "speed settings of the engine for this task, e.g. 'DK_DEFER_BOX=1' (which ones help where: "
+                            "NablaEngine docs/speed.md; scripts/profile/tune.py there finds them for a new scene). A variable "
+                            "in the environment wins. They can change the order of contacts and so the last digits",
+                            bitwise=True)
     calls: bool = opt(False, "one engine call per substep (as adapt and jump do), for their overhead", bitwise=True)
