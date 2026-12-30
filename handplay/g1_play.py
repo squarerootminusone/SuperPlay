@@ -25,6 +25,7 @@ import numpy as np
 
 from . import bimanual, g1, geom, real_tools, scene, sharpa, two_hand_objects as tho
 from .env import F32, HandPlay, KP_P2P, mv, norm, quat_mat
+from .so3 import heading_mat, mm, mtv
 
 DATA = Path(__file__).resolve().parent / "data"
 PARK = (-0.30, -0.30, 0.10)      # g1_hands=left: the right palm behind the table's near edge (x -0.15), clear of the rim
@@ -33,15 +34,24 @@ OUT_X, OUT_Y, OUT_Z = 0.45, 0.75, 0.80
 
 
 def layout(m, hand="sharpa"):
-    """Index tables of the compiled G1 scene, with HandPlay's keys (scene.layout) and per hand the palm sites and tips."""
+    """Index tables of the compiled G1 scene, with HandPlay's keys (scene.layout) and per hand the palm sites and tips.
+    Handles both welded (fixed pelvis) and free-base (floating_base_joint + legs + waist) G1 models."""
     import mujoco
     jid = lambda n: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n)
     bid = lambda n: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, n)
     names = [mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_ACTUATOR, i) for i in range(m.nu)]
     read = geom.act_read_matrix(m)
     oj = jid("obj")
-    robot = [j for j in range(m.njnt) if j != oj]
+    free_j = {j for j in range(m.njnt) if int(m.jnt_type[j]) == int(mujoco.mjtJoint.mjJNT_FREE)}
+    robot = [j for j in range(m.njnt) if j not in free_j]
+    rj = jid("floating_base_joint")
+    root_q = int(m.jnt_qposadr[rj]) if rj >= 0 else None
+    root_v = int(m.jnt_dofadr[rj]) if rj >= 0 else None
     arm_j = [n for s in g1.SIDES for n in g1.arm_joints(s)]
+    leg_j = [n for n in g1.body_joints() if jid(n) >= 0]
+    leg_q = np.array([m.jnt_qposadr[jid(n)] for n in leg_j], np.int32)
+    leg_v = np.array([m.jnt_dofadr[jid(n)] for n in leg_j], np.int32)
+    leg_act = np.array([names.index(f"A_{n}") for n in leg_j], np.int32)
     tips = [t for s in g1.SIDES for t in g1.tip_bodies(s, hand=hand)]
     meta = scene.hand_meta(hand)
     S = np.asarray(bimanual.S, np.float32)            # the right hand is the left one mirrored through its y = 0
@@ -54,12 +64,18 @@ def layout(m, hand="sharpa"):
         tip_offsets = np.stack([off] * 5 + [S * off] * 5)
     sites = [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, g1.palm_site(s)) for s in g1.SIDES]
     assert min(sites) >= 0 and min(bid(t) for t in tips) >= 0
+    sh_bodies = [bid(f"{s}_shoulder_pitch_link") for s in g1.SIDES]
+    foot_bodies = [bid(f"{s}_ankle_roll_link") for s in g1.SIDES] if rj >= 0 else []
     return dict(names=names, read=read, obj_q=int(m.jnt_qposadr[oj]), obj_v=int(m.jnt_dofadr[oj]),
+                root_q=root_q, root_v=root_v,
                 hand_q=np.array([m.jnt_qposadr[j] for j in robot], np.int32),
                 hand_v=np.array([m.jnt_dofadr[j] for j in robot], np.int32),
                 base_q=np.array([m.jnt_qposadr[jid(n)] for n in arm_j], np.int32), arm=True,
-                base_act=np.array([names.index(f"A_{n}") for n in arm_j], np.int32), obj_body=bid("obj"),
-                tip_bodies=[bid(t) for t in tips], tip_offsets=tip_offsets,
+                base_act=np.array([names.index(f"A_{n}") for n in arm_j], np.int32),
+                leg_q=leg_q, leg_v=leg_v, leg_act=leg_act, leg_joints=leg_j,
+                pelvis_body=bid("pelvis"), torso_body=bid("torso_link"),
+                shoulder_bodies=sh_bodies, foot_bodies=foot_bodies,
+                obj_body=bid("obj"), tip_bodies=[bid(t) for t in tips], tip_offsets=tip_offsets,
                 tip_offset=off, hand=hand, palm_site=sites[0], palm_sites=sites, arm_joints=arm_j,
                 joint_names=[mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_JOINT, j) for j in range(m.njnt)])
 
@@ -143,8 +159,12 @@ class G1Play(HandPlay):
         if cfg.g1_reach_mode == "biomech":
             assert not cfg.g1_handover_reach and cfg.w_ho_reach == 0 and cfg.g1_reach_far == 0, \
                 "task.g1_reach_mode=biomech: incompatible with g1_handover_reach, w_ho_reach, or g1_reach_far"
-        assert cfg.cone == "pyramidal" and cfg.inertia == "body" and cfg.invweight in ("per_world", "per_world_mass"), \
-            "task.robot=g1: per-world objects need cone=pyramidal, inertia=body, invweight=per_world(_mass)"
+        if cfg.g1_base == "free":
+            assert cfg.cone in ("pyramidal", "elliptic") and cfg.inertia == "body" and cfg.invweight in ("per_world_mass", "model"), \
+                "task.g1_base=free: requires inertia=body, invweight in ('per_world_mass', 'model')"
+        else:
+            assert cfg.cone == "pyramidal" and cfg.inertia == "body" and cfg.invweight in ("per_world", "per_world_mass"), \
+                "task.robot=g1: per-world objects need cone=pyramidal, inertia=body, invweight=per_world(_mass)"
         assert cfg.shape == "box" and cfg.goals != "socket"
 
     def _build(self):
@@ -164,8 +184,11 @@ class G1Play(HandPlay):
         solimp = c.obj_solimp + (";" + c.obj_solref if c.obj_solref or c.obj_solmix else "") + (
             f";{c.obj_solmix:g}" if c.obj_solmix else "")
         tbl = dict(g1.TABLE, half_y=c.g1_table_half_y) if abs(c.g1_table_half_y - g1.TABLE["half_y"]) > 1e-6 else None
+        extra_kw = (dict(base=c.g1_base, leg_gains=c.g1_leg_gains, floor_geom=c.g1_floor_geom)
+                    if c.g1_base != "welded" else {})
         xml = g1.build(scene.p2p_body(self.p2p_b, mu, solimp), hand, mu=mu, fine=c.hand_fine, table=tbl, cross=c.g1_cross, rim=c.g1_rim,
-                       arm_kp=c.g1_arm_kp, arm_gains=c.g1_arm_gains, mount_roll=c.g1_mount_roll, torso_col=c.g1_torso_col, hand=h)
+                       arm_kp=c.g1_arm_kp, arm_gains=c.g1_arm_gains, mount_roll=c.g1_mount_roll, torso_col=c.g1_torso_col, hand=h,
+                       **extra_kw)
         if c.obj_condim != 3:
             xml = scene.set_obj_condim(xml, c.obj_condim, c.obj_torsion, c.obj_rolling)
         xml = sharpa.with_surfaces(xml, h, c.hand_shapes)
@@ -197,8 +220,12 @@ class G1Play(HandPlay):
     def notes(self, task):
         kind_counts = ", ".join(f"{k} {int((self.pool['kind'] == i).sum())}"
                                 for i, k in enumerate(tho.KINDS) if (self.pool["kind"] == i).any())
-        return [f"Unitree G1 upper body (pelvis fixed, waist locked, torso leaning {g1.LEAN:.2f} rad), Play2Perfect's Sharpa "
-                "on each wrist (the right one mirrored), no gravity compensation, the G1's arm torque limits",
+        desc = (f"Unitree G1 full legged body (free pelvis, 12 leg + 3 waist dofs, {self.cfg.g1_leg_gains} gains, "
+                f"4 cm open tabletop, {self.cfg.g1_floor_geom} floor), Play2Perfect's Sharpa on each wrist"
+                if self.cfg.g1_base == "free" else
+                f"Unitree G1 upper body (pelvis fixed, waist locked, torso leaning {g1.LEAN:.2f} rad), Play2Perfect's Sharpa "
+                "on each wrist (the right one mirrored), no gravity compensation, the G1's arm torque limits")
+        return [desc,
                 f"two-hand pool: {kind_counts}; "
                 f"bank {self.bank_info}"] + (["right hand off (parked)"] if self.cfg.g1_hands == "left" else [])
 
@@ -214,22 +241,42 @@ class G1Play(HandPlay):
         lo, hi = np.array(m.actuator_ctrlrange, np.float32).T
         dscale = np.full(m.nu, cfg.d_fing, np.float32)
         dscale[L["base_act"]] = cfg.d_arm
+        if len(L["leg_act"]):
+            dscale[L["leg_act"]] = cfg.d_arm
         dscale[[i for i, n in enumerate(names) if n.startswith("pad")]] = 0.0
         if cfg.g1_hands == "left":                     # the right arm's and hand's servos hold their start targets
-            dscale[[i for i, n in enumerate(names) if n.startswith(("right_", "A_right_"))]] = 0.0
+            r_arm = {f"A_{n}" for n in g1.arm_joints("right")}
+            dscale[[i for i, n in enumerate(names) if n.startswith("right_") or n in r_arm]] = 0.0
         fabs = np.zeros(m.nu, bool)
         if cfg.finger_action == "absolute":
             fabs[:] = dscale > 0
             fabs[L["base_act"]] = False
+            if len(L["leg_act"]):
+                fabs[L["leg_act"]] = False
             assert fabs.any() and np.all(hi[fabs] > lo[fabs])
+        labs = np.zeros(m.nu, bool)
+        leg_q0 = np.zeros(m.nu, np.float32)
+        leg_scale = np.zeros(m.nu, np.float32)
+        z_stand = None
+        if len(L["leg_act"]):
+            for idx, jn in zip(L["leg_act"], L["leg_joints"]):
+                kp, _, _, lim, _ = g1._leg_gains(jn, preset=cfg.g1_leg_gains)
+                leg_scale[idx] = 0.25 * lim / kp
+            if cfg.g1_leg_action == "absolute":
+                labs[L["leg_act"]] = True
         robot_v = set(L["hand_v"].tolist())
         arm_v = np.array([m.jnt_dofadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n)] for n in L["arm_joints"]],
                          np.int32)
-        fing_v = np.array(sorted(robot_v - set(arm_v.tolist())), np.int32)
+        fing_v = np.array(sorted(robot_v - set(arm_v.tolist()) - set(L["leg_v"].tolist())), np.int32)
         if not (cfg.w_vel_arm > 0 or cfg.w_vel_hand > 0):
             arm_v = fing_v = None
         # the start pose: fingers bent a little and the thumbs opposed (scene.pose0), the palms at g1.HOME by IK
         pose0 = geom.finger_pose0(m, L["joint_names"], cfg.hand if cfg.hand != "shadow" else "sharpa")
+        if L["root_q"] is not None:
+            q_st, z_stand, foot_z0 = g1.stand_qpos(m)
+            pose0[L["root_q"]:L["root_q"] + 7] = q_st[L["root_q"]:L["root_q"] + 7]
+            pose0[L["leg_q"]] = q_st[L["leg_q"]]
+            leg_q0[L["leg_act"]] = pose0[L["leg_q"]]
         home_base = g1.HOME_ELBOW_DOWN if cfg.g1_elbow_down else g1.HOME
         target = dict(home_base, **({"right": PARK} if cfg.g1_hands == "left" else {}))
         d = mujoco.MjData(m)
@@ -241,6 +288,10 @@ class G1Play(HandPlay):
         assert max(err.values()) < 0.05, f"no arm pose reaches the start palms: {err}"
         palm_R0 = np.stack([d.site_xmat[s].reshape(3, 3) for s in L["palm_sites"]]).astype(np.float32)
         home = dict(q=d.qpos[L["base_q"]].tolist(), palm_err=err)
+        if z_stand is not None:
+            home["z_stand"] = round(float(z_stand), 4)
+            home["foot_z0"] = round(float(foot_z0), 4)
+            home["shoulders"] = [d.xpos[b].round(4).tolist() for b in L["shoulder_bodies"]]
         home_z_grid = home_q_grid = home_q_poses = None
         if cfg.g1_home_z or cfg.g1_eval_z > 0 or cfg.g1_home_pose:
             # smooth warm-started IK table from z=0.30 down to z=0.15 in 1 cm steps for per-world start heights
@@ -309,8 +360,13 @@ class G1Play(HandPlay):
         for j in range(m.njnt):
             if m.jnt_limited[j]:
                 qlo[m.jnt_qposadr[j]], qhi[m.jnt_qposadr[j]] = m.jnt_range[j]
-        fingers = np.array([a for a in L["hand_q"] if a not in set(L["base_q"].tolist())], np.int32)
+        fingers = np.array([a for a in L["hand_q"] if a not in set(L["base_q"].tolist()) and a not in set(L["leg_q"].tolist())], np.int32)
         arm_noise_q = L["base_q"][:7] if cfg.g1_hands == "left" else L["base_q"]
+        leg_q_offset = np.zeros(len(L["hand_q"]), np.float32)
+        if len(L["leg_q"]):
+            hq_pos = {int(a): i for i, a in enumerate(L["hand_q"])}
+            for qa in L["leg_q"]:
+                leg_q_offset[hq_pos[int(qa)]] = pose0[int(qa)]
         kp = (0.75 * np.array([0.141, 0.03025, 0.0271]) * KP_P2P).astype(np.float32)   # Play2Perfect's fixed keypoints
         P = self.pool
         blk, inert = scene.p2p_block(P, self.p2p_g)
@@ -346,10 +402,11 @@ class G1Play(HandPlay):
                 mid_qs.append(d_m.qpos[L["base_q"]].astype(np.float32))
             home_midair_q = np.stack(mid_qs, axis=0)
         self._c = dict(L=L, site0=np.zeros(3, np.float32), clear=None, palm_normal=palm_R0[0], palm_R0=palm_R0, lo=lo,
-                       hi=hi, dscale=dscale, fabs=fabs, arm_v=arm_v, arm_w=None, fing_v=fing_v, pose0=pose0, qlo=qlo,
-                       qhi=qhi, fingers=fingers, arm_noise_q=arm_noise_q, kp=kp, tips=np.zeros((1, 10), np.float32),
-                       rest_z=None, home=home, home_z_grid=home_z_grid, home_q_grid=home_q_grid,
-                       home_q_poses=home_q_poses, home_midair_q=home_midair_q, read=L["read"],
+                       hi=hi, dscale=dscale, fabs=fabs, labs=labs, leg_q0=leg_q0, leg_scale=leg_scale,
+                       leg_q_offset=leg_q_offset, z_stand=z_stand, arm_v=arm_v, arm_w=None, fing_v=fing_v, pose0=pose0,
+                       qlo=qlo, qhi=qhi, fingers=fingers, arm_noise_q=arm_noise_q, kp=kp,
+                       tips=np.zeros((1, 10), np.float32), rest_z=None, home=home, home_z_grid=home_z_grid,
+                       home_q_grid=home_q_grid, home_q_poses=home_q_poses, home_midair_q=home_midair_q, read=L["read"],
                        pair_tip=None, sizes=None, models=None, pool=pool, socket=None)
         return self._c
 
@@ -577,7 +634,8 @@ class G1Play(HandPlay):
     # ------------------------------------------------------------------ observation and reward
     def obs(self, env, s, F, seen=None):
         """Play2Perfect's actor list (HandPlay.obs, obs_set = p2p) with palm pose, fingertips and keypoints per hand
-        (left, then right), and the object's kind (one-hot over two_hand_objects.KINDS)."""
+        (left, then right), and the object's kind (one-hot over two_hand_objects.KINDS). With g1_base=free, spatial
+        features are expressed in the gravity-aligned pelvis heading frame and pelvis IMU + table pose are appended."""
         assert seen is None, "task.robot=g1: no delayed or noisy object pose (task.delay_obj, noise_obj_*)"
         c = self.consts(env)
         L = c["L"]
@@ -593,20 +651,65 @@ class G1Play(HandPlay):
         tips = self.tips(env, F)
         B = op.shape[0]
         ov = L["obj_v"]
-        d = {"joint_pos": s.qpos[:, jnp.asarray(L["hand_q"])], "joint_vel": s.qvel[:, jnp.asarray(L["hand_v"])],
-             "prev_action_targets": s.aux["tgt"], "palm_pos": jnp.concatenate(palms, -1),
-             "palm_rot": jnp.concatenate([self._palm_quat(c, F.site_xmat(si), c["palm_R0"][h])[:, [1, 2, 3, 0]]
-                                          for h, si in enumerate(L["palm_sites"])], -1),
-             "object_rot": self._obj_quat(L, s, oR)[:, [1, 2, 3, 0]],
-             "fingertip_pos_rel_palm": jnp.concatenate([(tips[:, 5 * h:5 * h + 5] - p[:, None]).reshape(B, 15)
-                                                        for h, p in enumerate(palms)], -1),
-             "keypoints_rel_palm": jnp.concatenate([(k_obj - p[:, None]).reshape(B, 12) for p in palms], -1),
-             "keypoints_rel_goal": (k_obj - k_goal).reshape(B, 12),
-             "object_scales": jnp.asarray(c["pool"]["scale"])[oid]}
+        free = L["root_q"] is not None
+        if free:
+            from .so3 import quat_mul
+            p_pel = F.xpos[:, L["pelvis_body"]]
+            R_pel = F.xmat[:, L["pelvis_body"]]
+            R_tor = F.xmat[:, L["torso_body"]]
+            Rh, sy, cy = heading_mat(R_pel)
+            Rh_T = jnp.swapaxes(Rh, -1, -2)
+            half_y = 0.5 * jnp.arctan2(sy, cy)
+            zero_ = jnp.zeros_like(half_y)
+            q_yinv = jnp.stack([jnp.cos(half_y), zero_, zero_, -jnp.sin(half_y)], -1)
+            q_obj_h = quat_mul(q_yinv, self._obj_quat(L, s, oR))
+            if self.cfg.quat_sign == "positive":
+                q_obj_h = q_obj_h * jnp.where(q_obj_h[:, :1] < 0, -1.0, 1.0)
+            palms_h = [mtv(Rh, p - p_pel) for p in palms]
+            palm_rot_h = [self._palm_quat(c, mm(Rh_T, F.site_xmat(si)), c["palm_R0"][h])[:, [1, 2, 3, 0]]
+                          for h, si in enumerate(L["palm_sites"])]
+            tips_h = [mtv(Rh[:, None], tips[:, 5 * h:5 * h + 5] - p[:, None]).reshape(B, 15)
+                      for h, p in enumerate(palms)]
+            kp_palm_h = [mtv(Rh[:, None], k_obj - p[:, None]).reshape(B, 12) for p in palms]
+            kp_goal_h = mtv(Rh[:, None], k_obj - k_goal).reshape(B, 12)
+            rv = L["root_v"]
+            pel_w = 0.5 * s.qvel[:, rv + 3:rv + 6]
+            pel_g = -R_pel[:, 2, :]
+            tor_g = -R_tor[:, 2, :]
+            tbl_rel = mtv(Rh, -p_pel)
+            tbl_h = jnp.concatenate([tbl_rel, -sy[:, None], cy[:, None]], -1)
+            d = {"joint_pos": s.qpos[:, jnp.asarray(L["hand_q"])] - jnp.asarray(c["leg_q_offset"]),
+                 "joint_vel": s.qvel[:, jnp.asarray(L["hand_v"])],
+                 "prev_action_targets": s.aux["tgt"] - jnp.asarray(c["leg_q0"]),
+                 "palm_pos": jnp.concatenate(palms_h, -1),
+                 "palm_rot": jnp.concatenate(palm_rot_h, -1),
+                 "object_rot": q_obj_h[:, [1, 2, 3, 0]],
+                 "fingertip_pos_rel_palm": jnp.concatenate(tips_h, -1),
+                 "keypoints_rel_palm": jnp.concatenate(kp_palm_h, -1),
+                 "keypoints_rel_goal": kp_goal_h,
+                 "object_scales": jnp.asarray(c["pool"]["scale"])[oid],
+                 "pelvis_ang_vel": pel_w,
+                 "pelvis_gravity": pel_g,
+                 "torso_gravity": tor_g,
+                 "table_rel_h": tbl_h}
+        else:
+            d = {"joint_pos": s.qpos[:, jnp.asarray(L["hand_q"])], "joint_vel": s.qvel[:, jnp.asarray(L["hand_v"])],
+                 "prev_action_targets": s.aux["tgt"], "palm_pos": jnp.concatenate(palms, -1),
+                 "palm_rot": jnp.concatenate([self._palm_quat(c, F.site_xmat(si), c["palm_R0"][h])[:, [1, 2, 3, 0]]
+                                              for h, si in enumerate(L["palm_sites"])], -1),
+                 "object_rot": self._obj_quat(L, s, oR)[:, [1, 2, 3, 0]],
+                 "fingertip_pos_rel_palm": jnp.concatenate([(tips[:, 5 * h:5 * h + 5] - p[:, None]).reshape(B, 15)
+                                                            for h, p in enumerate(palms)], -1),
+                 "keypoints_rel_palm": jnp.concatenate([(k_obj - p[:, None]).reshape(B, 12) for p in palms], -1),
+                 "keypoints_rel_goal": (k_obj - k_goal).reshape(B, 12),
+                 "object_scales": jnp.asarray(c["pool"]["scale"])[oid]}
         if self.cfg.g1_obs_kind:
             d["object_kind"] = jnp.asarray(c["pool"]["kind"])[oid]
         if self.cfg.obs_objvel:
-            d["object_vel"] = jnp.concatenate([s.qvel[:, ov:ov + 3], 0.1 * s.qvel[:, ov + 3:ov + 6]], -1)
+            v_lin, v_ang = s.qvel[:, ov:ov + 3], 0.1 * s.qvel[:, ov + 3:ov + 6]
+            if free:
+                v_lin, v_ang = mtv(Rh, v_lin), mtv(Rh, v_ang)
+            d["object_vel"] = jnp.concatenate([v_lin, v_ang], -1)
         if self.cfg.effort_hist == 0:
             if self.cfg.obs_effort:
                 d["servo_effort"] = self._finger_load(env, c, s)
@@ -690,11 +793,18 @@ class G1Play(HandPlay):
         if cfg.g1_hands == "left":
             w = jnp.broadcast_to(jnp.asarray([1.0, 0.0], F32), d.shape)
         else:
-            from . import g1_goals as gg
-            sh = jnp.asarray([gg.SHOULDER["left"], gg.SHOULDER["right"]], F32)      # (2, 3)
-            g = jax.lax.stop_gradient(gate)[:, None]
-            ref = (1.0 - g) * jax.lax.stop_gradient(op) + g * sg_aux["goal_pos"]    # (B, 3)
-            r_sh = norm(ref[:, None, :] - sh[None, :, :])                           # (B, 2)
+            L = self.consts(env)["L"]
+            if L["root_q"] is not None:
+                sh = jax.lax.stop_gradient(jnp.stack([F.xpos[:, b] for b in L["shoulder_bodies"]], 1))  # (B, 2, 3)
+                g = jax.lax.stop_gradient(gate)[:, None]
+                ref = (1.0 - g) * jax.lax.stop_gradient(op) + g * sg_aux["goal_pos"]    # (B, 3)
+                r_sh = norm(ref[:, None, :] - sh)                                       # (B, 2)
+            else:
+                from . import g1_goals as gg
+                sh = jnp.asarray([gg.SHOULDER["left"], gg.SHOULDER["right"]], F32)      # (2, 3)
+                g = jax.lax.stop_gradient(gate)[:, None]
+                ref = (1.0 - g) * jax.lax.stop_gradient(op) + g * sg_aux["goal_pos"]    # (B, 3)
+                r_sh = norm(ref[:, None, :] - sh[None, :, :])                           # (B, 2)
             w = jax.nn.softmax(-r_sh / float(cfg.g1_reach_temp), axis=-1)
         if cfg.rew_kernel == "rational":
             s = 1.0 / (1.0 + d / 0.08)
@@ -712,3 +822,22 @@ class G1Play(HandPlay):
         tool's handle (clamped below by task.g1_kp_r_min when > 0 so short tools keep strong rotational gradient)."""
         r = jnp.asarray(self.consts(env)["pool"]["r_reward"])[jax.lax.stop_gradient(s.aux["oid"]).astype(jnp.int32)]
         return jnp.maximum(r, self.cfg.g1_kp_r_min) if self.cfg.g1_kp_r_min > 0 else r
+
+    def fall_state(self, env, s, F):
+        """(dz, tilt) of the free pelvis relative to standing pose; (0, 0) for welded base."""
+        c = self.consts(env)
+        L = c["L"]
+        if L["root_q"] is None:
+            z = jnp.zeros(s.qpos.shape[:1], F32)
+            return z, z
+        pz = F.xpos[:, L["pelvis_body"], 2]
+        gz = -F.xmat[:, L["pelvis_body"], 2, 2]
+        return pz - float(c["z_stand"]), jnp.abs(gz + 1.0)
+
+    def terminated(self, env, s, F):
+        out = super().terminated(env, s, F)
+        if self.cfg.g1_base == "free":
+            dz, tilt = self.fall_state(env, s, F)
+            fall = (jnp.abs(dz) > float(self.cfg.g1_fall_height)) | (tilt > float(self.cfg.g1_fall_tilt))
+            out = out | fall
+        return out

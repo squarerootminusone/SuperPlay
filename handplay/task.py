@@ -34,6 +34,8 @@ class HandEnv(BenchEnv):
 
     def __init__(self, task, cfg):
         super().__init__(task, cfg)
+        if cfg.robot == "g1" and cfg.g1_base == "free":
+            self.hazard_thresholds = (float(cfg.g1_fall_height), float(cfg.g1_fall_tilt))
         self.priv_dim = {"none": 0, "objvel": 6, "p2p": 22, "contact": 27}[cfg.critic_extra]
         if self.priv_dim:
             # nablapo's trainer copies the critic's normaliser into the mlp actor ("the mlp actor reads the critic
@@ -457,8 +459,33 @@ class HandEnv(BenchEnv):
         return state._replace(ts=ts2._replace(aux=aux))
 
     def survival(self, state, tau=(0.02, 0.04)):
+        import jax
         import jax.numpy as jnp
+        if self.cfg.robot == "g1" and self.cfg.g1_base == "free":
+            tz, tt = tau
+            F = self.task.frames(state.ts)
+            dz, tilt = self.task.spec.fall_state(self.task, state.ts, F)
+            h, t = float(self.cfg.g1_fall_height), float(self.cfg.g1_fall_tilt)
+            sz = jax.nn.sigmoid((h - jnp.abs(dz)) / tz) / jax.nn.sigmoid(h / tz)
+            st = jax.nn.sigmoid((t - tilt) / tt) / jax.nn.sigmoid(t / tt)
+            return jnp.minimum(sz, 1.0) * jnp.minimum(st, 1.0)
         return jnp.ones(state.ts.qpos.shape[0])
+
+    def hazard_features(self, state):
+        import jax.numpy as jnp
+        if self.cfg.robot == "g1" and self.cfg.g1_base == "free":
+            tk, ts = self.task, state.ts
+            L = tk.spec.consts(tk)["L"]
+            F = tk.frames(ts)
+            dz, tilt = tk.spec.fall_state(tk, ts, F)
+            rv = L["root_v"]
+            g = -F.xmat[:, L["pelvis_body"], 2, :]
+            et = g[:, 2] + 1.0
+            gdot = jnp.cross(g, ts.qvel[:, rv + 3:rv + 6])[:, 2]
+            h, t = float(self.cfg.g1_fall_height), float(self.cfg.g1_fall_tilt)
+            return jnp.stack([h - jnp.abs(dz), jnp.sign(dz) * ts.qvel[:, rv + 2],
+                              t - tilt, jnp.sign(et) * gdot], -1)
+        return super().hazard_features(state)
 
     @property
     def row_groups(self):
@@ -521,33 +548,34 @@ class G1Mirror:
                 return "left_" + name[6:]
             return name
 
-        # Joint-level mirror (qpos / qvel): arm roll & yaw flip sign (-S * axis), pitch/elbow/fingers keep +1
-        q_names = [m.joint(j).name for j in range(m.njnt) if m.jnt_qposadr[j] in set(L["hand_q"].tolist())]
+        # Joint-level mirror (qpos / qvel): roll & yaw flip sign (-S * axis), pitch/elbow/knee/fingers keep +1
         q_by_adr = {int(m.jnt_qposadr[j]): m.joint(j).name for j in range(m.njnt)}
         hq_names = [q_by_adr[int(a)] for a in L["hand_q"]]
         hq_idx = {n: i for i, n in enumerate(hq_names)}
-        arm_flip = ("shoulder_roll", "shoulder_yaw", "wrist_roll", "wrist_yaw")
+        flip_keys = ("shoulder_roll", "shoulder_yaw", "wrist_roll", "wrist_yaw",
+                     "hip_roll", "hip_yaw", "ankle_roll", "waist_yaw", "waist_roll")
         self.q_perm = jnp.asarray([hq_idx[_swap_name(n)] for n in hq_names], jnp.int32)
-        self.q_sign = jnp.asarray([-1.0 if any(k in n for k in arm_flip) else 1.0 for n in hq_names], jnp.float32)
+        self.q_sign = jnp.asarray([-1.0 if any(k in n for k in flip_keys) else 1.0 for n in hq_names], jnp.float32)
 
         # Actuator-level mirror (prev_action_targets & actions)
         anames = L["names"]
         a_idx = {n: i for i, n in enumerate(anames)}
         self.a_perm = jnp.asarray([a_idx[_swap_name(n)] for n in anames], jnp.int32)
-        self.a_sign = jnp.asarray([-1.0 if any(k in n for k in arm_flip) else 1.0 for n in anames], jnp.float32)
+        self.a_sign = jnp.asarray([-1.0 if any(k in n for k in flip_keys) else 1.0 for n in anames], jnp.float32)
 
         # Finger & arm effort mirror (supports obs_effort, obs_arm_effort, and effort_hist)
         def _act_mirror(ids):
             nms = [anames[int(i)] for i in ids]
             imap = {n: k for k, n in enumerate(nms)}
             perm = jnp.asarray([imap[_swap_name(n)] for n in nms], jnp.int32)
-            sign = jnp.asarray([-1.0 if any(k in n for k in arm_flip) else 1.0 for n in nms], jnp.float32)
+            sign = jnp.asarray([-1.0 if any(k in n for k in flip_keys) else 1.0 for n in nms], jnp.float32)
             return perm, sign
 
         self.f_perm = self.ae_perm = self.ae_sign = self.eh_perm = self.eh_sign = None
         if cfg.effort_hist == 0:
             if cfg.obs_effort:
-                fm = (np.asarray(c["dscale"]) > 0) & ~np.isin(np.arange(m.nu), L["base_act"])
+                non_fing = np.concatenate([L["base_act"], L.get("leg_act", np.empty(0, np.int32))])
+                fm = (np.asarray(c["dscale"]) > 0) & ~np.isin(np.arange(m.nu), non_fing)
                 self.f_perm, _ = _act_mirror(np.nonzero(fm)[0])
             if cfg.obs_arm_effort:
                 e_ids = task.spec._servo_effort_spec(task, c, fingers=False, arm=True)[0]
@@ -569,6 +597,11 @@ class G1Mirror:
             "palm_pos": _take(6), "palm_rot": _take(8), "object_rot": _take(4),
             "tips": _take(30), "kp_palm": _take(24), "kp_goal": _take(12), "scale": _take(3),
         }
+        if L.get("root_q") is not None:
+            self.sl["pelvis_ang_vel"] = _take(3)
+            self.sl["pelvis_gravity"] = _take(3)
+            self.sl["torso_gravity"] = _take(3)
+            self.sl["table_rel_h"] = _take(5)
         if cfg.g1_obs_kind:
             self.sl["kind"] = _take(c["pool"]["kind"].shape[1])
         if cfg.obs_objvel:
@@ -629,6 +662,11 @@ class G1Mirror:
 
         parts = [qp, qv, pt, pp.reshape(B, 6), pr.reshape(B, 8), or_m,
                  tips.reshape(B, 30), kp_p_m.reshape(B, 24), kp_g_m.reshape(B, 12), sc]
+        if "pelvis_ang_vel" in sl:
+            parts.append(x[:, sl["pelvis_ang_vel"]] * jnp.asarray([-1.0, 1.0, -1.0], jnp.float32))
+            parts.append(x[:, sl["pelvis_gravity"]] * S)
+            parts.append(x[:, sl["torso_gravity"]] * S)
+            parts.append(x[:, sl["table_rel_h"]] * jnp.asarray([1.0, -1.0, 1.0, -1.0, 1.0], jnp.float32))
         if "kind" in sl:
             parts.append(x[:, sl["kind"]])
         if "obj_vel" in sl:

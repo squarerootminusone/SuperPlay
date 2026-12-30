@@ -26,11 +26,17 @@ MU_REST, MU_TIP = 0.5, 1.0
 
 
 def make(P, cross="tips", table=None, robot_x=g1.ROBOT_X, robot_z=g1.ROBOT_Z, lean=g1.LEAN,
-         mount_roll=g1.MOUNT_ROLL, torso_col=False):
+         mount_roll=g1.MOUNT_ROLL, torso_col=False, base="welded", hand_shapes="enclose", leg_gains="mjlab",
+         floor_geom="plane"):
     b = dict(scene.p2p_bounds(P), capsule=True)
-    hand = scene.set_friction(scene.compose(hand="sharpa", **HAND_KW), MU_REST, MU_TIP)
+    kw = dict(HAND_KW, hand_shapes=hand_shapes)
+    hand = scene.set_friction(scene.compose(hand="sharpa", **kw), MU_REST, MU_TIP)
+    extra = dict(base=base, leg_gains=leg_gains, floor_geom=floor_geom) if base != "welded" else {}
     xml = g1.build(scene.p2p_body(b, MU_REST), hand, mu=MU_REST, cross=cross, table=table, robot_x=robot_x,
-                   robot_z=robot_z, lean=lean, mount_roll=mount_roll, torso_col=torso_col)
+                   robot_z=robot_z, lean=lean, mount_roll=mount_roll, torso_col=torso_col, **extra)
+    if hand_shapes == "exact":
+        from handplay import sharpa
+        xml = sharpa.with_surfaces(xml, "sharpa", hand_shapes)
     return xml, mujoco.MjModel.from_xml_string(xml)
 
 
@@ -56,6 +62,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="")
     ap.add_argument("--cross", default="tips")
+    ap.add_argument("--base", default="welded", choices=("welded", "free"))
+    ap.add_argument("--hand_shapes", default="enclose")
+    ap.add_argument("--torso_col", action="store_true")
+    ap.add_argument("--elbow_down", action="store_true")
     ap.add_argument("--palm_y", type=float, default=0.15)
     ap.add_argument("--palm_x", type=float, default=-0.05)
     ap.add_argument("--palm_z", type=float, default=0.15)
@@ -63,13 +73,18 @@ def main():
     out = {}
     P = tho.pool()
     out["pool"] = tho.describe(P)
-    xml, m = make(P, a.cross)
+    xml, m = make(P, a.cross, torso_col=a.torso_col, base=a.base, hand_shapes=a.hand_shapes)
     out["counts"] = g1.counts(m)
     print("counts", out["counts"], flush=True)
     d = mujoco.MjData(m)
+    if a.base == "free":
+        q_st, z_stand, foot_z0 = g1.stand_qpos(m)
+        d.qpos[:] = q_st
+        out["stand"] = dict(z_stand=round(z_stand, 4), foot_z0=round(foot_z0, 4))
+        print("stand", out["stand"], flush=True)
     put_obj(m, d, [0.0, 2.0, 0.5])                     # out of the way (it falls; the check ignores it)
     palm = {"left": [a.palm_x, a.palm_y, a.palm_z], "right": [a.palm_x, -a.palm_y, a.palm_z]}
-    g1.home(m, d, palm)
+    g1.home(m, d, palm, elbow_down=a.elbow_down)
     res = {}
     for side in g1.SIDES:
         s = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, g1.palm_site(side))

@@ -64,6 +64,7 @@ def main():
                     "keeps -kv lambda on a servo at its force limit; 1: exact; -1: the engine's default)")
     ap.add_argument("--skip_parity", action="store_true", help="the gradient check only (the parity check still records "
                     "the attempts' states)")
+    ap.add_argument("--capacity", action="store_true", help="build with capacity_diag=True and report peak contacts/rows")
     a = ap.parse_args()
     ckw = {} if a.clamp_kv < 0 else {"clamp_kv": a.clamp_kv}
     fp64 = os.environ.get("DK_FP64", "0").strip() not in ("", "0")
@@ -85,9 +86,16 @@ def main():
         print(json.dumps(rows[-1]), flush=True)
 
     cfg = resolve(a.config, list(a.set)).config.task
-    task = HandplayTask(cfg)
-    env = task.make_env()
-    tk = env.task
+    if a.capacity:
+        from handplay.env import HandTask
+        from handplay.task import HandEnv, spec_class
+        tk = HandTask(spec_class(cfg)(cfg), integrator=cfg.integrator or None, refine=cfg.refine or None,
+                      iterations=cfg.iterations or None, capacity_diag=True)
+        env = HandEnv(tk, cfg)
+    else:
+        task = HandplayTask(cfg)
+        env = task.make_env()
+        tk = env.task
     sp = tk.spec
     c = sp.consts(tk)
     L, P = c["L"], sp.pool
@@ -189,17 +197,35 @@ def main():
         return q1, v1
 
     QE, VE = np.zeros_like(Q), np.zeros_like(V)
+    cap_con, cap_row = [], []
     for i0 in range(0, N, C):
         idx = np.arange(i0, i0 + C) % N
         q1, v1 = eng(jnp.asarray(Q[idx], RD), jnp.asarray(V[idx], RD), jnp.asarray(U[idx], RD),
                      jnp.asarray(com_rows(K[idx]), RD))
         n = min(C, N - i0)
         QE[i0:i0 + n], VE[i0:i0 + n] = np.asarray(q1, np.float64)[:n], np.asarray(v1, np.float64)[:n]
+        if a.capacity:
+            from nablaengine import jax_ffi
+            cf, rn = jax_ffi.capacity_counts(tk.info)
+            cap_con.append(np.asarray(cf)[:n])
+            cap_row.append(np.asarray(rn)[:n])
+
+    if a.capacity and cap_con:
+        cf_all, rn_all = np.concatenate(cap_con), np.concatenate(cap_row)
+        emit("capacity", maxcon=info.get("maxcon"), rows=info.get("nefc", info.get("rows")),
+             contacts_found=pct(cf_all, (50, 99, 100)), rows_needed=pct(rn_all, (50, 99, 100)),
+             overflow_contacts=int((cf_all > int(info.get("maxcon", 0))).sum()),
+             overflow_rows=int((rn_all > int(info.get("nefc", info.get("rows", 0)))).sum()))
 
     diff = dict(obj_pos_m=np.linalg.norm(QE[:, oa:oa + 3] - QR[:, oa:oa + 3], axis=1),
                 obj_rot_rad=geom.quat_angle(QE[:, oa + 3:oa + 7], QR[:, oa + 3:oa + 7]),
                 obj_vel=np.linalg.norm(VE[:, ov:ov + 6] - VR[:, ov:ov + 6], axis=1),
                 joints_rad=np.abs(QE[:, hq] - QR[:, hq]).max(1), joint_vel=np.abs(VE[:, hv] - VR[:, hv]).max(1))
+    if L.get("root_q") is not None:
+        rq, rv = L["root_q"], L["root_v"]
+        diff["root_pos_m"] = np.linalg.norm(QE[:, rq:rq + 3] - QR[:, rq:rq + 3], axis=1)
+        diff["root_rot_rad"] = geom.quat_angle(QE[:, rq + 3:rq + 7], QR[:, rq + 3:rq + 7])
+        diff["root_vel"] = np.linalg.norm(VE[:, rv:rv + 6] - VR[:, rv:rv + 6], axis=1)
     out = {"records": N}
     for nm, m_ in (("all", cls >= 0), ("no_hand", cls == 0), ("one_hand", cls == 1), ("both_hands", cls == 2)):
         out[nm] = {"n": int(m_.sum()), **({k_: pct(v_[m_]) for k_, v_ in diff.items()} if m_.any() else {})}

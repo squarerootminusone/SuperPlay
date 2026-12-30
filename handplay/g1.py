@@ -36,13 +36,23 @@ from handplay import bimanual, geom, scene
 
 SIDES = ("left", "right")
 ARM = ("shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow", "wrist_roll", "wrist_pitch", "wrist_yaw")
+LEG = ("hip_pitch", "hip_roll", "hip_yaw", "knee", "ankle_pitch", "ankle_roll")
+WAIST = ("waist_yaw", "waist_roll", "waist_pitch")
+# mjlab / NablaPO knees-bent standing pose and crisp foot / limit contact defaults (g1_base=free)
+LEG_Q0 = {"hip_pitch": -0.312, "knee": 0.669, "ankle_pitch": -0.363}
+MJLAB_OMEGA = 10.0 * 2.0 * np.pi
+MJLAB_SOLREF = "0.02 1"
+MJLAB_SOLIMP = "0.9 0.95 0.001 0.5 2"
+TABLE_SLAB_HZ = 0.02                     # g1_base=free: 4 cm thick tabletop slab (open underneath for toes & knees)
 # the table: half extents (m); its top's centre is the origin
 TABLE = dict(half_x=0.15, half_y=0.50, half_z=0.38)
 # pelvis 0.15 m behind the table's near edge, 3.3 cm above its top (as the standing G1 at a 0.76 m table), the locked
 # torso leaning forward 20 deg: the arms (0.45 m from shoulder to palm) then reach the whole table at goal heights
 # (tools/build_g1_reach_map.py: 1-4% of the table area unreached at 0.15-0.4 m above it; without the lean 10-30%)
 ROBOT_X, ROBOT_Z, LEAN = -0.30, 0.033, 0.35
+ROBOT_X_FREE = -0.25                     # g1_base=free: toes 4.1 cm under 4 cm tabletop, CoM centered, shoulders within 2 cm of welded
 PELVIS_H = 0.793                         # the standing G1's pelvis height (g1_mjlab.xml)
+FLOOR_Z = ROBOT_Z - PELVIS_H             # -0.760 m below the table top (origin z = 0)
 # SET IN STONE: exact human neutral wrist mount (-pi/2 rad about forearm +x, mirrored on right).
 # In left_wrist_yaw_link at q=0: palm_normal = -y (inward), thumb = +z (up), fingers = +x (forward),
 # matching the real Unitree G1 rubber hand so +-90 deg wrist_roll reaches both palm-down and palm-up
@@ -63,6 +73,38 @@ CROSS_BODIES = ("hand_C_MC", "_DP", "wrist_yaw_link", "wrist_pitch_link")   # cr
 
 def arm_joints(side):
     return [f"{side}_{n}_joint" for n in ARM]
+
+
+def leg_joints(side):
+    return [f"{side}_{n}_joint" for n in LEG]
+
+
+def waist_joints():
+    return [f"{n}_joint" for n in WAIST]
+
+
+def body_joints():
+    """The 15 lower-body and waist joints of the free-base G1 (left leg, right leg, waist)."""
+    return leg_joints("left") + leg_joints("right") + waist_joints()
+
+
+def _is_leg_body(name):
+    return any(k in (name or "") for k in ("hip", "knee", "ankle"))
+
+
+def _is_foot_geom(name):
+    return "_foot" in (name or "")
+
+
+def _leg_gains(joint, preset="mjlab"):
+    """(kp, kv, armature, lim, widen_ctrlrange) for a leg or waist joint."""
+    _, kp, kv, arma, lim = bimanual._gains(joint, preset="default", arm_kp=1.0)
+    if preset == "mjlab":
+        kp = arma * MJLAB_OMEGA ** 2
+        kv = 4.0 * arma * MJLAB_OMEGA
+        return kp, kv, arma, lim, True
+    assert preset == "default", preset
+    return kp, kv, arma, lim, False
 
 
 def hand_prefix(side):
@@ -174,6 +216,17 @@ def _strip(root, lean=0.0):
     return pelvis
 
 
+def _strip_free(root):
+    """g1_mjlab.xml without visuals, sensors, camera, imu site and keyframes, keeping freejoint, legs, waist and its
+    contact excludes."""
+    bimanual._strip_g1(root)
+    for el in root.findall("keyframe"):
+        root.remove(el)
+    pelvis = root.find("worldbody").find("body")
+    assert pelvis.get("name") == "pelvis"
+    return pelvis
+
+
 def _geom_con_defaults(root):
     """Map default class name -> effective (contype, conaffinity) inheriting from parent <default> elements."""
     table = {}
@@ -202,7 +255,8 @@ def _side(name):
 
 
 def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT_Z, cross="tips", arm_kp=bimanual.ARM_KP,
-          mount_roll=MOUNT_ROLL, lean=LEAN, rim=RIM, visual=False, torso_col=False, hand="sharpa", fine=False, arm_gains="default"):
+          mount_roll=MOUNT_ROLL, lean=LEAN, rim=RIM, visual=False, torso_col=False, hand="sharpa", fine=False,
+          arm_gains="default", base="welded", leg_gains="mjlab", floor_geom="plane"):
     """MJCF text of the G1 with two Sharpa hands at the table with one object.
 
     obj_body: the object's MJCF <body name="obj"> (text or element), placed by the caller's state (here on the table at
@@ -210,30 +264,56 @@ def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT
     whose hand, servos, explicit self pairs and option element are taken over. mu: sliding friction of the G1's shapes
     and the table (the object's own comes with obj_body). table: TABLE's keys. cross: "tips", "all" or "none" (the
     module's docstring). arm_kp: the arm servos this much stiffer than G1_GAINS (kv by its root). mount_roll: the hands'
-    turn about the forearm (rad). lean: the locked torso's forward lean (rad). rim: height of the rim round the table
-    (m, 1 cm thick; 0: none), which keeps a dropped ball on the table."""
+    turn about the forearm (rad). lean: the locked torso's forward lean (rad, welded base only). rim: height of the rim
+    round the table (m, 1 cm thick; 0: none), which keeps a dropped ball on the table. base: "welded" (fixed upper body,
+    64 dofs, bitwise legacy default) or "free" (full 29-dof legged G1 with free pelvis, 4 cm open tabletop, foot-floor,
+    leg-leg and body-table contacts, 85 dofs). leg_gains: "mjlab" (NablaPO 10 Hz zeta=2 + widened ctrlrange) or
+    "default" (bimanual.G1_GAINS). floor_geom: "plane" (excludes smooth hand surfaces) or "box" (allows hand-floor)."""
     assert cross in ("tips", "all", "none"), cross
+    assert base in ("welded", "free"), base
+    assert leg_gains in ("mjlab", "default"), leg_gains
+    assert floor_geom in ("plane", "box"), floor_geom
     assert not visual, "visual meshes of the G1: not yet"
+    free = base == "free"
     tb = dict(TABLE, **(table or {}))
     root = ET.parse(bimanual.G1_XML).getroot()
-    pelvis = _strip(root, lean)
-    pelvis.set("pos", f"{robot_x} 0 {robot_z}")
+    pelvis = _strip_free(root) if free else _strip(root, lean)
+    rx = ROBOT_X_FREE if (free and robot_x == ROBOT_X) else robot_x
+    pelvis.set("pos", f"{rx} 0 {robot_z}")
     # the floating-hand scene's option (timestep, integrator, iterations, cone, impratio, nativeccd flag)
     defaults_l, hand_l, acts_l, pairs_l, opt_h = _hand_parts(hand_xml, hand=hand)
     opt = root.find("option")
     if opt is not None:
         root.remove(opt)
     root.insert(1, copy.deepcopy(opt_h))
-    # the G1's own shapes: arms against the object and the table; torso, pelvis, head against the object only
+    # the G1's own shapes: arms against the object and the table; torso, pelvis, head (and legs when free) against
+    # object, table, floor, cross-leg, and arm/hand _x proxies
     for b in pelvis.iter("body"):
         name = b.get("name")
         side = _side(name)
+        is_leg = free and _is_leg_body(name)
         for g in b.findall("geom"):
             g.set("group", "0")
             g.set("rgba", "0.55 0.6 0.65 1")
             g.set("friction", f"{mu} 0.005 0.0001")
-            if side is None:
-                g.set("contype", "64" if torso_col else "0")
+            if is_leg:
+                sb, ob_ = (8, 128) if side == "left" else (128, 8)
+                g.set("solref", MJLAB_SOLREF)
+                g.set("solimp", MJLAB_SOLIMP)
+                if _is_foot_geom(g.get("name")):
+                    g.set("friction", "0.6 0.005 0.0001")
+                    g.set("contype", str(4 | sb))
+                    g.set("conaffinity", str(ob_))
+                else:
+                    g.set("contype", str(64 | sb))
+                    g.set("conaffinity", str(2 | ob_))
+            elif side is None:
+                if free:
+                    g.set("solref", MJLAB_SOLREF)
+                    g.set("solimp", MJLAB_SOLIMP)
+                    g.set("contype", "64")
+                else:
+                    g.set("contype", "64" if torso_col else "0")
                 g.set("conaffinity", "2")
             else:
                 g.set("contype", "1")
@@ -291,10 +371,11 @@ def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT
 
     def _walk_cross(body, inherited_cls):
         cur_cls = body.get("childclass") or inherited_cls
-        side = _side(body.get("name"))
-        if side is not None:
-            do_cross = cross != "none" and (cross != "tips" or any(k in body.get("name") for k in cross_keys))
-            do_torso = torso_col and any(k in body.get("name") for k in torso_keys)
+        bname = body.get("name")
+        side = _side(bname)
+        if side is not None and not (free and _is_leg_body(bname)):
+            do_cross = cross != "none" and (cross != "tips" or any(k in bname for k in cross_keys))
+            do_torso = torso_col and any(k in bname for k in torso_keys)
             if do_cross or do_torso:
                 ct, ca = (16, 32) if side == "left" else (32, 16)
                 proxy = any((g.get("name") or "").endswith("_x") for g in body.findall("geom"))
@@ -333,14 +414,34 @@ def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT
             j.set("armature", str(arma))
             ET.SubElement(act, "position", name=f"A_{n}", joint=n, kp=f"{kp:g}", kv=f"{kv:g}",
                           forcerange=f"{-lim} {lim}", ctrlrange=j.get("range") or "-3.14 3.14")
+    if free:
+        # leg and waist servos (after the arms', keeping indices 0..57 identical to welded G1)
+        for n in body_joints():
+            j = next(x for x in pelvis.iter("joint") if x.get("name") == n)
+            kp, kv, arma, lim, widen = _leg_gains(n, preset=leg_gains)
+            j.set("armature", str(arma))
+            j.set("solreflimit", MJLAB_SOLREF)
+            j.set("solimplimit", MJLAB_SOLIMP)
+            jlo, jhi = (float(v) for v in (j.get("range") or "-3.14 3.14").split())
+            ext = (lim / kp) if widen else 0.0
+            ET.SubElement(act, "position", name=f"A_{n}", joint=n, kp=f"{kp:g}", kv=f"{kv:g}",
+                          forcerange=f"{-lim} {lim}", ctrlrange=f"{jlo - ext:.9g} {jhi + ext:.9g}")
     # no inert tendon servo (the one-hand scene's pad_ta, scene._compose_sharpa): the engine takes a tendon servo only on
     # a dof without a joint servo, and the G1 has none to spare (64 dofs: 14 arm and 44 finger joints, all servoed, and
     # the object's); engine m18 builds no tendon code for a model without tendons (forest_engine.tendon.applies)
     # table, light, object
     wb = root.find("worldbody")
     hx, hy, hz = tb["half_x"], tb["half_y"], tb["half_z"]
-    wb.append(ET.fromstring(f'<geom name="table" type="box" size="{hx} {hy} {hz}" pos="0 0 {-hz}" '
-                            f'friction="{mu} 0.005 0.0001" contype="0" conaffinity="3" rgba="0.75 0.77 0.8 1"/>'))
+    floor_z = robot_z - PELVIS_H
+    if free:
+        # 4 cm thick tabletop slab open underneath so toes and bent knees tuck naturally under the near edge
+        shz = TABLE_SLAB_HZ
+        wb.append(ET.fromstring(f'<geom name="table" type="box" size="{hx} {hy} {shz}" pos="0 0 {-shz}" '
+                                f'friction="{mu} 0.005 0.0001" solref="{MJLAB_SOLREF}" solimp="{MJLAB_SOLIMP}" '
+                                f'contype="0" conaffinity="71" rgba="0.75 0.77 0.8 1"/>'))
+    else:
+        wb.append(ET.fromstring(f'<geom name="table" type="box" size="{hx} {hy} {hz}" pos="0 0 {-hz}" '
+                                f'friction="{mu} 0.005 0.0001" contype="0" conaffinity="3" rgba="0.75 0.77 0.8 1"/>'))
     if rim > 0:
         t = RIM_T / 2
         for nm, pos, size in (("rim_far", (hx + t, 0, rim / 2), (t, hy + 2 * t, rim / 2)),
@@ -350,9 +451,21 @@ def build(obj_body, hand_xml, mu=0.5, table=None, robot_x=ROBOT_X, robot_z=ROBOT
             wb.append(ET.fromstring(f'<geom name="{nm}" type="box" size="{size[0]} {size[1]} {size[2]}" '
                                     f'pos="{pos[0]} {pos[1]} {pos[2]}" friction="{mu} 0.005 0.0001" contype="0" '
                                     f'conaffinity="3" rgba="0.6 0.62 0.66 1"/>'))
-    # the floor the G1 stands on (its legs removed): catches a dropped object (it touches the object only)
-    wb.append(ET.fromstring(f'<geom name="floor" type="plane" size="2 2 0.05" pos="0 0 {robot_z - PELVIS_H}" '
-                            f'friction="{mu} 0.005 0.0001" contype="0" conaffinity="2" rgba="0.82 0.84 0.86 1"/>'))
+    if free:
+        # floor at floor_z: crisp foot-floor friction (1.0 wins over foot 0.6); plane excludes hand surfaces (bit 1) to
+        # satisfy NablaEngine surface.check(), while box allows hands to touch the floor (Phase 2/5 floor pickups)
+        if floor_geom == "box":
+            wb.append(ET.fromstring(f'<geom name="floor" type="box" size="4 4 0.05" pos="0 0 {floor_z - 0.05}" '
+                                    f'friction="1.0 0.005 0.0001" solref="{MJLAB_SOLREF}" solimp="{MJLAB_SOLIMP}" '
+                                    f'contype="0" conaffinity="71" rgba="0.82 0.84 0.86 1"/>'))
+        else:
+            wb.append(ET.fromstring(f'<geom name="floor" type="plane" size="4 4 0.05" pos="0 0 {floor_z}" '
+                                    f'friction="1.0 0.005 0.0001" solref="{MJLAB_SOLREF}" solimp="{MJLAB_SOLIMP}" '
+                                    f'contype="0" conaffinity="70" rgba="0.82 0.84 0.86 1"/>'))
+    else:
+        # the floor the G1 stands on (its legs removed): catches a dropped object (it touches the object only)
+        wb.append(ET.fromstring(f'<geom name="floor" type="plane" size="2 2 0.05" pos="0 0 {floor_z}" '
+                                f'friction="{mu} 0.005 0.0001" contype="0" conaffinity="2" rgba="0.82 0.84 0.86 1"/>'))
     wb.append(ET.fromstring('<light pos="0.0 -0.6 1.8" dir="0.1 0.4 -1" diffuse="0.6 0.6 0.6"/>'))
     ob = ET.fromstring(obj_body) if isinstance(obj_body, str) else copy.deepcopy(obj_body)
     ob.set("pos", "0.05 0 0.2")
@@ -446,6 +559,46 @@ def counts(m):
     moving = [b for b in range(1, m.nbody) if m.body_jntnum[b] > 0]
     return dict(nbody=int(m.nbody), nbody_fused=1 + len(moving), nv=int(m.nv), nu=int(m.nu), ngeom=int(m.ngeom),
                 npair=int(m.npair))
+
+
+def stand_qpos(m, robot_x=ROBOT_X_FREE, floor_z=FLOOR_Z, waist_pitch=0.0):
+    """Standing qpos (mjlab knees-bent pose) for a free-base G1 with lowest sole capsule flush on floor_z.
+    Returns (qpos, z_stand, foot_z0)."""
+    import mujoco
+    d = mujoco.MjData(m)
+    q = m.qpos0.copy()
+    rj = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, "floating_base_joint")
+    assert rj >= 0, "stand_qpos: requires free-base G1 (floating_base_joint)"
+    ra = int(m.jnt_qposadr[rj])
+    q[ra:ra + 7] = [robot_x, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+    for n in body_joints():
+        j = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n)
+        if j < 0:
+            continue
+        val = waist_pitch if n == "waist_pitch_joint" else next((v for k, v in LEG_Q0.items() if k in n), 0.0)
+        q[m.jnt_qposadr[j]] = val
+    d.qpos[:] = q
+    mujoco.mj_kinematics(m, d)
+    low = np.inf
+    fids = [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, f"{s}_ankle_roll_link") for s in SIDES]
+    for b in fids:
+        R = d.xmat[b].reshape(3, 3)
+        for g in range(m.ngeom):
+            if int(m.geom_bodyid[g]) == b and int(m.geom_type[g]) == int(mujoco.mjtGeom.mjGEOM_CAPSULE):
+                Rg = np.zeros(9)
+                mujoco.mju_quat2Mat(Rg, m.geom_quat[g])
+                ax = Rg.reshape(3, 3)[:, 2] * float(m.geom_size[g, 1])
+                r = float(m.geom_size[g, 0])
+                for pt in (m.geom_pos[g] + ax, m.geom_pos[g] - ax):
+                    z = float((d.xpos[b] + R @ pt)[2] - r)
+                    if z < low:
+                        low = z
+    z_stand = float(floor_z - low)
+    q[ra + 2] = z_stand
+    d.qpos[:] = q
+    mujoco.mj_kinematics(m, d)
+    foot_z0 = float(d.xpos[fids[0]][2])
+    return q.astype(np.float32), z_stand, foot_z0
 
 
 def home(m, d, palm_pos, palm_R=None, iters=80, elbow_down=False):

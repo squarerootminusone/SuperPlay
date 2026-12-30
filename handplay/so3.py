@@ -63,3 +63,15 @@ def quat_exp(th):
     c = 1.0 - x / 2 + x * x / 24 - x ** 3 / 720
     s = 1.0 - x / 6 + x * x / 120 - x ** 3 / 5040
     return jnp.concatenate([c, 0.5 * s * th], -1)
+
+
+def heading_mat(R):
+    """Gravity-aligned heading rotation R_yaw (B, 3, 3) and (sin_yaw, cos_yaw) from body rotation R (B, 3, 3)."""
+    c_raw, s_raw = R[:, 0, 0], R[:, 1, 0]
+    n = jnp.sqrt(c_raw * c_raw + s_raw * s_raw + 1e-12)
+    c, s = c_raw / n, s_raw / n
+    z, o = jnp.zeros_like(c), jnp.ones_like(c)
+    Rh = jnp.stack([jnp.stack([c, -s, z], -1),
+                    jnp.stack([s, c, z], -1),
+                    jnp.stack([z, z, o], -1)], -2)
+    return Rh, s, c

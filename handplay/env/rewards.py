@@ -60,7 +60,8 @@ class RewardsMixin:
         """(B, finger actuators) kp (target - angle) / force limit: each finger servo's push over its limit."""
         if c.get("_grip") is None:
             m = env.original
-            fm = (np.asarray(c["dscale"]) > 0) & ~np.isin(np.arange(m.nu), c["L"]["base_act"])
+            non_fing = np.concatenate([c["L"]["base_act"], c["L"].get("leg_act", np.empty(0, np.int32))])
+            fm = (np.asarray(c["dscale"]) > 0) & ~np.isin(np.arange(m.nu), non_fing)
             idx = np.nonzero(fm)[0]
             lim = np.where(m.actuator_forcelimited[idx], np.abs(m.actuator_forcerange[idx]).max(-1), 1.0)
             c["_grip"] = (idx, (m.actuator_gainprm[idx, 0] / lim).astype(np.float32))
@@ -81,9 +82,10 @@ class RewardsMixin:
             m = env.original
             dpos = np.asarray(c["dscale"]) > 0
             is_arm = np.isin(np.arange(m.nu), c["L"]["base_act"])
+            is_leg = np.isin(np.arange(m.nu), c["L"].get("leg_act", np.empty(0, np.int32)))
             sel = np.zeros(m.nu, bool)
             if fingers:
-                sel |= dpos & ~is_arm
+                sel |= dpos & ~is_arm & ~is_leg
             if arm:
                 sel |= dpos & is_arm
             idx = np.nonzero(sel)[0]

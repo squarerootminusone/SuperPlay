@@ -22,25 +22,30 @@ class HandTask(EventSplitMixin, EngineTask):
         self.fk_closed = spec.cfg.robot == "g1"  # (NablaEngine: 2 to 3% per update on the G1, nothing on one arm)
         self.knobs = dict(x.split("=", 1) for x in spec.cfg.engine_knobs.split())  # (the engine Task checks the names)
         self.P = spec.params()
-        if self.P is None:
+        mc = int(getattr(spec.cfg, "g1_max_contacts", 0) or 0)
+        cap_diag = bool(kw.pop("capacity_diag", False))
+        extra_init = {**({"max_contacts": mc} if mc > 0 else {}), **({"capacity_diag": True} if cap_diag else {})}
+        if self.P is None and not extra_init:
             super().__init__(spec, backend="jax", **kw)
-        else:                                          # the engine Task has no argument for per-world parameters
+        else:                                          # the engine Task has no argument for per-world parameters / max_contacts
             from nablaengine import jax_ffi
             init, mode = jax_ffi.init, spec.cfg.inertia
-            body = {"com_body": "obj"} if mode == "torso" else {}      # the torso fields' body
-            jax_ffi.init = lambda *a, **k: init(*a, params=self.P, **body, **k)
+            body = {"com_body": "obj"} if (self.P is not None and mode == "torso") else {}
+            par = {"params": self.P} if self.P is not None else {}
+            jax_ffi.init = lambda *a, **k: init(*a, **par, **body, **extra_init, **k)
             try:
                 super().__init__(spec, backend="jax", **kw)
             finally:
                 jax_ffi.init = init
-            lay = self.info["com_layout"]
-            # columns of the com row: the size; the mass and three moments (body) or the three moments (torso)
-            inert = {"body": ("params.body_inertial", 7, 0), "torso": ("params.torso_inertia", 3, 1), "fixed": None}[mode]
-            w_size = self.P.osize_width()
-            assert lay["params.object_size"][1] == w_size and (inert is None or lay[inert[0]][1] == inert[1]), lay
-            self._com = (int(self.info["com_words"]), lay["params.object_size"][0],
-                         None if inert is None else (lay[inert[0]][0], inert[2]))
-            self._xfrc = lay["params.xfrc"][0] if "params.xfrc" in lay else None
+            if self.P is not None:
+                lay = self.info["com_layout"]
+                # columns of the com row: the size; the mass and three moments (body) or the three moments (torso)
+                inert = {"body": ("params.body_inertial", 7, 0), "torso": ("params.torso_inertia", 3, 1), "fixed": None}[mode]
+                w_size = self.P.osize_width()
+                assert lay["params.object_size"][1] == w_size and (inert is None or lay[inert[0]][1] == inert[1]), lay
+                self._com = (int(self.info["com_words"]), lay["params.object_size"][0],
+                             None if inert is None else (lay[inert[0]][0], inert[2]))
+                self._xfrc = lay["params.xfrc"][0] if "params.xfrc" in lay else None
         self.ctrl_lo, self.ctrl_hi = self.action_low, self.action_high
         self.action_low = -np.ones(self.nu, np.float32)
         self.action_high = np.ones(self.nu, np.float32)
@@ -66,6 +71,9 @@ class HandTask(EventSplitMixin, EngineTask):
         else:
             k = self.spec.cfg.finger_ema               # a convex mix of two points of the range: no clip, no flat part
             out = jnp.where(jnp.asarray(c["fabs"]), k * (lo + 0.5 * (a + 1.0) * (hi - lo)) + (1.0 - k) * tgt, delta)
+        if c.get("labs") is not None and c["labs"].any():
+            leg_u = jnp.clip(jnp.asarray(c["leg_q0"]) + jnp.asarray(c["leg_scale"]) * a, lo, hi)
+            out = jnp.where(jnp.asarray(c["labs"]), leg_u, out)
         return self._force_cap(c, state, self._finger_cap(c, state, out))
 
     def finger_servos(self):
@@ -75,7 +83,8 @@ class HandTask(EventSplitMixin, EngineTask):
             import mujoco
             c, m = self.spec.consts(self), self.original
             names = [m.body(i).name for i in range(m.nbody)]
-            fing = (np.asarray(c["dscale"]) > 0) & ~np.isin(np.arange(self.nu), c["L"]["base_act"])
+            non_fing = np.concatenate([c["L"]["base_act"], c["L"].get("leg_act", np.empty(0, np.int32))])
+            fing = (np.asarray(c["dscale"]) > 0) & ~np.isin(np.arange(self.nu), non_fing)
             fof = np.full(self.nu, -1)
             roots = set(self.spec.hand_roots())
             for fi, t0 in enumerate(c["L"]["tip_bodies"]):
@@ -120,7 +129,8 @@ class HandTask(EventSplitMixin, EngineTask):
         if cap <= 0:
             return t
         q = state.qpos @ jnp.asarray(c["read"]).T
-        fm = jnp.asarray((np.asarray(c["dscale"]) > 0) & ~np.isin(np.arange(self.nu), c["L"]["base_act"]))
+        non_fing = np.concatenate([c["L"]["base_act"], c["L"].get("leg_act", np.empty(0, np.int32))])
+        fm = jnp.asarray((np.asarray(c["dscale"]) > 0) & ~np.isin(np.arange(self.nu), non_fing))
         r = math.radians(cap)
         t2 = jnp.clip(t, q - r, q + r)
         return jnp.where(fm, jnp.clip(t2, jnp.asarray(c["lo"]), jnp.asarray(c["hi"])), t)

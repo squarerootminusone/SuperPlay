@@ -82,3 +82,21 @@ class G1Config:
                             choices=("default", "sdk", "rllab", "mjlab", "viral"), bitwise=True)
     g1_cross: str = opt("tips", "robot=g1: cross-side left-vs-right collision scope ('tips', 'all', or 'none')",
                         choices=("tips", "all", "none"), bitwise=True)
+    g1_base: str = opt("welded", "robot=g1: pelvis mounting: 'welded' (fixed upper body, waist locked, 64 dofs) or "
+                       "'free' (full 29-dof legged G1 with free pelvis, legs, waist, 4 cm open tabletop and floor "
+                       "contacts, 85 dofs)", choices=("welded", "free"), bitwise=True)
+    g1_leg_gains: str = opt("mjlab", "robot=g1 with g1_base=free: leg and waist PD gain preset ('mjlab'=NablaPO/mjlab "
+                            "10 Hz zeta=2 with widened ctrlrange, 'default'=bimanual.G1_GAINS)",
+                            choices=("mjlab", "default"), bitwise=True)
+    g1_leg_action: str = opt("absolute", "robot=g1 with g1_base=free: leg and waist action parameterization "
+                             "('absolute'=q0_stand + 0.25*effort/kp*a like NablaPO joystick/tracking, "
+                             "'delta'=accumulated targets)", choices=("absolute", "delta"), bitwise=True)
+    g1_floor_geom: str = opt("plane", "robot=g1 with g1_base=free: floor collision shape ('plane': fast analytic "
+                             "foot-floor, excludes smooth hand surfaces; 'box': static box allowing hands to touch "
+                             "the floor)", choices=("plane", "box"), bitwise=True)
+    g1_max_contacts: int = opt(0, "robot=g1: > 0 overrides NablaEngine max_contacts per world (e.g. 96 for legged G1 "
+                               "with 14 foot capsules + dual hands); 0: engine default", min=0, bitwise=True)
+    g1_fall_height: float = opt(0.25, "robot=g1 with g1_base=free: terminate episode when |pelvis_z - z_stand| > this (m)",
+                                min=0.05, bitwise=True)
+    g1_fall_tilt: float = opt(0.45, "robot=g1 with g1_base=free: terminate episode when |gravity_pelvis_z + 1| > this "
+                              "(~57 deg at 0.45)", min=0.05, bitwise=True)

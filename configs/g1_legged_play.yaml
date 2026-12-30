@@ -1,0 +1,19 @@
+# Two-hand play on the full legged Unitree G1 (task.g1_base=free, 85 dofs, 76 fused bodies, 73 actuators):
+# free pelvis, 12 leg + 3 waist joints with NablaPO/mjlab gains & widened ctrlrange, 4 cm open tabletop, crisp
+# foot-floor contacts (plane excludes smooth hand surfaces), dual Sharpa hands (exact surfaces), and per-world
+# object masses (invweight=per_world_mass on NablaEngine nb128).
+base: g1_play.yaml
+
+task:
+  g1_base: free
+  g1_leg_gains: mjlab
+  g1_leg_action: absolute
+  g1_floor_geom: plane
+  g1_max_contacts: 96
+  g1_fall_height: 0.25
+  g1_fall_tilt: 0.45
+  timestep: 0.005                     # 4 x 5 ms substeps per 50 Hz ctrl step (matches NablaPO G1 locomotion)
+  play_timestep: 0.0
+  iterations: 20
+  invweight: per_world_mass
+  engine_knobs: DK_DEFER_BOX=1
