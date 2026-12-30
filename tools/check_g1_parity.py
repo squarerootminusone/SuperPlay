@@ -193,20 +193,23 @@ def main():
 
     @jax.jit
     def eng(q, v, u, com):
+        if a.capacity:
+            q1, v1, _w, sinfo = tk._ffi.forward(q, v, warm0, u, fr, com, iterations=a.iters, substeps=sub)
+            return q1, v1, sinfo
         q1, v1, _w = tk._ffi.step(q, v, warm0, u, fr, com, iterations=a.iters, substeps=sub)
-        return q1, v1
+        return q1, v1, None
 
     QE, VE = np.zeros_like(Q), np.zeros_like(V)
     cap_con, cap_row = [], []
     for i0 in range(0, N, C):
         idx = np.arange(i0, i0 + C) % N
-        q1, v1 = eng(jnp.asarray(Q[idx], RD), jnp.asarray(V[idx], RD), jnp.asarray(U[idx], RD),
-                     jnp.asarray(com_rows(K[idx]), RD))
+        q1, v1, sinfo = eng(jnp.asarray(Q[idx], RD), jnp.asarray(V[idx], RD), jnp.asarray(U[idx], RD),
+                            jnp.asarray(com_rows(K[idx]), RD))
         n = min(C, N - i0)
         QE[i0:i0 + n], VE[i0:i0 + n] = np.asarray(q1, np.float64)[:n], np.asarray(v1, np.float64)[:n]
         if a.capacity:
             from nablaengine import jax_ffi
-            cf, rn = jax_ffi.capacity_counts(tk.info)
+            cf, rn = jax_ffi.capacity_counts(sinfo)
             cap_con.append(np.asarray(cf)[:n])
             cap_row.append(np.asarray(rn)[:n])
 
