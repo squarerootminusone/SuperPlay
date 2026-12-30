@@ -23,8 +23,10 @@ class HandTask(EventSplitMixin, EngineTask):
         self.knobs = dict(x.split("=", 1) for x in spec.cfg.engine_knobs.split())  # (the engine Task checks the names)
         self.P = spec.params()
         mc = int(getattr(spec.cfg, "g1_max_contacts", 0) or 0)
+        mr = int(getattr(spec.cfg, "g1_max_rows", 0) or 0)
         cap_diag = bool(kw.pop("capacity_diag", False))
-        extra_init = {**({"max_contacts": mc} if mc > 0 else {}), **({"capacity_diag": True} if cap_diag else {})}
+        extra_init = {**({"max_contacts": mc} if mc > 0 else {}), **({"max_rows": mr} if mr > 0 else {}),
+                      **({"capacity_diag": True} if cap_diag else {})}
         if self.P is None and not extra_init:
             super().__init__(spec, backend="jax", **kw)
         else:                                          # the engine Task has no argument for per-world parameters / max_contacts

@@ -94,8 +94,11 @@ class G1Config:
     g1_floor_geom: str = opt("plane", "robot=g1 with g1_base=free: floor collision shape ('plane': fast analytic "
                              "foot-floor, excludes smooth hand surfaces; 'box': static box allowing hands to touch "
                              "the floor)", choices=("plane", "box"), bitwise=True)
-    g1_max_contacts: int = opt(0, "robot=g1: > 0 overrides NablaEngine max_contacts per world (e.g. 96 for legged G1 "
-                               "with 14 foot capsules + dual hands); 0: engine default", min=0, bitwise=True)
+    g1_max_contacts: int = opt(0, "robot=g1: > 0 overrides NablaEngine max_contacts per world (e.g. 64 for legged G1); "
+                               "0: engine default", min=0, bitwise=True)
+    g1_max_rows: int = opt(0, "robot=g1: > 0 overrides NablaEngine max_rows (nefc) per world (e.g. 384 with "
+                           "g1_max_contacts=64 so SPLIT_NEFC == NEFC and SimN stays single-template in shared memory); "
+                           "0: engine default", min=0, bitwise=True)
     g1_fall_height: float = opt(0.25, "robot=g1 with g1_base=free: terminate episode when |pelvis_z - z_stand| > this (m)",
                                 min=0.05, bitwise=True)
     g1_fall_tilt: float = opt(0.45, "robot=g1 with g1_base=free: terminate episode when |gravity_pelvis_z + 1| > this "
